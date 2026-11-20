@@ -27,7 +27,8 @@ libxmlsec1_gcrypt_la_SOURCES =\
 	crypto.c \
 	digests.c \
 	hmac.c \
-	kw_aes.c \
+	kt_rsa.c \
+	kw_rfc_3394.c \
 	kw_des.c \
 	symkeys.c \
 	asymkeys.c \

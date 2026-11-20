@@ -1,15 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Keys Manager
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 #ifndef __XMLSEC_KEYSMGMR_H__
 #define __XMLSEC_KEYSMGMR_H__
+
+/**
+ * @defgroup xmlsec_core_keysmngr Keys Manager
+ * @ingroup xmlsec_core
+ * @brief Keys manager — locating and verifying keys.
+ * @{
+ */
 
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
@@ -22,22 +26,38 @@
 extern "C" {
 #endif /* __cplusplus */
 
-typedef const struct _xmlSecKeyKlass                    xmlSecKeyKlass,
-                                                        *xmlSecKeyId;
-typedef const struct _xmlSecKeyStoreKlass               xmlSecKeyStoreKlass,
-                                                        *xmlSecKeyStoreId;
+/**
+ * @brief The key klass.
+ */
+typedef const struct _xmlSecKeyKlass                    xmlSecKeyKlass;
+/**
+ * @brief Pointer to #xmlSecKeyKlass.
+ */
+typedef const struct _xmlSecKeyKlass                    *xmlSecKeyId;
+/**
+ * @brief The key store klass.
+ */
+typedef const struct _xmlSecKeyStoreKlass               xmlSecKeyStoreKlass;
+/**
+ * @brief Pointer to #xmlSecKeyStoreKlass.
+ */
+typedef const struct _xmlSecKeyStoreKlass               *xmlSecKeyStoreId;
 
 
-/****************************************************************************
+/******************************************************************************
  *
  * Keys Manager
  *
- ***************************************************************************/
+  *****************************************************************************/
 XMLSEC_EXPORT xmlSecKeysMngrPtr         xmlSecKeysMngrCreate            (void);
 XMLSEC_EXPORT void                      xmlSecKeysMngrDestroy           (xmlSecKeysMngrPtr mngr);
 
 XMLSEC_EXPORT xmlSecKeyPtr              xmlSecKeysMngrFindKey           (xmlSecKeysMngrPtr mngr,
                                                                          const xmlChar* name,
+                                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
+
+XMLSEC_EXPORT xmlSecKeyPtr              xmlSecKeysMngrFindKeyFromX509Data(xmlSecKeysMngrPtr mngr,
+                                                                         xmlSecKeyX509DataValuePtr x509Data,
                                                                          xmlSecKeyInfoCtxPtr keyInfoCtx);
 
 XMLSEC_EXPORT int                       xmlSecKeysMngrAdoptKeysStore    (xmlSecKeysMngrPtr mngr,
@@ -50,30 +70,22 @@ XMLSEC_EXPORT xmlSecKeyDataStorePtr     xmlSecKeysMngrGetDataStore      (xmlSecK
                                                                          xmlSecKeyDataStoreId id);
 
 /**
- * xmlSecGetKeyCallback:
- * @keyInfoNode:                the pointer to <dsig:KeyInfo/> node.
- * @keyInfoCtx:                 the pointer to <dsig:KeyInfo/> node processing context.
- *
- * Reads the <dsig:KeyInfo/> node @keyInfoNode and extracts the key.
- *
- * Returns: the pointer to key or NULL if the key is not found or
- * an error occurs.
+ * @brief Reads the &lt;dsig:KeyInfo/&gt; node and extracts the key.
+ * @details Reads the &lt;dsig:KeyInfo/&gt; node @p keyInfoNode and extracts the key.
+ * @param keyInfoNode the pointer to &lt;dsig:KeyInfo/&gt; node.
+ * @param keyInfoCtx the pointer to &lt;dsig:KeyInfo/&gt; node processing context.
+ * @return the pointer to key or NULL if the key is not found or an error occurs.
  */
 typedef xmlSecKeyPtr    (*xmlSecGetKeyCallback)         (xmlNodePtr keyInfoNode,
                                                          xmlSecKeyInfoCtxPtr keyInfoCtx);
 
 /**
- * xmlSecKeysMngr:
- * @keysStore:                  the key store (list of keys known to keys manager).
- * @storesList:                 the list of key data stores known to keys manager.
- * @getKey:                     the callback used to read <dsig:KeyInfo/> node.
- *
- * The keys manager structure.
+ * @brief The keys manager structure.
  */
 struct _xmlSecKeysMngr {
-    xmlSecKeyStorePtr           keysStore;
-    xmlSecPtrList               storesList;
-    xmlSecGetKeyCallback        getKey;
+    xmlSecKeyStorePtr           keysStore;  /**< the key store (list of keys known to keys manager). */
+    xmlSecPtrList               storesList;  /**< the list of key data stores known to keys manager. */
+    xmlSecGetKeyCallback        getKey;  /**< the callback used to read &lt;dsig:KeyInfo/&gt; node. */
 };
 
 
@@ -81,25 +93,20 @@ XMLSEC_EXPORT xmlSecKeyPtr      xmlSecKeysMngrGetKey    (xmlNodePtr keyInfoNode,
                                                          xmlSecKeyInfoCtxPtr keyInfoCtx);
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * xmlSecKeyStore
  *
- *************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecKeyStore:
- * @id:                 the store id (#xmlSecKeyStoreId).
- * @reserved0:          reserved for the future.
- * @reserved1:          reserved for the future.
- *
- * The keys store.
+ * @brief The keys store.
  */
 struct _xmlSecKeyStore {
-    xmlSecKeyStoreId                    id;
+    xmlSecKeyStoreId                    id;  /**< the store id (#xmlSecKeyStoreId). */
 
     /* for the future */
-    void*                               reserved0;
-    void*                               reserved1;
+    void*                               reserved0;  /**< reserved for the future. */
+    void*                               reserved1;  /**< reserved for the future. */
 };
 
 XMLSEC_EXPORT xmlSecKeyStorePtr xmlSecKeyStoreCreate            (xmlSecKeyStoreId id);
@@ -107,159 +114,145 @@ XMLSEC_EXPORT void              xmlSecKeyStoreDestroy           (xmlSecKeyStoreP
 XMLSEC_EXPORT xmlSecKeyPtr      xmlSecKeyStoreFindKey           (xmlSecKeyStorePtr store,
                                                                  const xmlChar* name,
                                                                  xmlSecKeyInfoCtxPtr keyInfoCtx);
+XMLSEC_EXPORT xmlSecKeyPtr      xmlSecKeyStoreFindKeyFromX509Data(xmlSecKeyStorePtr store,
+                                                                 xmlSecKeyX509DataValuePtr x509Data,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
 /**
- * xmlSecKeyStoreGetName:
- * @store:              the pointer to store.
- *
- * Macro. Returns key store name.
+ * @brief Macro. Returns key store name.
+ * @param store the pointer to store.
  */
 #define xmlSecKeyStoreGetName(store) \
     ((xmlSecKeyStoreIsValid((store))) ? \
       xmlSecKeyStoreKlassGetName((store)->id) : NULL)
 
 /**
- * xmlSecKeyStoreIsValid:
- * @store:              the pointer to store.
- *
- * Macro. Returns 1 if @store is not NULL and @store->id is not NULL
- * or 0 otherwise.
+ * @brief Macro. Returns 1 if store is not NULL and store->id is not NULL.
+ * @details Macro. Returns 1 if @p store is not NULL and @p store->id is not NULL or 0 otherwise.
+ * @param store the pointer to store.
  */
 #define xmlSecKeyStoreIsValid(store) \
         ((( store ) != NULL) && ((( store )->id) != NULL))
 /**
- * xmlSecKeyStoreCheckId:
- * @store:              the pointer to store.
- * @storeId:            the store Id.
- *
- * Macro. Returns 1 if @store is valid and @store's id is equal to @storeId.
+ * @brief Macro. Returns 1 if store is valid and store id matches storeId.
+ * @details Macro. Returns 1 if @p store is valid and @p store's id is equal to @p storeId.
+ * @param store the pointer to store.
+ * @param storeId the store Id.
  */
 #define xmlSecKeyStoreCheckId(store, storeId) \
         (xmlSecKeyStoreIsValid(( store )) && \
         ((( store )->id) == ( storeId )))
 
 /**
- * xmlSecKeyStoreCheckSize:
- * @store:              the pointer to store.
- * @size:               the expected size.
- *
- * Macro. Returns 1 if @store is valid and @stores's object has at least @size bytes.
+ * @brief Macro. Returns 1 if store is valid and object size meets minimum.
+ * @details Macro. Returns 1 if @p store is valid and @p stores's object has at least @p size bytes.
+ * @param store the pointer to store.
+ * @param size the expected size.
  */
 #define xmlSecKeyStoreCheckSize(store, size) \
         (xmlSecKeyStoreIsValid(( store )) && \
          (( store )->id->objSize >= size))
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * xmlSecKeyStoreKlass
  *
- *************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecKeyStoreIdUnknown:
- *
- * The "unknown" id.
+ * @brief The "unknown" id.
  */
 #define xmlSecKeyStoreIdUnknown                         ((xmlSecKeyDataStoreId)NULL)
 
 /**
- * xmlSecKeyStoreInitializeMethod:
- * @store:              the store.
- *
- * Keys store specific initialization method.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Keys store specific initialization method.
+ * @param store the store.
+ * @return 0 on success or a negative value if an error occurs.
  */
 typedef int                     (*xmlSecKeyStoreInitializeMethod)       (xmlSecKeyStorePtr store);
 
 /**
- * xmlSecKeyStoreFinalizeMethod:
- * @store:              the store.
- *
- * Keys store specific finalization (destroy) method.
+ * @brief Keys store specific finalization (destroy) method.
+ * @param store the store.
  */
 typedef void                    (*xmlSecKeyStoreFinalizeMethod)         (xmlSecKeyStorePtr store);
 
 /**
- * xmlSecKeyStoreFindKeyMethod:
- * @store:              the store.
- * @name:               the desired key name.
- * @keyInfoCtx:         the pointer to key info context.
- *
- * Keys store specific find method. The caller is responsible for destroying
+ * @brief Keys store specific find method by key name.
+ * @details Keys store specific find method. The caller is responsible for destroying
  * the returned key using #xmlSecKeyDestroy method.
- *
- * Returns: the pointer to a key or NULL if key is not found or an error occurs.
+ * @param store the store.
+ * @param name the desired key name.
+ * @param keyInfoCtx the pointer to key info context.
+ * @return the pointer to a key or NULL if key is not found or an error occurs.
  */
 typedef xmlSecKeyPtr            (*xmlSecKeyStoreFindKeyMethod)  (xmlSecKeyStorePtr store,
                                                                  const xmlChar* name,
                                                                  xmlSecKeyInfoCtxPtr keyInfoCtx);
 
+
 /**
- * xmlSecKeyStoreKlass:
- * @klassSize:          the store klass size.
- * @objSize:            the store obj size.
- * @name:               the store's name.
- * @initialize:         the store's initialization method.
- * @finalize:           the store's finalization (destroy) method.
- * @findKey:            the store's find method.
- * @reserved0:          reserved for the future.
- * @reserved1:          reserved for the future.
- *
- * The keys store id (klass).
+ * @brief Keys store specific find method by X509 data.
+ * @details Keys store specific find method. The caller is responsible for destroying
+ * the returned key using #xmlSecKeyDestroy method.
+ * @param store the store.
+ * @param x509Data the x509 data to lookup key.
+ * @param keyInfoCtx the pointer to key info context.
+ * @return the pointer to a key or NULL if key is not found or an error occurs.
+ */
+typedef xmlSecKeyPtr            (*xmlSecKeyStoreFindKeyFromX509DataMethod)(xmlSecKeyStorePtr store,
+                                                                 xmlSecKeyX509DataValuePtr x509Data,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
+
+/**
+ * @brief The keys store id (klass).
  */
 struct _xmlSecKeyStoreKlass {
-    xmlSecSize                          klassSize;
-    xmlSecSize                          objSize;
+    xmlSecSize                          klassSize;  /**< the store klass size. */
+    xmlSecSize                          objSize;  /**< the store obj size. */
 
     /* data */
-    const xmlChar*                      name;
+    const xmlChar*                      name;  /**< the store's name. */
 
     /* constructors/destructor */
-    xmlSecKeyStoreInitializeMethod      initialize;
-    xmlSecKeyStoreFinalizeMethod        finalize;
-    xmlSecKeyStoreFindKeyMethod         findKey;
+    xmlSecKeyStoreInitializeMethod              initialize;  /**< the store's initialization method. */
+    xmlSecKeyStoreFinalizeMethod                finalize;  /**< the store's finalization (destroy) method. */
+
+    /* key loopkup */
+    xmlSecKeyStoreFindKeyMethod                 findKey;  /**< the store's method to find key by key name. */
+    xmlSecKeyStoreFindKeyFromX509DataMethod     findKeyFromX509Data;  /**< the store's method to find key based on x509 data. */
 
     /* for the future */
-    void*                               reserved0;
-    void*                               reserved1;
+    void*                               reserved0;  /**< reserved for the future. */
 };
 
 /**
- * xmlSecKeyStoreKlassGetName:
- * @klass:              the pointer to store klass.
- *
- * Macro. Returns store klass name.
+ * @brief Macro. Returns store klass name.
+ * @param klass the pointer to store klass.
  */
 #define xmlSecKeyStoreKlassGetName(klass) \
         (((klass)) ? ((klass)->name) : NULL)
 
 
-/****************************************************************************
+/******************************************************************************
  *
  * Simple Keys Store
  *
- ***************************************************************************/
+  *****************************************************************************/
 
 
 /**
- * xmlSecKeyDataDsaWrite:
- * @id:                 the key data data.
- * @data:               the pointer to input @xmlSecKeyData.
- * @dsaValue:            the pointer to input @xmlSecKeyValueDsa.
- * @writePrivateKey:    the flag indicating if private key component should be output or not.
- *
- * Writes @xmlSecKeyData to @xmlSecKeyValueDsa.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Adds @p key to the @p store.
+ * @details Adds @p key to the @p store. On success, the @p store owns the @p key.
+ * @param store the pointer to key store.
+ * @param key the pointer to key.
+ * @return 0 on success or a negative value if an error occurs.
  */
 typedef int                    (*xmlSecSimpleKeysStoreAdoptKeyFunc)     (xmlSecKeyStorePtr store,
                                                                          xmlSecKeyPtr key);
 
 
 /**
- * xmlSecSimpleKeysStoreId:
- *
- * A simple keys store klass id.
+ * @brief A simple keys store klass id.
  */
 #define xmlSecSimpleKeysStoreId         xmlSecSimpleKeysStoreGetKlass()
 XMLSEC_EXPORT xmlSecKeyStoreId          xmlSecSimpleKeysStoreGetKlass   (void);
@@ -282,5 +275,6 @@ XMLSEC_EXPORT xmlSecPtrListPtr          xmlSecSimpleKeysStoreGetKeys    (xmlSecK
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_KEYSMGMR_H__ */
+/** @} */ /** xmlsec_core_keysmngr */
 
+#endif /* __XMLSEC_KEYSMGMR_H__ */

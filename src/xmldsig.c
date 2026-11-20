@@ -1,20 +1,15 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:xmldsig
- * @Short_description: XML Digital Signature functions.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_core_xmldsig
+ * @brief XML Digital Signature functions.
  * [XML Digital Signature](http://www.w3.org/TR/xmldsig-core/) implementation.
  */
-
 #include "globals.h"
 
 #ifndef XMLSEC_NO_XMLDSIG
@@ -38,11 +33,11 @@
 
 #include "cast_helpers.h"
 
-/**************************************************************************
+/******************************************************************************
  *
  * xmlSecDSigCtx
  *
- *************************************************************************/
+  *****************************************************************************/
 static int      xmlSecDSigCtxProcessSignatureNode       (xmlSecDSigCtxPtr dsigCtx,
                                                          xmlNodePtr node);
 static int      xmlSecDSigCtxProcessSignedInfoNode      (xmlSecDSigCtxPtr dsigCtx,
@@ -58,18 +53,22 @@ static int      xmlSecDSigCtxProcessManifestNode        (xmlSecDSigCtxPtr dsigCt
 static int      xmlSecDSigCtxProcessReferences          (xmlSecDSigCtxPtr dsigCtx,
                                                          xmlNodePtr firstReferenceNode);
 
+
+static void     xmlSecDSigCtxMarkAsSucceeded            (xmlSecDSigCtxPtr dsigCtx);
+static void     xmlSecDSigCtxMarkAsFailed               (xmlSecDSigCtxPtr dsigCtx,
+                                                         xmlSecDSigFailureReason failureReason);
+
 /* The ID attribute in XMLDSig is 'Id' */
 static const xmlChar*           xmlSecDSigIds[] = { xmlSecAttrId, NULL };
 
 /**
- * xmlSecDSigCtxCreate:
- * @keysMngr:           the pointer to keys manager.
- *
- * Creates <dsig:Signature/> element processing context.
+ * @brief Creates a dsig:Signature processing context.
+ * @details Creates &lt;dsig:Signature/&gt; element processing context.
  * The caller is responsible for destroying returned object by calling
  * #xmlSecDSigCtxDestroy function.
  *
- * Returns: pointer to newly allocated context object or NULL if an error
+ * @param keysMngr the pointer to keys manager.
+ * @return pointer to newly allocated context object or NULL if an error
  * occurs.
  */
 xmlSecDSigCtxPtr
@@ -93,10 +92,9 @@ xmlSecDSigCtxCreate(xmlSecKeysMngrPtr keysMngr) {
 }
 
 /**
- * xmlSecDSigCtxDestroy:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- *
- * Destroy context object created with #xmlSecDSigCtxCreate function.
+ * @brief Destroys a dsig:Signature processing context.
+ * @details Destroy context object created with #xmlSecDSigCtxCreate function.
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
  */
 void
 xmlSecDSigCtxDestroy(xmlSecDSigCtxPtr dsigCtx) {
@@ -107,15 +105,14 @@ xmlSecDSigCtxDestroy(xmlSecDSigCtxPtr dsigCtx) {
 }
 
 /**
- * xmlSecDSigCtxInitialize:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- * @keysMngr:           the pointer to keys manager.
- *
- * Initializes <dsig:Signature/> element processing context.
+ * @brief Initializes a dsig:Signature processing context.
+ * @details Initializes &lt;dsig:Signature/&gt; element processing context.
  * The caller is responsible for cleaning up returned object by calling
  * #xmlSecDSigCtxFinalize function.
  *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
+ * @param keysMngr the pointer to keys manager.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecDSigCtxInitialize(xmlSecDSigCtxPtr dsigCtx, xmlSecKeysMngrPtr keysMngr) {
@@ -168,10 +165,9 @@ xmlSecDSigCtxInitialize(xmlSecDSigCtxPtr dsigCtx, xmlSecKeysMngrPtr keysMngr) {
 }
 
 /**
- * xmlSecDSigCtxFinalize:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- *
- * Cleans up @dsigCtx object initialized with #xmlSecDSigCtxInitialize function.
+ * @brief Cleans up a dsig:Signature processing context.
+ * @details Cleans up @p dsigCtx object initialized with #xmlSecDSigCtxInitialize function.
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
  */
 void
 xmlSecDSigCtxFinalize(xmlSecDSigCtxPtr dsigCtx) {
@@ -196,13 +192,11 @@ xmlSecDSigCtxFinalize(xmlSecDSigCtxPtr dsigCtx) {
 }
 
 /**
- * xmlSecDSigCtxEnableReferenceTransform:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- * @transformId:        the transform klass.
- *
- * Enables @transformId for <dsig:Reference/> elements processing.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Enables a transform for dsig:Reference processing.
+ * @details Enables @p transformId for &lt;dsig:Reference/&gt; elements processing.
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
+ * @param transformId the transform klass.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecDSigCtxEnableReferenceTransform(xmlSecDSigCtxPtr dsigCtx, xmlSecTransformId transformId) {
@@ -229,13 +223,11 @@ xmlSecDSigCtxEnableReferenceTransform(xmlSecDSigCtxPtr dsigCtx, xmlSecTransformI
 }
 
 /**
- * xmlSecDSigCtxEnableSignatureTransform:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- * @transformId:        the transform klass.
- *
- * Enables @transformId for <dsig:SignedInfo/> element processing.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Enables a transform for dsig:SignedInfo processing.
+ * @details Enables @p transformId for &lt;dsig:SignedInfo/&gt; element processing.
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
+ * @param transformId the transform klass.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecDSigCtxEnableSignatureTransform(xmlSecDSigCtxPtr dsigCtx, xmlSecTransformId transformId) {
@@ -247,14 +239,13 @@ xmlSecDSigCtxEnableSignatureTransform(xmlSecDSigCtxPtr dsigCtx, xmlSecTransformI
 }
 
 /**
- * xmlSecDSigCtxGetPreSignBuffer:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- *
- * Gets pointer to the buffer with serialized <dsig:SignedInfo/> element
+ * @brief Gets the pre-signature buffer for the SignedInfo element.
+ * @details Gets pointer to the buffer with serialized &lt;dsig:SignedInfo/&gt; element
  * just before signature claculation (valid if and only if
  * #XMLSEC_DSIG_FLAGS_STORE_SIGNATURE context flag is set.
  *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
+ * @return 0 on success or a negative value if an error occurs.
  */
 xmlSecBufferPtr
 xmlSecDSigCtxGetPreSignBuffer(xmlSecDSigCtxPtr dsigCtx) {
@@ -265,13 +256,10 @@ xmlSecDSigCtxGetPreSignBuffer(xmlSecDSigCtxPtr dsigCtx) {
 }
 
 /**
- * xmlSecDSigCtxSign:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- * @tmpl:               the pointer to <dsig:Signature/> node with signature template.
- *
- * Signs the data as described in @tmpl node.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Signs the data as described in @p tmpl node.
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
+ * @param tmpl the pointer to &lt;dsig:Signature/&gt; node with signature template.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecDSigCtxSign(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr tmpl) {
@@ -288,6 +276,8 @@ xmlSecDSigCtxSign(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr tmpl) {
     /* add ids for Signature nodes */
     dsigCtx->operation  = xmlSecTransformOperationSign;
     dsigCtx->status     = xmlSecDSigStatusUnknown;
+    dsigCtx->keyInfoReadCtx.operation  = xmlSecTransformOperationSign;
+    dsigCtx->keyInfoWriteCtx.operation = xmlSecTransformOperationSign;
     xmlSecAddIDs(tmpl->doc, tmpl, xmlSecDSigIds);
 
     /* read signature template */
@@ -318,19 +308,18 @@ xmlSecDSigCtxSign(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr tmpl) {
     xmlNodeSetContentLen(dsigCtx->signValueNode, outBuf, outLen);
 
     /* set success status and we are done */
-    dsigCtx->status = xmlSecDSigStatusSucceeded;
+    xmlSecDSigCtxMarkAsSucceeded(dsigCtx);
     return(0);
 }
 
 /**
- * xmlSecDSigCtxVerify:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- * @node:               the pointer with <dsig:Signature/> node.
+ * @brief Validates the dsig:Signature in the node.
+ * @details Validates signature in the @p node. The verification result is returned
+ * in @p status member of the @p dsigCtx object.
  *
- * Validates signature in the @node. The verification result is returned
- * in #status member of the @dsigCtx object.
- *
- * Returns: 0 on success (check #status member of @dsigCtx to get
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
+ * @param node the pointer with &lt;dsig:Signature/&gt; node.
+ * @return 0 on success (check @p status member of @p dsigCtx to get
  * signature verification result) or a negative value if an error occurs.
  */
 int
@@ -344,6 +333,8 @@ xmlSecDSigCtxVerify(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
     /* add ids for Signature nodes */
     dsigCtx->operation  = xmlSecTransformOperationVerify;
     dsigCtx->status     = xmlSecDSigStatusUnknown;
+    dsigCtx->keyInfoReadCtx.operation  = xmlSecTransformOperationVerify;
+    dsigCtx->keyInfoWriteCtx.operation = xmlSecTransformOperationVerify;
     xmlSecAddIDs(node->doc, node, xmlSecDSigIds);
 
     /* read signature info */
@@ -370,14 +361,32 @@ xmlSecDSigCtxVerify(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
 
     /* set status and we are done */
     if(dsigCtx->signMethod->status == xmlSecTransformStatusOk) {
-        dsigCtx->status = xmlSecDSigStatusSucceeded;
+        xmlSecDSigCtxMarkAsSucceeded(dsigCtx);
     } else {
-        dsigCtx->status = xmlSecDSigStatusInvalid;
+        xmlSecDSigCtxMarkAsFailed(dsigCtx, xmlSecDSigFailureReasonSignature);
     }
     return(0);
 }
 
-/**
+static void
+xmlSecDSigCtxMarkAsSucceeded(xmlSecDSigCtxPtr dsigCtx) {
+    xmlSecAssert(dsigCtx != NULL);
+
+    dsigCtx->status = xmlSecDSigStatusSucceeded;
+}
+
+static void
+xmlSecDSigCtxMarkAsFailed(xmlSecDSigCtxPtr dsigCtx, xmlSecDSigFailureReason failureReason) {
+    xmlSecAssert(dsigCtx != NULL);
+
+    dsigCtx->status = xmlSecDSigStatusInvalid;
+    if(dsigCtx->failureReason == xmlSecDSigFailureReasonUnknown) {
+        dsigCtx->failureReason = failureReason;
+    }
+}
+
+
+/*
  * xmlSecDSigCtxProcessSignatureNode:
  *
  * The Signature  element (http://www.w3.org/TR/xmldsig-core/#sec-Signature)
@@ -447,6 +456,12 @@ xmlSecDSigCtxProcessSignatureNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
     if(!xmlSecCheckNodeName(node, xmlSecNodeSignature, xmlSecDSigNs)) {
         xmlSecInvalidNodeError(node, xmlSecNodeSignature, NULL);
         return(-1);
+    }
+
+
+    /* setup transforms */
+    if((dsigCtx->flags & XMLSEC_DSIG_FLAGS_USE_ASN1_SIGNATURE_VALUES) != 0) {
+        dsigCtx->transformCtx.flags |= XMLSEC_TRANSFORMCTX_FLAGS_SUPPORT_ASN1_SIGNATURE_VALUES;
     }
 
     /* read node data */
@@ -564,17 +579,15 @@ xmlSecDSigCtxProcessSignatureNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
         }
         xmlSecNodeSetDestroy(nodeset);
     } else {
-        /* TODO */
-        xmlSecNotImplementedError("binary c14n transforms");
+        xmlSecNotImplementedError("Binary c14n transforms are not supported");
         return(-1);
     }
     return(0);
 }
 
 /**
- * xmlSecDSigCtxProcessSignedInfoNode:
- *
- * The SignedInfo Element (http://www.w3.org/TR/xmldsig-core/#sec-SignedInfo)
+ * @brief Processes the dsig:SignedInfo element.
+ * @details The SignedInfo Element (http://www.w3.org/TR/xmldsig-core/#sec-SignedInfo)
  *
  * The structure of SignedInfo includes the canonicalization algorithm,
  * a result algorithm, and one or more references. The SignedInfo element
@@ -588,7 +601,7 @@ xmlSecDSigCtxProcessSignatureNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
  * an Object element.
  *
  * Schema Definition:
- *
+ * @code{.xml}
  *  <element name="SignedInfo" type="ds:SignedInfoType"/>
  *  <complexType name="SignedInfoType">
  *    <sequence>
@@ -603,7 +616,7 @@ xmlSecDSigCtxProcessSignatureNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
  *
  *  <!ELEMENT SignedInfo (CanonicalizationMethod, SignatureMethod,  Reference+) >
  *  <!ATTLIST SignedInfo  Id   ID      #IMPLIED>
- *
+ * @endcode
  */
 static int
 xmlSecDSigCtxProcessSignedInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node, xmlNodePtr * firstReferenceNode) {
@@ -763,7 +776,7 @@ xmlSecDSigCtxProcessReferences(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr firstReferen
 
         /* bail out if next Reference processing failed */
         if(dsigRefCtx->status != xmlSecDSigStatusSucceeded) {
-            dsigCtx->status = xmlSecDSigStatusInvalid;
+            xmlSecDSigCtxMarkAsFailed(dsigCtx, xmlSecDSigFailureReasonReference);
             return(0);
         }
     }
@@ -783,8 +796,7 @@ xmlSecDSigCtxProcessKeyInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
     /* set key requirements */
     ret = xmlSecTransformSetKeyReq(dsigCtx->signMethod, &(dsigCtx->keyInfoReadCtx.keyReq));
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformSetKeyReq",
-                            xmlSecTransformGetName(dsigCtx->signMethod));
+        xmlSecInternalError("xmlSecTransformSetKeyReq", xmlSecTransformGetName(dsigCtx->signMethod));
         return(-1);
     }
 
@@ -798,18 +810,18 @@ xmlSecDSigCtxProcessKeyInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
     /* check that we have exactly what we want */
     if((dsigCtx->signKey == NULL) || (!xmlSecKeyMatch(dsigCtx->signKey, NULL, &(dsigCtx->keyInfoReadCtx.keyReq)))) {
         xmlSecOtherError(XMLSEC_ERRORS_R_KEY_NOT_FOUND, NULL, NULL);
+        xmlSecDSigCtxMarkAsFailed(dsigCtx, xmlSecDSigFailureReasonKeyNotFound);
         return(-1);
     }
 
     /* set the key to the transform */
     ret = xmlSecTransformSetKey(dsigCtx->signMethod, dsigCtx->signKey);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformSetKey",
-                            xmlSecTransformGetName(dsigCtx->signMethod));
+        xmlSecInternalError("xmlSecTransformSetKey", xmlSecTransformGetName(dsigCtx->signMethod));
         return(-1);
     }
 
-    /* if we are signing document, update <dsig:KeyInfo/> node */
+    /* if we are signing document, update &lt;dsig:KeyInfo/&gt; node */
     if((node != NULL) && (dsigCtx->operation == xmlSecTransformOperationSign)) {
         ret = xmlSecKeyInfoNodeWrite(node, dsigCtx->signKey, &(dsigCtx->keyInfoWriteCtx));
         if(ret < 0) {
@@ -822,16 +834,15 @@ xmlSecDSigCtxProcessKeyInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
 }
 
 /**
- * xmlSecDSigCtxProcessObjectNode:
- *
- * The Object Element (http://www.w3.org/TR/xmldsig-core/#sec-Object)
+ * @brief Processes a dsig:Object element.
+ * @details The Object Element (http://www.w3.org/TR/xmldsig-core/#sec-Object)
  *
  * Object is an optional element that may occur one or more times. When
  * present, this element may contain any data. The Object element may include
  * optional MIME type, ID, and encoding attributes.
  *
  * Schema Definition:
- *
+ * @code{.xml}
  * <element name="Object" type="ds:ObjectType"/>
  * <complexType name="ObjectType" mixed="true">
  *   <sequence minOccurs="0" maxOccurs="unbounded">
@@ -848,6 +859,7 @@ xmlSecDSigCtxProcessKeyInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
  * <!ATTLIST Object  Id  ID  #IMPLIED
  *                   MimeType    CDATA   #IMPLIED
  *                   Encoding    CDATA   #IMPLIED >
+ * @endcode
  */
 static int
 xmlSecDSigCtxProcessObjectNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
@@ -874,9 +886,8 @@ xmlSecDSigCtxProcessObjectNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
 }
 
 /**
- * xmlSecDSigCtxProcessManifestNode:
- *
- * The Manifest  Element (http://www.w3.org/TR/xmldsig-core/#sec-Manifest)
+ * @brief Processes a dsig:Manifest element.
+ * @details The Manifest  Element (http://www.w3.org/TR/xmldsig-core/#sec-Manifest)
  *
  * The Manifest element provides a list of References. The difference from
  * the list in SignedInfo is that it is application defined which, if any, of
@@ -889,7 +900,7 @@ xmlSecDSigCtxProcessObjectNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
  * deep Manifest might not be checked.
  *
  * Schema Definition:
- *
+ * @code{.xml}
  * <element name="Manifest" type="ds:ManifestType"/>
  * <complexType name="ManifestType">
  *   <sequence>
@@ -902,6 +913,7 @@ xmlSecDSigCtxProcessObjectNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
  *
  * <!ELEMENT Manifest (Reference+)  >
  * <!ATTLIST Manifest Id ID  #IMPLIED >
+ * @endcode
  */
 static int
 xmlSecDSigCtxProcessManifestNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
@@ -953,11 +965,54 @@ xmlSecDSigCtxProcessManifestNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
 }
 
 /**
- * xmlSecDSigCtxDebugDump:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- * @output:             the pointer to output FILE.
- *
- * Prints the debug information about @dsigCtx to @output.
+ * @brief Gets status as a string.
+ * @param status the status.
+ * @return status as a string.
+ */
+const char*
+xmlSecDSigCtxGetStatusString(xmlSecDSigStatus status) {
+    switch(status) {
+    case xmlSecDSigStatusSucceeded:
+        return "OK";
+
+    case xmlSecDSigStatusInvalid:
+        return "FAILED";
+
+    /* unknown status can only be caused by an error in the operation */
+    case xmlSecDSigStatusUnknown:
+    default:
+        return "ERROR";
+    }
+}
+
+/**
+ * @brief Gets failure reason as a string.
+ * @param failureReason the failure reason.
+ * @return failure reason as a string.
+ */
+const char*
+xmlSecDSigCtxGetFailureReasonString(xmlSecDSigFailureReason failureReason) {
+    switch(failureReason) {
+    case xmlSecDSigFailureReasonReference:
+        return "REFERENCE";
+
+    case xmlSecDSigFailureReasonSignature:
+        return "SIGNATURE";
+
+    case xmlSecDSigFailureReasonKeyNotFound:
+        return "KEY-NOT-FOUND";
+
+    case xmlSecDSigFailureReasonUnknown:
+    default:
+        return "UNKNOWN";
+    }
+}
+
+/**
+ * @brief Prints debug information about the context.
+ * @details Prints the debug information about @p dsigCtx to @p output.
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
+ * @param output the pointer to output FILE.
  */
 void
 xmlSecDSigCtxDebugDump(xmlSecDSigCtxPtr dsigCtx, FILE* output) {
@@ -969,17 +1024,9 @@ xmlSecDSigCtxDebugDump(xmlSecDSigCtxPtr dsigCtx, FILE* output) {
     } else {
         fprintf(output, "= VERIFICATION CONTEXT\n");
     }
-    switch(dsigCtx->status) {
-        case xmlSecDSigStatusUnknown:
-            fprintf(output, "== Status: unknown\n");
-            break;
-        case xmlSecDSigStatusSucceeded:
-            fprintf(output, "== Status: succeeded\n");
-            break;
-        case xmlSecDSigStatusInvalid:
-            fprintf(output, "== Status: invalid\n");
-            break;
-    }
+    fprintf(output, "== Status: %s\n", xmlSecDSigCtxGetStatusString(dsigCtx->status));
+    fprintf(output, "== Failure reason: %s\n", xmlSecDSigCtxGetFailureReasonString(dsigCtx->failureReason));
+
     fprintf(output, "== flags: 0x%08x\n", dsigCtx->flags);
     fprintf(output, "== flags2: 0x%08x\n", dsigCtx->flags2);
 
@@ -1015,9 +1062,7 @@ xmlSecDSigCtxDebugDump(xmlSecDSigCtxPtr dsigCtx, FILE* output) {
        (xmlSecBufferGetData(dsigCtx->result) != NULL)) {
 
         fprintf(output, "== Result - start buffer:\n");
-        (void)fwrite(xmlSecBufferGetData(dsigCtx->result),
-                     xmlSecBufferGetSize(dsigCtx->result),
-                     1, output);
+        xmlSecBufferDebugHexDump(dsigCtx->result, output);
         fprintf(output, "\n== Result - end buffer\n");
     }
     if(((dsigCtx->flags & XMLSEC_DSIG_FLAGS_STORE_SIGNATURE) != 0) &&
@@ -1025,19 +1070,16 @@ xmlSecDSigCtxDebugDump(xmlSecDSigCtxPtr dsigCtx, FILE* output) {
        (xmlSecBufferGetData(xmlSecDSigCtxGetPreSignBuffer(dsigCtx)) != NULL)) {
 
         fprintf(output, "== PreSigned data - start buffer:\n");
-        (void)fwrite(xmlSecBufferGetData(xmlSecDSigCtxGetPreSignBuffer(dsigCtx)),
-                     xmlSecBufferGetSize(xmlSecDSigCtxGetPreSignBuffer(dsigCtx)),
-                     1, output);
+        xmlSecBufferDebugHexDump(xmlSecDSigCtxGetPreSignBuffer(dsigCtx), output);
         fprintf(output, "\n== PreSigned data - end buffer\n");
     }
 }
 
 /**
- * xmlSecDSigCtxDebugXmlDump:
- * @dsigCtx:            the pointer to <dsig:Signature/> processing context.
- * @output:             the pointer to output FILE.
- *
- * Prints the debug information about @dsigCtx to @output in XML format.
+ * @brief Prints debug information about the context in XML format.
+ * @details Prints the debug information about @p dsigCtx to @p output in XML format.
+ * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
+ * @param output the pointer to output FILE.
  */
 void
 xmlSecDSigCtxDebugXmlDump(xmlSecDSigCtxPtr dsigCtx, FILE* output) {
@@ -1045,21 +1087,13 @@ xmlSecDSigCtxDebugXmlDump(xmlSecDSigCtxPtr dsigCtx, FILE* output) {
     xmlSecAssert(output != NULL);
 
     if(dsigCtx->operation == xmlSecTransformOperationSign) {
-        fprintf(output, "<SignatureContext \n");
+        fprintf(output, "<SignatureContext");
     } else {
-        fprintf(output, "<VerificationContext \n");
+        fprintf(output, "<VerificationContext");
     }
-    switch(dsigCtx->status) {
-        case xmlSecDSigStatusUnknown:
-            fprintf(output, "status=\"unknown\" >\n");
-            break;
-        case xmlSecDSigStatusSucceeded:
-            fprintf(output, "status=\"succeeded\" >\n");
-            break;
-        case xmlSecDSigStatusInvalid:
-            fprintf(output, "status=\"invalid\" >\n");
-            break;
-    }
+    fprintf(output, " status=\"%s\"", xmlSecDSigCtxGetStatusString(dsigCtx->status));
+    fprintf(output, " failureReason=\"%s\"", xmlSecDSigCtxGetFailureReasonString(dsigCtx->failureReason));
+    fprintf(output, ">\n");
 
     fprintf(output, "<Flags>%08x</Flags>\n", dsigCtx->flags);
     fprintf(output, "<Flags2>%08x</Flags2>\n", dsigCtx->flags2);
@@ -1100,24 +1134,18 @@ xmlSecDSigCtxDebugXmlDump(xmlSecDSigCtxPtr dsigCtx, FILE* output) {
     xmlSecPtrListDebugXmlDump(&(dsigCtx->manifestReferences), output);
     fprintf(output, "</ManifestReferences>\n");
 
-    if((dsigCtx->result != NULL) &&
-       (xmlSecBufferGetData(dsigCtx->result) != NULL)) {
-
-        fprintf(output, "<Result>");
-        (void)fwrite(xmlSecBufferGetData(dsigCtx->result),
-                     xmlSecBufferGetSize(dsigCtx->result),
-                     1, output);
-        fprintf(output, "</Result>\n");
+    if((dsigCtx->result != NULL) && (xmlSecBufferGetData(dsigCtx->result) != NULL)) {
+        fprintf(output, "<Result>\n");
+        xmlSecBufferDebugHexDump(dsigCtx->result, output);
+        fprintf(output, "\n</Result>\n");
     }
     if(((dsigCtx->flags & XMLSEC_DSIG_FLAGS_STORE_SIGNATURE) != 0) &&
        (xmlSecDSigCtxGetPreSignBuffer(dsigCtx) != NULL) &&
        (xmlSecBufferGetData(xmlSecDSigCtxGetPreSignBuffer(dsigCtx)) != NULL)) {
 
-        fprintf(output, "<PreSignedData>");
-        (void)fwrite(xmlSecBufferGetData(xmlSecDSigCtxGetPreSignBuffer(dsigCtx)),
-                     xmlSecBufferGetSize(xmlSecDSigCtxGetPreSignBuffer(dsigCtx)),
-                     1, output);
-        fprintf(output, "</PreSignedData>\n");
+        fprintf(output, "<PreSignedData>\n");
+        xmlSecBufferDebugHexDump(xmlSecDSigCtxGetPreSignBuffer(dsigCtx), output);
+        fprintf(output, "\n</PreSignedData>\n");
     }
 
     if(dsigCtx->operation == xmlSecTransformOperationSign) {
@@ -1127,21 +1155,20 @@ xmlSecDSigCtxDebugXmlDump(xmlSecDSigCtxPtr dsigCtx, FILE* output) {
     }
 }
 
-/**************************************************************************
+/******************************************************************************
  *
  * xmlSecDSigReferenceCtx
  *
- *************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecDSigReferenceCtxCreate:
- * @dsigCtx:            the pointer to parent <dsig:Signature/> node processing context.
- * @origin:             the reference origin (<dsig:SignedInfo/> or <dsig:Manifest/> node).
- *
- * Creates new <dsig:Reference/> element processing context. Caller is responsible
+ * @brief Creates a dsig:Reference processing context.
+ * @details Creates new &lt;dsig:Reference/&gt; element processing context. Caller is responsible
  * for destroying the returned context by calling #xmlSecDSigReferenceCtxDestroy
  * function.
  *
- * Returns: pointer to newly created context or NULL if an error occurs.
+ * @param dsigCtx the pointer to parent &lt;dsig:Signature/&gt; node processing context.
+ * @param origin the reference origin (&lt;dsig:SignedInfo/&gt; or &lt;dsig:Manifest/&gt; node).
+ * @return pointer to newly created context or NULL if an error occurs.
  */
 xmlSecDSigReferenceCtxPtr
 xmlSecDSigReferenceCtxCreate(xmlSecDSigCtxPtr dsigCtx, xmlSecDSigReferenceOrigin origin) {
@@ -1166,10 +1193,9 @@ xmlSecDSigReferenceCtxCreate(xmlSecDSigCtxPtr dsigCtx, xmlSecDSigReferenceOrigin
 }
 
 /**
- * xmlSecDSigReferenceCtxDestroy:
- * @dsigRefCtx:         the pointer to <dsig:Reference/> element processing context.
- *
- * Destroy context object created with #xmlSecDSigReferenceCtxCreate function.
+ * @brief Destroys a dsig:Reference processing context.
+ * @details Destroy context object created with #xmlSecDSigReferenceCtxCreate function.
+ * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
  */
 void
 xmlSecDSigReferenceCtxDestroy(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
@@ -1180,16 +1206,15 @@ xmlSecDSigReferenceCtxDestroy(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
 }
 
 /**
- * xmlSecDSigReferenceCtxInitialize:
- * @dsigRefCtx:         the pointer to <dsig:Reference/> element processing context.
- * @dsigCtx:            the pointer to parent <dsig:Signature/> node processing context.
- * @origin:             the reference origin (<dsig:SignedInfo/> or <dsig:Manifest/> node).
- *
- * Initializes new <dsig:Reference/> element processing context. Caller is responsible
+ * @brief Initializes a dsig:Reference processing context.
+ * @details Initializes new &lt;dsig:Reference/&gt; element processing context. Caller is responsible
  * for cleaning up the returned context by calling #xmlSecDSigReferenceCtxFinalize
  * function.
  *
- * Returns: 0 on succes or aa negative value otherwise.
+ * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
+ * @param dsigCtx the pointer to parent &lt;dsig:Signature/&gt; node processing context.
+ * @param origin the reference origin (&lt;dsig:SignedInfo/&gt; or &lt;dsig:Manifest/&gt; node).
+ * @return 0 on succes or aa negative value otherwise.
  */
 int
 xmlSecDSigReferenceCtxInitialize(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlSecDSigCtxPtr dsigCtx,
@@ -1227,14 +1252,16 @@ xmlSecDSigReferenceCtxInitialize(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlSecDSi
     if((dsigCtx->flags & XMLSEC_DSIG_FLAGS_USE_VISA3D_HACK) != 0) {
         dsigRefCtx->transformCtx.flags |= XMLSEC_TRANSFORMCTX_FLAGS_USE_VISA3D_HACK;
     }
+    if((dsigCtx->flags & XMLSEC_DSIG_FLAGS_USE_ASN1_SIGNATURE_VALUES) != 0) {
+        dsigRefCtx->transformCtx.flags |= XMLSEC_TRANSFORMCTX_FLAGS_SUPPORT_ASN1_SIGNATURE_VALUES;
+    }
     return(0);
 }
 
 /**
- * xmlSecDSigReferenceCtxFinalize:
- * @dsigRefCtx:         the pointer to <dsig:Reference/> element processing context.
- *
- * Cleans up context object created with #xmlSecDSigReferenceCtxInitialize function.
+ * @brief Cleans up a dsig:Reference processing context.
+ * @details Cleans up context object created with #xmlSecDSigReferenceCtxInitialize function.
+ * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
  */
 void
 xmlSecDSigReferenceCtxFinalize(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
@@ -1254,15 +1281,14 @@ xmlSecDSigReferenceCtxFinalize(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
 }
 
 /**
- * xmlSecDSigReferenceCtxGetPreDigestBuffer:
- * @dsigRefCtx:         the pointer to <dsig:Reference/> element processing context.
- *
- * Gets the results of <dsig:Reference/> node processing just before digesting
+ * @brief Gets the pre-digest buffer for the Reference element.
+ * @details Gets the results of &lt;dsig:Reference/&gt; node processing just before digesting
  * (valid only if #XMLSEC_DSIG_FLAGS_STORE_SIGNEDINFO_REFERENCES or
  * #XMLSEC_DSIG_FLAGS_STORE_MANIFEST_REFERENCES flas of signature context
  * is set).
  *
- * Returns: pointer to the buffer or NULL if an error occurs.
+ * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
+ * @return pointer to the buffer or NULL if an error occurs.
  */
 xmlSecBufferPtr
 xmlSecDSigReferenceCtxGetPreDigestBuffer(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
@@ -1273,11 +1299,8 @@ xmlSecDSigReferenceCtxGetPreDigestBuffer(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
 }
 
 /**
- * xmlSecDSigReferenceCtxProcessNode:
- * @dsigRefCtx:         the pointer to <dsig:Reference/> element processing context.
- * @node:               the pointer to <dsig:Reference/> node.
-
- * The Reference Element (http://www.w3.org/TR/xmldsig-core/#sec-Reference)
+ * @brief Processes a dsig:Reference element.
+ * @details The Reference Element (http://www.w3.org/TR/xmldsig-core/#sec-Reference)
  *
  * Reference is an element that may occur one or more times. It specifies
  * a digest algorithm and digest value, and optionally an identifier of the
@@ -1290,7 +1313,9 @@ xmlSecDSigReferenceCtxGetPreDigestBuffer(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
  * Manifest. An optional ID attribute permits a Reference to be referenced
  * from elsewhere.
  *
- * Returns: 0 on succes or aa negative value otherwise.
+ * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
+ * @param node the pointer to &lt;dsig:Reference/&gt; node.
+ * @return 0 on succes or aa negative value otherwise.
  */
 int
 xmlSecDSigReferenceCtxProcessNode(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlNodePtr node) {
@@ -1457,11 +1482,10 @@ xmlSecDSigReferenceCtxProcessNode(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlNodeP
 }
 
 /**
- * xmlSecDSigReferenceCtxDebugDump:
- * @dsigRefCtx:         the pointer to <dsig:Reference/> element processing context.
- * @output:             the pointer to output FILE.
- *
- * Prints debug information about @dsigRefCtx to @output.
+ * @brief Prints debug information about the reference context.
+ * @details Prints debug information about @p dsigRefCtx to @p output.
+ * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
+ * @param output the pointer to output FILE.
  */
 void
 xmlSecDSigReferenceCtxDebugDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* output) {
@@ -1474,17 +1498,8 @@ xmlSecDSigReferenceCtxDebugDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* outp
     } else {
         fprintf(output, "= REFERENCE VERIFICATION CONTEXT\n");
     }
-    switch(dsigRefCtx->status) {
-        case xmlSecDSigStatusUnknown:
-            fprintf(output, "== Status: unknown\n");
-            break;
-        case xmlSecDSigStatusSucceeded:
-            fprintf(output, "== Status: succeeded\n");
-            break;
-        case xmlSecDSigStatusInvalid:
-            fprintf(output, "== Status: invalid\n");
-            break;
-    }
+    fprintf(output, "== Status: %s\n", xmlSecDSigCtxGetStatusString(dsigRefCtx->status));
+
     if(dsigRefCtx->id != NULL) {
         fprintf(output, "== Id: \"%s\"\n", dsigRefCtx->id);
     }
@@ -1507,9 +1522,7 @@ xmlSecDSigReferenceCtxDebugDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* outp
        (xmlSecBufferGetData(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx)) != NULL)) {
 
         fprintf(output, "== PreDigest data - start buffer:\n");
-        (void)fwrite(xmlSecBufferGetData(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx)),
-                     xmlSecBufferGetSize(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx)),
-                     1, output);
+        xmlSecBufferDebugHexDump(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx), output);
         fprintf(output, "\n== PreDigest data - end buffer\n");
     }
 
@@ -1517,19 +1530,16 @@ xmlSecDSigReferenceCtxDebugDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* outp
        (xmlSecBufferGetData(dsigRefCtx->result) != NULL)) {
 
         fprintf(output, "== Result - start buffer:\n");
-        (void)fwrite(xmlSecBufferGetData(dsigRefCtx->result),
-                     xmlSecBufferGetSize(dsigRefCtx->result), 1,
-                     output);
+        xmlSecBufferDebugHexDump(dsigRefCtx->result, output);
         fprintf(output, "\n== Result - end buffer\n");
     }
 }
 
 /**
- * xmlSecDSigReferenceCtxDebugXmlDump:
- * @dsigRefCtx:         the pointer to <dsig:Reference/> element processing context.
- * @output:             the pointer to output FILE.
- *
- * Prints debug information about @dsigRefCtx to @output in output format.
+ * @brief Prints debug information about the reference context in XML format.
+ * @details Prints debug information about @p dsigRefCtx to @p output in output format.
+ * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
+ * @param output the pointer to output FILE.
  */
 void
 xmlSecDSigReferenceCtxDebugXmlDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* output) {
@@ -1542,17 +1552,8 @@ xmlSecDSigReferenceCtxDebugXmlDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* o
     } else {
         fprintf(output, "<ReferenceVerificationContext ");
     }
-    switch(dsigRefCtx->status) {
-        case xmlSecDSigStatusUnknown:
-            fprintf(output, "status=\"unknown\" >\n");
-            break;
-        case xmlSecDSigStatusSucceeded:
-            fprintf(output, "status=\"succeeded\" >\n");
-            break;
-        case xmlSecDSigStatusInvalid:
-            fprintf(output, "status=\"invalid\" >\n");
-            break;
-    }
+    fprintf(output, " status=\"%s\"", xmlSecDSigCtxGetStatusString(dsigRefCtx->status));
+    fprintf(output, ">\n");
 
     fprintf(output, "<Id>");
     xmlSecPrintXmlString(output, dsigRefCtx->id);
@@ -1576,13 +1577,9 @@ xmlSecDSigReferenceCtxDebugXmlDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* o
         fprintf(output, "</DigestMethod>\n");
     }
 
-    if((dsigRefCtx->result != NULL) &&
-       (xmlSecBufferGetData(dsigRefCtx->result) != NULL)) {
-
+    if((dsigRefCtx->result != NULL) && (xmlSecBufferGetData(dsigRefCtx->result) != NULL)) {
         fprintf(output, "<Result>");
-        (void)fwrite(xmlSecBufferGetData(dsigRefCtx->result),
-                     xmlSecBufferGetSize(dsigRefCtx->result), 1,
-                     output);
+        xmlSecBufferDebugHexDump(dsigRefCtx->result, output);
         fprintf(output, "</Result>\n");
     }
 
@@ -1590,9 +1587,7 @@ xmlSecDSigReferenceCtxDebugXmlDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* o
        (xmlSecBufferGetData(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx)) != NULL)) {
 
         fprintf(output, "<PreDigestData>");
-        (void)fwrite(xmlSecBufferGetData(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx)),
-                     xmlSecBufferGetSize(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx)),
-                     1, output);
+        xmlSecBufferDebugHexDump(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx), output);
         fprintf(output, "</PreDigestData>\n");
     }
     if(dsigRefCtx->dsigCtx->operation == xmlSecTransformOperationSign) {
@@ -1603,11 +1598,11 @@ xmlSecDSigReferenceCtxDebugXmlDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* o
 }
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * xmlSecDSigReferenceCtxListKlass
  *
- *************************************************************************/
+  *****************************************************************************/
 static xmlSecPtrListKlass xmlSecDSigReferenceCtxListKlass = {
     BAD_CAST "dsig-reference-list",
     NULL,                                                               /* xmlSecPtrDuplicateItemMethod duplicateItem; */
@@ -1617,11 +1612,10 @@ static xmlSecPtrListKlass xmlSecDSigReferenceCtxListKlass = {
 };
 
 /**
- * xmlSecDSigReferenceCtxListGetKlass:
+ * @brief Gets the dsig:Reference processing contexts list klass.
+ * @details The &lt;dsig:Reference/&gt; element processing contexts list klass.
  *
- * The <dsig:Reference/> element processing contexts list klass.
- *
- * Returns: <dsig:Reference/> element processing context list klass.
+ * @return &lt;dsig:Reference/&gt; element processing context list klass.
  */
 xmlSecPtrListId
 xmlSecDSigReferenceCtxListGetKlass(void) {
@@ -1629,5 +1623,3 @@ xmlSecDSigReferenceCtxListGetKlass(void) {
 }
 
 #endif /* XMLSEC_NO_XMLDSIG */
-
-

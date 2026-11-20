@@ -1,15 +1,20 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Nss keys store
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for precise wording.
- *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2003 America Online, Inc. All rights reserved
  */
 #ifndef __XMLSEC_NSS_KEYSSTORE_H__
 #define __XMLSEC_NSS_KEYSSTORE_H__
+
+/**
+ * @defgroup xmlsec_nss_keysstore NSS Keys Store
+ * @ingroup xmlsec_nss
+ * @brief NSS-specific key store implementation.
+ * @{
+ */
 
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
@@ -18,15 +23,13 @@
 extern "C" {
 #endif /* __cplusplus */
 
-/****************************************************************************
+/******************************************************************************
  *
  * Nss Keys Store
  *
- ***************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecNssKeysStoreId:
- *
- * A Nss keys store klass id.
+ * @brief A Nss keys store klass id.
  */
 #define xmlSecNssKeysStoreId            xmlSecNssKeysStoreGetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecKeyStoreId   xmlSecNssKeysStoreGetKlass      (void);
@@ -43,5 +46,6 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecNssKeysStoreSave  (xmlSecKeyStoreP
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_NSS_KEYSSTORE_H__ */
+/** @} */ /** xmlsec_nss_keysstore */
 
+#endif /* __XMLSEC_NSS_KEYSSTORE_H__ */

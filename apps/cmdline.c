@@ -1,11 +1,12 @@
 /**
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * XMLSec library
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- *
- * See Copyright for the status of this software.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library command line utility: command line parsing routines.
  */
 #if defined(_MSC_VER) && _MSC_VER < 1900
 #define snprintf _snprintf
@@ -191,11 +192,13 @@ xmlSecAppCmdLineMatchParam(const char* argvParam, const char* paramName,
 
     if(canHaveNameString != 0) {
         size_t len = strlen(paramName);
-        if((strncmp(argvParam, paramName, len) == 0) &&
-           ((argvParam[len] == '\0') || (argvParam[len] == ':'))) {
-
-           return(1);
+        if(strncmp(argvParam, paramName, len) != 0) {
+            return(0);
         }
+        if((argvParam[len] != '\0') && (argvParam[len] != ':')) {
+            return(0);
+        }
+        return(1);
     } else if(strcmp(argvParam, paramName) == 0) {
         return(1);
     }
@@ -215,18 +218,16 @@ xmlSecAppCmdLineParamsListFind(xmlSecAppCmdLineParamPtr* params, xmlSecAppCmdLin
         if((params[i]->topics & topics) == 0) {
             continue;
         }
-
         canHaveNameString = ((params[i]->flags & xmlSecAppCmdLineParamFlagParamNameValue) != 0) ? 1 : 0;
-        if((params[i]->fullName != NULL) &&
-           (xmlSecAppCmdLineMatchParam(name, params[i]->fullName, canHaveNameString) == 1)) {
-
-            return(params[i]);
+        if(params[i]->fullName != NULL) {
+            if(xmlSecAppCmdLineMatchParam(name, params[i]->fullName, canHaveNameString) == 1) {
+                return(params[i]);
+            }
         }
-
-        if((params[i]->shortName != NULL) &&
-           (xmlSecAppCmdLineMatchParam(name, params[i]->shortName, canHaveNameString) == 1)) {
-
-            return(params[i]);
+        if(params[i]->shortName != NULL) {
+            if(xmlSecAppCmdLineMatchParam(name, params[i]->shortName, canHaveNameString) == 1) {
+                return(params[i]);
+            }
         }
     }
 
@@ -350,6 +351,7 @@ xmlSecAppCmdLineParamRead(xmlSecAppCmdLineParamPtr param, const char** argv, int
 static time_t
 xmlSecAppGetGmtTime(struct tm* timeptr) {
     time_t t1, t2;
+    struct tm * tm1;
 
     if(timeptr == NULL) {
         return(0);
@@ -357,9 +359,22 @@ xmlSecAppGetGmtTime(struct tm* timeptr) {
 
     /* t1 is gmt time "mapped" to localtime as-is */
     t1 = mktime(timeptr);
+    if(t1 == -1) {
+        fprintf(stderr, "Error: mktime(timeptr) failed");
+        return(0);
+    }
+    tm1 = gmtime(&t1);
+    if(tm1 == NULL) {
+        fprintf(stderr, "Error: gmtime() failed for time=%lld.\n", (long long)t1);
+        return(0);
+    }
 
     /* t2 is "mapped" gmt time converted to gmt */
-    t2 = mktime(gmtime(&t1));
+    t2 = mktime(tm1);
+    if(t2 == -1) {
+        fprintf(stderr, "Error: mktime(tm1) failed");
+        return(0);
+    }
 
     /* shift t1 back by the (t2 - t1) delta */
     return(t1 - (t2 - t1));

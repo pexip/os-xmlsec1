@@ -1,20 +1,14 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:x509utils
- * @Short_description: X509 certificates support functions for GnuTLS.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_gnutls_x509
+ * @brief X509 certificates support functions for GnuTLS.
  */
-
 #include "globals.h"
 
 #ifndef XMLSEC_NO_X509
@@ -27,6 +21,7 @@
 #include <time.h>
 
 #include <gnutls/gnutls.h>
+#include <gnutls/abstract.h>
 #include <gnutls/x509.h>
 #include <gnutls/pkcs12.h>
 
@@ -42,14 +37,15 @@
 #include <xmlsec/gnutls/crypto.h>
 #include <xmlsec/gnutls/x509.h>
 
-#include "x509utils.h"
+#include "private.h"
 #include "../cast_helpers.h"
+#include "../x509_helpers.h"
 
-/**************************************************************************
+/******************************************************************************
  *
  * X509 crt list
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecPtr        xmlSecGnuTLSX509CrtListDuplicateItem    (xmlSecPtr ptr);
 static void             xmlSecGnuTLSX509CrtListDestroyItem      (xmlSecPtr ptr);
 static void             xmlSecGnuTLSX509CrtListDebugDumpItem    (xmlSecPtr ptr,
@@ -101,11 +97,11 @@ xmlSecGnuTLSX509CrtListDebugXmlDumpItem(xmlSecPtr ptr, FILE* output) {
     xmlSecGnuTLSX509CertDebugXmlDump((gnutls_x509_crt_t)ptr, output);
 }
 
-/**************************************************************************
+/******************************************************************************
  *
  * X509 crl list
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecPtr        xmlSecGnuTLSX509CrlListDuplicateItem    (xmlSecPtr ptr);
 static void             xmlSecGnuTLSX509CrlListDestroyItem      (xmlSecPtr ptr);
 static void             xmlSecGnuTLSX509CrlListDebugDumpItem    (xmlSecPtr ptr,
@@ -157,11 +153,11 @@ xmlSecGnuTLSX509CrlListDebugXmlDumpItem(xmlSecPtr ptr, FILE* output) {
     xmlSecGnuTLSX509CrlDebugXmlDump((gnutls_x509_crl_t)ptr, output);
 }
 
-/*************************************************************************
+/******************************************************************************
  *
  * x509 certs utils/helpers
  *
- ************************************************************************/
+  *****************************************************************************/
 
 /* HACK: gnutls doesn't have cert duplicate function, so we simply
  write cert out and then read it back */
@@ -310,9 +306,9 @@ xmlSecGnuTLSX509CertGetIssuerSerial(gnutls_x509_crt_t cert) {
     }
 
     /* convert to string */
-    res = xmlSecGnuTLSASN1IntegerWrite(buf, bufSize);
+    res = xmlSecX509SerialNumberWrite((const xmlSecByte*)buf, (xmlSecSize)bufSize);
     if(res == NULL) {
-        xmlSecInternalError("xmlSecGnuTLSASN1IntegerWrite", NULL);
+        xmlSecInternalError("xmlSecX509SerialNumberWrite", NULL);
         xmlFree(buf);
         return(NULL);
     }
@@ -321,6 +317,42 @@ xmlSecGnuTLSX509CertGetIssuerSerial(gnutls_x509_crt_t cert) {
     xmlFree(buf);
     return(res);
 }
+
+int
+xmlSecGnuTLSX509DigestWrite(gnutls_x509_crt_t cert, const xmlChar* algorithm, xmlSecBufferPtr buf) {
+    gnutls_digest_algorithm_t digestAlgo;
+    xmlSecByte md[XMLSEC_GNUTLS_MAX_DIGEST_SIZE];
+    size_t mdLen = sizeof(md);
+    xmlSecSize mdSize;
+    int err;
+    int ret;
+
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(buf != NULL, -1);
+
+    digestAlgo = xmlSecGnuTLSX509GetDigestFromAlgorithm(algorithm);
+    if(digestAlgo == GNUTLS_DIG_UNKNOWN) {
+        xmlSecInternalError("xmlSecGnuTLSX509GetDigestFromAlgorithm", NULL);
+        return(-1);
+    }
+
+    err = gnutls_x509_crt_get_fingerprint(cert, digestAlgo, md, &mdLen);
+    if((err != GNUTLS_E_SUCCESS) || (mdLen <= 0)) {
+        xmlSecGnuTLSError("gnutls_x509_crt_get_fingerprint", err, NULL);
+        return(-1);
+    }
+    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(mdLen, mdSize, return(-1), NULL);
+
+    ret = xmlSecBufferSetData(buf, md, mdSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecBufferSetData", NULL);
+        return(-1);
+    }
+
+    /* success */
+    return(0);
+}
+
 
 gnutls_x509_crt_t
 xmlSecGnuTLSX509CertRead(const xmlSecByte* buf, xmlSecSize size, xmlSecKeyDataFormat format) {
@@ -474,11 +506,299 @@ xmlSecGnuTLSX509CertDebugXmlDump(gnutls_x509_crt_t cert, FILE* output) {
     }
 }
 
-/*************************************************************************
+
+/******************************************************************************
+ *
+ * x509 certs search ctx
+ *
+  *****************************************************************************/
+int xmlSecGnuTLSX509FindCertCtxInitialize(xmlSecGnuTLSX509FindCertCtxPtr ctx,
+    const xmlChar *subjectName,
+    const xmlChar *issuerName, const xmlChar *issuerSerial,
+    const xmlSecByte * ski, xmlSecSize skiSize
+) {
+    xmlSecAssert2(ctx != NULL, -1);
+
+    memset(ctx, 0, sizeof(*ctx));
+
+    /* TODO: figure out if we can convert the X509 Data into any faster representation */
+    if(subjectName != NULL) {
+        ctx->subjectName = subjectName;
+    }
+    if((issuerName != NULL) && (issuerSerial != NULL)) {
+        ctx->issuerName = issuerName;
+        ctx->issuerSerial = issuerSerial;
+    }
+    if((ski != NULL) && (skiSize > 0)) {
+        ctx->ski = ski;
+        ctx->skiSize = skiSize;
+    }
+
+    /* done! */
+    return(0);
+}
+
+int
+xmlSecGnuTLSX509FindCertCtxInitializeFromValue(xmlSecGnuTLSX509FindCertCtxPtr ctx, xmlSecKeyX509DataValuePtr x509Value) {
+    int ret;
+
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(x509Value != NULL, -1);
+
+    ret = xmlSecGnuTLSX509FindCertCtxInitialize(ctx,
+                x509Value->subject,
+                x509Value->issuerName, x509Value->issuerSerial,
+                xmlSecBufferGetData(&(x509Value->ski)), xmlSecBufferGetSize(&(x509Value->ski))
+    );
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGnuTLSX509FindCertCtxInitialize", NULL);
+        xmlSecGnuTLSX509FindCertCtxFinalize(ctx);
+        return(-1);
+    }
+
+    if((!xmlSecBufferIsEmpty(&(x509Value->digest))) && (x509Value->digestAlgorithm != NULL)) {
+        ctx->digestValue = xmlSecBufferGetData(&(x509Value->digest));
+        ctx->digestLen = xmlSecBufferGetSize(&(x509Value->digest));
+
+        ctx->digestAlgo = xmlSecGnuTLSX509GetDigestFromAlgorithm(x509Value->digestAlgorithm);
+        if(ctx->digestAlgo == GNUTLS_DIG_UNKNOWN) {
+            xmlSecInternalError("xmlSecGnuTLSX509GetDigestFromAlgorithm", NULL);
+            xmlSecGnuTLSX509FindCertCtxFinalize(ctx);
+            return(-1);
+        }
+    }
+
+    return(0);
+}
+
+void xmlSecGnuTLSX509FindCertCtxFinalize(xmlSecGnuTLSX509FindCertCtxPtr ctx) {
+    xmlSecAssert(ctx != NULL);
+
+    memset(ctx, 0, sizeof(*ctx));
+}
+
+
+static int
+xmlSecGnuTLSX509MatchBySubjectName(gnutls_x509_crt_t cert, const xmlChar* subjectName) {
+    xmlChar * certSubjectName;
+
+    xmlSecAssert2(cert != NULL, -1);
+
+    if(subjectName == NULL) {
+        return(0);
+    }
+
+    certSubjectName = xmlSecGnuTLSX509CertGetSubjectDN(cert);
+    if(certSubjectName == NULL) {
+        return(0);
+    }
+
+    /* returns 1 if equal */
+    if(xmlSecGnuTLSX509DnsEqual(subjectName, certSubjectName) != 1) {
+        xmlFree(certSubjectName);
+        return(0);
+    }
+
+    /* success */
+    xmlFree(certSubjectName);
+    return(1);
+}
+
+static int
+xmlSecGnuTLSX509MatchByIssuer(gnutls_x509_crt_t cert,  const xmlChar* issuerName, const xmlChar* issuerSerial) {
+    xmlChar* certIssuerSerial;
+    xmlChar* certIssuerName;
+
+    xmlSecAssert2(cert != NULL, -1);
+
+    if((issuerName == NULL) || (issuerSerial == NULL)) {
+        return(0);
+    }
+
+    certIssuerName = xmlSecGnuTLSX509CertGetIssuerDN(cert);
+    if((certIssuerName == NULL) || (xmlSecGnuTLSX509DnsEqual(issuerName, certIssuerName) != 1)) {
+        xmlFree(certIssuerName);
+        return(0);
+    }
+    xmlFree(certIssuerName);
+
+    certIssuerSerial = xmlSecGnuTLSX509CertGetIssuerSerial(cert);
+    if((certIssuerSerial == NULL) || (!xmlStrEqual(issuerSerial, certIssuerSerial))) {
+        xmlFree(certIssuerSerial);
+        return(0);
+    }
+    xmlFree(certIssuerSerial);
+
+    /* success */
+    return(1);
+}
+
+static int
+xmlSecGnuTLSX509MatchBySki(gnutls_x509_crt_t cert, const xmlSecByte* ski, xmlSecSize skiSize) {
+    int ret;
+
+    xmlSecAssert2(cert != NULL, -1);
+
+    if((ski == NULL) || (skiSize <= 0)) {
+        return(0);
+    }
+
+    /* TODO: get rid of xmlSecGnuTLSX509CertCompareSKI */
+    /* returns 0 if matched */
+    ret = xmlSecGnuTLSX509CertCompareSKI(cert, ski, skiSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGnuTLSX509CertCompareSKI", NULL);
+        return(-1);
+    } else if(ret != 0) {
+        /* not match */
+        return(0);
+    }
+
+    /* success */
+    return(1);
+}
+
+static int
+xmlSecGnuTLSX509MatchByDigest(gnutls_x509_crt_t cert, const xmlSecByte * digestValue, size_t digestLen, gnutls_digest_algorithm_t digestAlgo) {
+    xmlSecByte md[XMLSEC_GNUTLS_MAX_DIGEST_SIZE];
+    size_t mdLen = sizeof(md);
+    int err;
+
+    xmlSecAssert2(cert != NULL, -1);
+
+    if((digestValue == NULL) || (digestLen <= 0) || (digestAlgo == GNUTLS_DIG_UNKNOWN)) {
+        return(0);
+    }
+
+    err = gnutls_x509_crt_get_fingerprint(cert, digestAlgo, md, &mdLen);
+    if((err != GNUTLS_E_SUCCESS) || (mdLen <= 0)) {
+        xmlSecGnuTLSError("gnutls_x509_crt_get_fingerprint", err, NULL);
+        return(-1);
+    }
+    if((mdLen != digestLen) || (memcmp(md, digestValue, digestLen) != 0)) {
+        return(0);
+    }
+
+    /* success */
+    return(1);
+}
+
+
+/* returns 1 for match, 0 for no match, and a negative value if an error occurs */
+int
+xmlSecGnuTLSX509FindCertCtxMatch(xmlSecGnuTLSX509FindCertCtxPtr ctx, gnutls_x509_crt_t cert) {
+    int ret;
+
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(cert != NULL, -1);
+
+    ret = xmlSecGnuTLSX509MatchBySubjectName(cert, ctx->subjectName);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGnuTLSX509MatchBySubjectName", NULL);
+        return(-1);
+    } else if(ret == 1) {
+        /* success! */
+        return(1);
+    }
+
+    ret = xmlSecGnuTLSX509MatchByIssuer(cert, ctx->issuerName, ctx->issuerSerial);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGnuTLSX509MatchByIssuer", NULL);
+        return(-1);
+    } else if(ret == 1) {
+        /* success! */
+        return(1);
+    }
+
+    ret = xmlSecGnuTLSX509MatchBySki(cert, ctx->ski, ctx->skiSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGnuTLSX509MatchBySki", NULL);
+        return(-1);
+    } else if(ret == 1) {
+        /* success! */
+        return(1);
+    }
+
+    ret = xmlSecGnuTLSX509MatchByDigest(cert, ctx->digestValue, ctx->digestLen, ctx->digestAlgo);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGnuTLSX509MatchByDigest", NULL);
+        return(-1);
+    } else if(ret == 1) {
+        /* success! */
+        return(1);
+    }
+
+    /* not found */
+    return(0);
+}
+
+gnutls_digest_algorithm_t
+xmlSecGnuTLSX509GetDigestFromAlgorithm(const xmlChar* href) {
+    /* use SHA256 by default */
+    if(href == NULL) {
+#ifndef XMLSEC_NO_SHA256
+        return(GNUTLS_DIG_SHA256);
+#else  /* XMLSEC_NO_SHA256 */
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
+            "SHA256 is disabled; href=%s", xmlSecErrorsSafeString(href));
+        return(GNUTLS_DIG_UNKNOWN);
+#endif /* XMLSEC_NO_SHA256 */
+    } else
+
+#ifndef XMLSEC_NO_SHA1
+    if(xmlStrcmp(href, xmlSecHrefSha1) == 0) {
+        return(GNUTLS_DIG_SHA1);
+    } else
+#endif /* XMLSEC_NO_SHA1 */
+
+#ifndef XMLSEC_NO_SHA224
+    if(xmlStrcmp(href, xmlSecHrefSha224) == 0) {
+        return(GNUTLS_DIG_SHA224);
+    } else
+#endif /* XMLSEC_NO_SHA224 */
+
+#ifndef XMLSEC_NO_SHA256
+    if(xmlStrcmp(href, xmlSecHrefSha256) == 0) {
+        return(GNUTLS_DIG_SHA256);
+    } else
+#endif /* XMLSEC_NO_SHA256 */
+
+#ifndef XMLSEC_NO_SHA384
+    if(xmlStrcmp(href, xmlSecHrefSha384) == 0) {
+        return(GNUTLS_DIG_SHA384);
+    } else
+#endif /* XMLSEC_NO_SHA384 */
+
+#ifndef XMLSEC_NO_SHA512
+    if(xmlStrcmp(href, xmlSecHrefSha512) == 0) {
+        return(GNUTLS_DIG_SHA512);
+    } else
+#endif /* XMLSEC_NO_SHA512 */
+
+#ifndef XMLSEC_NO_SHA3
+    if(xmlStrcmp(href, xmlSecHrefSha3_224) == 0) {
+        return(GNUTLS_DIG_SHA3_224);
+    } else if(xmlStrcmp(href, xmlSecHrefSha3_256) == 0) {
+        return(GNUTLS_DIG_SHA3_256);
+    } else if(xmlStrcmp(href, xmlSecHrefSha3_384) == 0) {
+        return(GNUTLS_DIG_SHA3_384);
+    } else if(xmlStrcmp(href, xmlSecHrefSha3_512) == 0) {
+        return(GNUTLS_DIG_SHA3_512);
+    } else
+
+#endif /* XMLSEC_NO_SHA3 */
+    {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
+            "href=%s", xmlSecErrorsSafeString(href));
+        return(GNUTLS_DIG_UNKNOWN);
+    }
+}
+
+/******************************************************************************
  *
  * x509 crls utils/helpers
  *
- ************************************************************************/
+  *****************************************************************************/
 
 /* HACK: gnutls doesn't have crl duplicate function, so we simply
  write crl out and then read it back */
@@ -611,7 +931,7 @@ xmlSecGnuTLSX509CrlDerWrite(gnutls_x509_crl_t crl, xmlSecBufferPtr buf) {
     /* get size */
     err = gnutls_x509_crl_export(crl, GNUTLS_X509_FMT_DER, NULL, &bufSizeT);
     if((err != GNUTLS_E_SHORT_MEMORY_BUFFER) || (bufSizeT <= 0)) {
-        xmlSecGnuTLSError("ggnutls_x509_crl_export(GNUTLS_X509_FMT_DER)", err, NULL);
+        xmlSecGnuTLSError("gnutls_x509_crl_export(GNUTLS_X509_FMT_DER)", err, NULL);
         return(-1);
     }
     XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(bufSizeT, bufSize, return(-1), NULL);
@@ -629,7 +949,7 @@ xmlSecGnuTLSX509CrlDerWrite(gnutls_x509_crl_t crl, xmlSecBufferPtr buf) {
     /* write it out */
     err = gnutls_x509_crl_export(crl,GNUTLS_X509_FMT_DER, bufData, &bufSizeT);
     if(err != GNUTLS_E_SUCCESS) {
-        xmlSecGnuTLSError("ggnutls_x509_crl_export(GNUTLS_X509_FMT_DER)", err, NULL);
+        xmlSecGnuTLSError("gnutls_x509_crl_export(GNUTLS_X509_FMT_DER)", err, NULL);
         return(-1);
     }
 
@@ -669,56 +989,16 @@ xmlSecGnuTLSX509CrlDebugXmlDump(gnutls_x509_crl_t crl, FILE* output) {
     }
 }
 
-/*************************************************************************
- *
- * Misc. utils/helpers
- *
- ************************************************************************/
-#define XMLSEC_GNUTLS_INT_TO_STR_MAX_SIZE 64
-xmlChar*
-xmlSecGnuTLSASN1IntegerWrite(const unsigned char * data, size_t len) {
-    xmlChar *res = NULL;
-    unsigned long long int val = 0;
-    size_t ii = 0;
-    int shift = 0;
-    int ret;
-
-    xmlSecAssert2(data != NULL, NULL);
-    xmlSecAssert2(len <= 9, NULL);
-
-    /* HACK : to be fixed after GnuTLS provides a way to read opaque ASN1 integer */
-    for(ii = len; ii > 0; --ii, shift += 8) {
-        val |= ((unsigned long long)data[ii - 1]) << shift;
-    }
-
-    res = (xmlChar*)xmlMalloc(XMLSEC_GNUTLS_INT_TO_STR_MAX_SIZE + 1);
-    if(res == NULL) {
-        xmlSecMallocError(XMLSEC_GNUTLS_INT_TO_STR_MAX_SIZE + 1, NULL);
-        return(NULL);
-    }
-
-    ret = xmlStrPrintf(res, XMLSEC_GNUTLS_INT_TO_STR_MAX_SIZE, "%llu", val);
-    if(ret < 0) {
-        xmlSecXmlError("xmlStrPrintf", NULL);
-        xmlFree(res);
-        return(NULL);
-    }
-
-    return(res);
-}
-
-/*************************************************************************
+/******************************************************************************
  *
  * pkcs12 utils/helpers
  *
- ************************************************************************/
+  *****************************************************************************/
 int
-xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
-                             const char *pwd,
-                             gnutls_x509_privkey_t * priv_key,
-                             gnutls_x509_crt_t * key_cert,
-                             xmlSecPtrListPtr certsList)
-{
+xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const char *pwd,
+    gnutls_x509_privkey_t * priv_key, gnutls_x509_crt_t * key_cert, xmlSecPtrListPtr certsList,
+    xmlChar ** keyName
+) {
     gnutls_pkcs12_t pkcs12 = NULL;
     gnutls_pkcs12_bag_t bag = NULL;
     gnutls_x509_crt_t cert = NULL;
@@ -737,6 +1017,8 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
     xmlSecAssert2(key_cert!= NULL, -1);
     xmlSecAssert2((*key_cert) == NULL, -1);
     xmlSecAssert2(certsList != NULL, -1);
+    xmlSecAssert2(keyName != NULL, -1);
+    xmlSecAssert2((*keyName) == NULL, -1);
 
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(dataSize, dataLen, return(-1), NULL);
 
@@ -835,6 +1117,22 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
                     if(err != GNUTLS_E_SUCCESS) {
                         xmlSecGnuTLSError("gnutls_x509_privkey_import_pkcs8", err, NULL);
                         goto done;
+                    }
+
+                    if((*keyName) == NULL) {
+                        char * name = NULL;
+                        err = gnutls_pkcs12_bag_get_friendly_name(bag, ii, &name);
+                        if(err != GNUTLS_E_SUCCESS) {
+                            xmlSecGnuTLSError("gnutls_pkcs12_bag_get_friendly_name", err, NULL);
+                            goto done;
+                        }
+                        if(name != NULL) {
+                            (*keyName) = xmlStrdup(BAD_CAST name);
+                            if((*keyName) == NULL) {
+                                xmlSecStrdupError(BAD_CAST name, NULL);
+                                goto done;
+                            }
+                        }
                     }
                 }
                 break;
@@ -943,68 +1241,11 @@ done:
     return(res);
 }
 
-xmlSecKeyDataPtr
-xmlSecGnuTLSCreateKeyDataAndAdoptPrivKey(gnutls_x509_privkey_t priv_key) {
-    xmlSecKeyDataPtr res = NULL;
-    int key_alg;
-    int ret;
-
-    xmlSecAssert2(priv_key != NULL, NULL);
-
-    /* create key value data */
-    key_alg = gnutls_x509_privkey_get_pk_algorithm(priv_key);
-    if(key_alg < 0) {
-        xmlSecGnuTLSError("gnutls_x509_privkey_get_pk_algorithm", key_alg < 0, NULL);
-        return (NULL);
-    }
-    switch(key_alg) {
-#ifndef XMLSEC_NO_RSA
-    case GNUTLS_PK_RSA:
-        res = xmlSecKeyDataCreate(xmlSecGnuTLSKeyDataRsaId);
-        if(res == NULL) {
-            xmlSecInternalError("xmlSecKeyDataCreate(KeyDataRsaId)", NULL);
-            return(NULL);
-        }
-
-        ret = xmlSecGnuTLSKeyDataRsaAdoptPrivateKey(res, priv_key);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecGnuTLSKeyDataRsaAdoptPrivateKey(KeyDataRsaId)", NULL);
-            xmlSecKeyDataDestroy(res);
-            return(NULL);
-        }
-        break;
-#endif /* XMLSEC_NO_RSA */
-
-#ifndef XMLSEC_NO_DSA
-    case GNUTLS_PK_DSA:
-        res = xmlSecKeyDataCreate(xmlSecGnuTLSKeyDataDsaId);
-        if(res == NULL) {
-            xmlSecInternalError("xmlSecKeyDataCreate(KeyDataDsaId)", NULL);
-            return(NULL);
-        }
-
-        ret = xmlSecGnuTLSKeyDataDsaAdoptPrivateKey(res, priv_key);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecGnuTLSKeyDataDsaAdoptPrivateKey(KeyDataDsaId)", NULL);
-            xmlSecKeyDataDestroy(res);
-            return(NULL);
-        }
-        break;
-#endif /* XMLSEC_NO_DSA */
-    default:
-        xmlSecInvalidIntegerTypeError("key_alg", key_alg, "supported algorithm", NULL);
-        return(NULL);
-    }
-
-    /* done */
-    return(res);
-}
-
-/*************************************************************************
+/******************************************************************************
  *
  * LDAP DN parser
  *
- ************************************************************************/
+  *****************************************************************************/
 void
 xmlSecGnuTLSDnAttrsInitialize(xmlSecGnuTLSDnAttr * attrs, xmlSecSize attrsSize) {
     xmlSecAssert(attrs != NULL);
@@ -1351,6 +1592,3 @@ done:
 
 
 #endif /* XMLSEC_NO_X509 */
-
-
-

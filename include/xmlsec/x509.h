@@ -1,81 +1,32 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 #ifndef __XMLSEC_X509_H__
 #define __XMLSEC_X509_H__
 
-#ifndef XMLSEC_NO_X509
-
-#include <stdio.h>
-
-#include <libxml/tree.h>
-#include <libxml/parser.h>
-
-#include <xmlsec/exports.h>
-#include <xmlsec/xmlsec.h>
 #include <xmlsec/buffer.h>
-#include <xmlsec/list.h>
-#include <xmlsec/keys.h>
-#include <xmlsec/keysmngr.h>
-#include <xmlsec/keyinfo.h>
-#include <xmlsec/transforms.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
 
 /**
- * XMLSEC_X509DATA_CERTIFICATE_NODE:
- *
- * DEPRECATED. <dsig:X509Certificate/> node found or would be written back.
+ * @brief The content of a child of X509Data node.
+ * @details The content of a child of &lt;X509Data/&gt; node. Not all values will be set!
  */
-#define XMLSEC_X509DATA_CERTIFICATE_NODE                        0x00000001
-/**
- * XMLSEC_X509DATA_SUBJECTNAME_NODE:
- *
- * DEPRECATED. <dsig:X509SubjectName/> node found or would be written back.
- */
-#define XMLSEC_X509DATA_SUBJECTNAME_NODE                        0x00000002
-/**
- * XMLSEC_X509DATA_ISSUERSERIAL_NODE:
- *
- * DEPRECATED. <dsig:X509IssuerSerial/> node found or would be written back.
- */
-#define XMLSEC_X509DATA_ISSUERSERIAL_NODE                       0x00000004
-/**
- * XMLSEC_X509DATA_SKI_NODE:
- *
- * DEPRECATED. <dsig:X509SKI/> node found or would be written back.
- */
-#define XMLSEC_X509DATA_SKI_NODE                                0x00000008
-/**
- * XMLSEC_X509DATA_CRL_NODE:
- *
- * DEPRECATED. <dsig:X509CRL/> node found or would be written back.
- */
-#define XMLSEC_X509DATA_CRL_NODE                                0x00000010
-/**
- * XMLSEC_X509DATA_DEFAULT:
- *
- * DEPRECATED. Default set of nodes to write in case of empty
- * <dsig:X509Data/> node template.
- */
-#define XMLSEC_X509DATA_DEFAULT \
-        (XMLSEC_X509DATA_CERTIFICATE_NODE | XMLSEC_X509DATA_CRL_NODE)
+struct _xmlSecKeyX509DataValue {
+    xmlSecBuffer cert;  /**< the certificate from &lt;dsig:X509Certificate/&gt; node. */
+    xmlSecBuffer crl;  /**< the crl from &lt;dsig:X509CRL/&gt; node. */
 
-XMLSEC_DEPRECATED XMLSEC_EXPORT int xmlSecX509DataGetNodeContent    (xmlNodePtr node,
-                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
+    xmlSecBuffer ski;  /**< the ski from &lt;dsig:X509SKI/&gt; node. */
 
-#ifdef __cplusplus
-}
-#endif /* __cplusplus */
+    xmlChar* subject;  /**< the subject name from <dsig:X509SubjectName /> node. */
 
-#endif /* XMLSEC_NO_X509 */
+    xmlChar* issuerName;  /**< the ski from &lt;dsig:X509IssuerSerial/&gt; node. */
+    xmlChar* issuerSerial;  /**< the ski from &lt;dsig:X509IssuerSerial/&gt; node. */
+
+    xmlChar* digestAlgorithm;  /**< the #digest algorithm from &lt;dsig11:X509Digest/&gt; node. */
+    xmlSecBuffer digest;  /**< the digest from &lt;dsig11:X509Digest/&gt; node. */
+};
 
 #endif /* __XMLSEC_X509_H__ */
-

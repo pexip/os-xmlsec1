@@ -1,61 +1,66 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:app
- * @Short_description: Application support functions for GnuTLS.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_gnutls_app
+ * @brief Application support functions for GnuTLS.
+ * @details Common functions for the xmlsec1 command-line utility for GnuTLS.
  */
-
 #include "globals.h"
 
 #include <string.h>
 
+#include <gnutls/abstract.h>
+#include <gnutls/gnutls.h>
+
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
-#include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
+#include <xmlsec/transforms.h>
+#include <xmlsec/private.h>
 
 #include <xmlsec/gnutls/app.h>
 #include <xmlsec/gnutls/crypto.h>
+#include <xmlsec/gnutls/keysstore.h>
 #include <xmlsec/gnutls/x509.h>
 
 #include "../cast_helpers.h"
-#include "x509utils.h"
+#include "private.h"
 
-/**************************************************************************
- *
- * We use xmlsec-gcrypt for all the basic crypto ops
- *
- *****************************************************************************/
-#include <xmlsec/gcrypt/crypto.h>
-#include <xmlsec/gcrypt/app.h>
 
-static xmlSecKeyPtr     xmlSecGnuTLSAppKeyFromCertLoad          (const char *filename,
-                                                                 xmlSecKeyDataFormat format);
+static xmlSecKeyPtr     xmlSecGnuTLSAppPemDerKeyLoadMemory      (const xmlSecByte * data,
+                                                                 xmlSecSize dataSize,
+                                                                 gnutls_x509_crt_fmt_t fmt);
+
+static xmlSecKeyPtr     xmlSecGnuTLSAppPkcs8KeyLoadMemory       (const xmlSecByte * data,
+                                                                 xmlSecSize dataSize,
+                                                                 gnutls_x509_crt_fmt_t fmt,
+                                                                 const char *pwd,
+                                                                 void* pwdCallback,
+                                                                 void* pwdCallbackCtx);
+
+#ifndef XMLSEC_NO_X509
 static xmlSecKeyPtr     xmlSecGnuTLSAppKeyFromCertLoadMemory    (const xmlSecByte* data,
                                                                  xmlSecSize dataSize,
                                                                  xmlSecKeyDataFormat format);
+#endif /* XMLSEC_NO_X509 */
+
 
 /**
- * xmlSecGnuTLSAppInit:
- * @config:             the path to GnuTLS configuration (unused).
+ * @brief Initializes the GnuTLS crypto engine.
+ * @details General crypto engine initialization. This function is used
+ * by the XMLSec command-line utility and is called before the
+ * #xmlSecInit function.
  *
- * General crypto engine initialization. This function is used
- * by XMLSec command line utility and called before
- * @xmlSecInit function.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param config the path to GnuTLS configuration (unused).
+ * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecGnuTLSAppInit(const char* config) {
+xmlSecGnuTLSAppInit(const char* config XMLSEC_ATTRIBUTE_UNUSED) {
     int err;
 
     err = gnutls_global_init();
@@ -64,88 +69,118 @@ xmlSecGnuTLSAppInit(const char* config) {
         return(-1);
     }
 
-    return(xmlSecGCryptAppInit(config));
+    return(0);
 }
 
 /**
- * xmlSecGnuTLSAppShutdown:
+ * @brief Shuts down the GnuTLS crypto engine.
+ * @details General crypto engine shutdown. This function is used
+ * by the XMLSec command-line utility and is called after the
+ * #xmlSecShutdown function.
  *
- * General crypto engine shutdown. This function is used
- * by XMLSec command line utility and called after
- * @xmlSecShutdown function.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGnuTLSAppShutdown(void) {
     gnutls_global_deinit();
-
-    return(xmlSecGCryptAppShutdown());
+    return(0);
 }
 
 /**
- * xmlSecGnuTLSAppKeyLoad:
- * @filename:           the key filename.
- * @format:             the key file format.
- * @pwd:                the key file password.
- * @pwdCallback:        the key password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key from the a file.
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @brief Reads a key from a file.
+ * @param filename the key filename.
+ * @param type the expected key type.
+ * @param format the key file format.
+ * @param pwd the key file password.
+ * @param pwdCallback the key password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
-xmlSecGnuTLSAppKeyLoad(const char *filename, xmlSecKeyDataFormat format,
-                        const char *pwd,
-                        void* pwdCallback,
-                        void* pwdCallbackCtx) {
+xmlSecGnuTLSAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED, xmlSecKeyDataFormat format,
+    const char *pwd, void* pwdCallback, void* pwdCallbackCtx
+) {
     xmlSecKeyPtr key;
+    xmlSecBuffer buffer;
+    xmlSecByte * data;
+    xmlSecSize dataSize;
+    int ret;
 
     xmlSecAssert2(filename != NULL, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
+    UNREFERENCED_PARAMETER(type);
 
-    switch(format) {
-#ifndef XMLSEC_NO_X509
-    case xmlSecKeyDataFormatPkcs12:
-        key = xmlSecGnuTLSAppPkcs12Load(filename, pwd, pwdCallback, pwdCallbackCtx);
-        break;
-    case xmlSecKeyDataFormatCertPem:
-    case xmlSecKeyDataFormatCertDer:
-        key = xmlSecGnuTLSAppKeyFromCertLoad(filename, format);
-        break;
-#endif /* XMLSEC_NO_X509 */
-    default:
-        key = xmlSecGCryptAppKeyLoad(filename, format, pwd, pwdCallback, pwdCallbackCtx);
-        break;
+    /* read file into memory */
+    ret = xmlSecBufferInitialize(&buffer, 4*1024);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecBufferInitialize", NULL);
+        return(NULL);
+    }
+    ret = xmlSecBufferReadFile(&buffer, filename);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecBufferReadFile", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
+        return(NULL);
+    }
+    data = xmlSecBufferGetData(&buffer);
+    dataSize = xmlSecBufferGetSize(&buffer);
+    if((data == NULL) || (dataSize <= 0)) {
+        xmlSecInternalError2("xmlSecBufferReadFile", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
+        return(NULL);
     }
 
+    /* read key */
+    key = xmlSecGnuTLSAppKeyLoadMemory(data, dataSize, format, pwd, pwdCallback, pwdCallbackCtx);
+    if(key == NULL) {
+        xmlSecInternalError2("xmlSecGnuTLSAppKeyLoadMemory", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
+        return(NULL);
+    }
+
+    /* success */
+    xmlSecBufferFinalize(&buffer);
     return(key);
 }
 
 /**
- * xmlSecGnuTLSAppKeyLoadMemory:
- * @data:               the binary key data.
- * @dataSize:           the size of binary key.
- * @format:             the key file format.
- * @pwd:                the key file password.
- * @pwdCallback:        the key password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key from the memory buffer.
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @brief Reads a key from the memory buffer.
+ * @param data the binary key data.
+ * @param dataSize the size of binary key.
+ * @param format the key file format.
+ * @param pwd the key file password.
+ * @param pwdCallback the key password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
-xmlSecGnuTLSAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
-                        xmlSecKeyDataFormat format, const char *pwd,
-                        void* pwdCallback, void* pwdCallbackCtx) {
+xmlSecGnuTLSAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize,  xmlSecKeyDataFormat format,
+    const char *pwd, void* pwdCallback, void* pwdCallbackCtx)
+{
     xmlSecKeyPtr key;
 
     xmlSecAssert2(data != NULL, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
 
     switch(format) {
+    /* "raw" pem / der keys */
+    case xmlSecKeyDataFormatPem:
+        key = xmlSecGnuTLSAppPemDerKeyLoadMemory(data, dataSize, GNUTLS_X509_FMT_PEM);
+        break;
+    case xmlSecKeyDataFormatDer:
+        key = xmlSecGnuTLSAppPemDerKeyLoadMemory(data, dataSize, GNUTLS_X509_FMT_DER);
+        break;
+
+    case xmlSecKeyDataFormatPkcs8Pem:
+        key = xmlSecGnuTLSAppPkcs8KeyLoadMemory(data, dataSize, GNUTLS_X509_FMT_PEM, pwd, pwdCallback, pwdCallbackCtx);
+        break;
+    case xmlSecKeyDataFormatPkcs8Der:
+        key = xmlSecGnuTLSAppPkcs8KeyLoadMemory(data, dataSize, GNUTLS_X509_FMT_DER, pwd, pwdCallback, pwdCallbackCtx);
+        break;
+
 #ifndef XMLSEC_NO_X509
     case xmlSecKeyDataFormatPkcs12:
         key = xmlSecGnuTLSAppPkcs12LoadMemory(data, dataSize, pwd, pwdCallback, pwdCallbackCtx);
@@ -156,26 +191,28 @@ xmlSecGnuTLSAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
         break;
 #endif /* XMLSEC_NO_X509 */
     default:
-        key = xmlSecGCryptAppKeyLoadMemory(data, dataSize, format, pwd, pwdCallback, pwdCallbackCtx);
-        break;
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        return(NULL);
     }
+
+    /* done */
     return(key);
 }
 
 #ifndef XMLSEC_NO_X509
+
 /**
- * xmlSecGnuTLSAppKeyCertLoad:
- * @key:                the pointer to key.
- * @filename:           the certificate filename.
- * @format:             the certificate file format.
+ * @brief Reads a certificate from a file and adds to key.
+ * @details Reads the certificate from @p filename and adds it to key.
  *
- * Reads the certificate from $@filename and adds it to key.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param key the pointer to key.
+ * @param filename the certificate filename.
+ * @param format the certificate file format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecGnuTLSAppKeyCertLoad(xmlSecKeyPtr key, const char* filename,
-                          xmlSecKeyDataFormat format) {
+xmlSecGnuTLSAppKeyCertLoad(xmlSecKeyPtr key, const char* filename, xmlSecKeyDataFormat format) {
     xmlSecBuffer buffer;
     int ret;
 
@@ -213,24 +250,100 @@ xmlSecGnuTLSAppKeyCertLoad(xmlSecKeyPtr key, const char* filename,
     return(0);
 }
 
+
+/* returns 1 if matches, 0 if not, or a negative value on error */
+static int
+xmlSecGnuTLSAppCheckCertMatchesKey(xmlSecKeyPtr key,  gnutls_x509_crt_t cert) {
+    xmlSecKeyDataPtr keyData = NULL;
+    gnutls_pubkey_t pubkey = NULL;
+    gnutls_pubkey_t cert_pubkey = NULL;
+    gnutls_datum_t der_pubkey = { NULL, 0 };
+    gnutls_datum_t der_cert_pubkey = { NULL, 0 };
+    int err;
+    int res = -1;
+
+    xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(cert != NULL, -1);
+
+    /* get key's pubkey and its der encoding */
+    keyData = xmlSecKeyGetValue(key);
+    if(keyData == NULL) {
+        res = 0; /* no key -> no match */
+        goto done;
+    }
+    pubkey = xmlSecGnuTLSAsymKeyDataGetPublicKey(keyData);
+    if(pubkey == NULL) {
+        xmlSecInternalError("xmlSecGnuTLSAsymKeyDataGetPublicKey", NULL);
+        goto done;
+    }
+    err = gnutls_pubkey_export2(pubkey, GNUTLS_X509_FMT_DER, &der_pubkey);
+    if((err != GNUTLS_E_SUCCESS) || (der_pubkey.data == NULL)) {
+        xmlSecGnuTLSError("gnutls_pubkey_export2", err, NULL);
+        goto done;
+    }
+
+    /* get certs's pubkey and its der encoding */
+    err = gnutls_pubkey_init(&cert_pubkey);
+    if (err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_pubkey_init", err, NULL);
+        goto done;
+    }
+
+    err = gnutls_pubkey_import_x509(cert_pubkey, cert, 0);
+    if (err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_pubkey_import_x509", err, NULL);
+        goto done;
+    }
+    err = gnutls_pubkey_export2(cert_pubkey, GNUTLS_X509_FMT_DER, &der_cert_pubkey);
+    if((err != GNUTLS_E_SUCCESS) || (der_cert_pubkey.data == NULL)) {
+        xmlSecGnuTLSError("gnutls_pubkey_export2", err, NULL);
+        goto done;
+    }
+
+    /* compare */
+    if(der_pubkey.size != der_cert_pubkey.size) {
+        res = 0; /* different size -> no match */
+        goto done;
+    }
+    if(memcmp(der_pubkey.data, der_cert_pubkey.data, der_pubkey.size) != 0) {
+        res = 0; /* different data -> no match */
+        goto done;
+    }
+
+    /* match! */
+    res = 1;
+
+done:
+    if (cert_pubkey) {
+        gnutls_pubkey_deinit(cert_pubkey);
+    }
+    if(der_pubkey.data != NULL) {
+        gnutls_free(der_pubkey.data);
+    }
+    if(der_cert_pubkey.data != NULL) {
+        gnutls_free(der_cert_pubkey.data);
+    }
+    return(res);
+}
+
+
 /**
- * xmlSecGnuTLSAppKeyCertLoadMemory:
- * @key:                the pointer to key.
- * @data:               the certificate binary data.
- * @dataSize:           the certificate binary data size.
- * @format:             the certificate file format.
+ * @brief Reads a certificate from memory and adds to key.
+ * @details Reads the certificate from memory buffer and adds it to key.
  *
- * Reads the certificate from memory buffer and adds it to key.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param key the pointer to key.
+ * @param data the certificate binary data.
+ * @param dataSize the certificate binary data size.
+ * @param format the certificate file format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecGnuTLSAppKeyCertLoadMemory(xmlSecKeyPtr key,
-    const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format)
-{
+xmlSecGnuTLSAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSecSize dataSize,
+    xmlSecKeyDataFormat format
+) {
     gnutls_x509_crt_t cert = NULL;
-    gnutls_x509_crt_t keyCert = NULL;
-    xmlSecKeyDataPtr keyData;
+    xmlSecKeyDataPtr x509Data;
+    int isKeyCert = 0;
     int ret;
     int res = -1;
 
@@ -239,39 +352,45 @@ xmlSecGnuTLSAppKeyCertLoadMemory(xmlSecKeyPtr key,
     xmlSecAssert2(dataSize > 0, -1);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
-    /* read cert and make a copy for the keyCert */
+    /* read cert */
     cert = xmlSecGnuTLSX509CertRead(data, dataSize, format);
     if(cert == NULL) {
         xmlSecInternalError("xmlSecGnuTLSX509CertRead", NULL);
         goto done;
     }
 
-    keyCert = xmlSecGnuTLSX509CertDup(cert);
-    if(keyCert == NULL) {
-        xmlSecInternalError("xmlSecGnuTLSX509CertDup", NULL);
-        goto done;
-    }
-
-    /* add both cert and keyCert to the keyData */
-    keyData = xmlSecKeyEnsureData(key, xmlSecGnuTLSKeyDataX509Id);
-    if(keyData == NULL) {
+    /* add cert to key */
+    x509Data = xmlSecKeyEnsureData(key, xmlSecGnuTLSKeyDataX509Id);
+    if(x509Data == NULL) {
         xmlSecInternalError("xmlSecKeyEnsureData", NULL);
         goto done;
     }
 
-    ret = xmlSecGnuTLSKeyDataX509AdoptKeyCert(keyData, keyCert);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecGnuTLSKeyDataX509AdoptKeyCert", NULL);
-        goto done;
+    /* do we want to add this cert as a key cert? */
+    if(xmlSecGnuTLSKeyDataX509GetKeyCert(x509Data) == NULL) {
+        ret = xmlSecGnuTLSAppCheckCertMatchesKey(key, cert);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecGnuTLSAppCheckCertMatchesKey", NULL);
+            goto done;
+        }
+        if(ret == 1) {
+            isKeyCert = 1;
+        }
     }
-    keyCert = NULL; /* owned by keyData now */
-
-    ret = xmlSecGnuTLSKeyDataX509AdoptCert(keyData, cert);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecGnuTLSKeyDataX509AdoptCert", NULL);
-        goto done;
+    if(isKeyCert != 0) {
+        ret = xmlSecGnuTLSKeyDataX509AdoptKeyCert(x509Data, cert);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecGnuTLSKeyDataX509AdoptKeyCert", NULL);
+            goto done;
+        }
+    } else {
+        ret = xmlSecGnuTLSKeyDataX509AdoptCert(x509Data, cert);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecGnuTLSKeyDataX509AdoptCert", NULL);
+            goto done;
+        }
     }
-    cert = NULL; /* owned by key data now */
+    cert = NULL; /* owned by x509Data now */
 
     /* success */
     res = 0;
@@ -280,93 +399,57 @@ done:
     if(cert != NULL) {
         gnutls_x509_crt_deinit(cert);
     }
-    if(keyCert != NULL) {
-        gnutls_x509_crt_deinit(keyCert);
-    }
     return(res);
 }
 
 /**
- * xmlSecGnuTLSAppPkcs12Load:
- * @filename:           the PKCS12 key filename.
- * @pwd:                the PKCS12 file password.
- * @pwdCallback:        the password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key and all associated certificates from the PKCS12 file.
- * For uniformity, call xmlSecGnuTLSAppKeyLoad instead of this function. Pass
+ * @brief Reads key and certificates from PKCS12 file.
+ * @details Reads a key and all associated certificates from the PKCS12 file.
+ * For uniformity, call #xmlSecGnuTLSAppKeyLoadEx instead of this function. Pass
  * in format=xmlSecKeyDataFormatPkcs12.
  *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @param filename the PKCS12 key filename.
+ * @param pwd the PKCS12 file password.
+ * @param pwdCallback the password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecGnuTLSAppPkcs12Load(const char *filename,
                           const char *pwd,
                           void* pwdCallback,
                           void* pwdCallbackCtx) {
-    xmlSecKeyPtr key;
-    xmlSecBuffer buffer;
-    int ret;
-
-    xmlSecAssert2(filename != NULL, NULL);
-
-    ret = xmlSecBufferInitialize(&buffer, 4*1024);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferInitialize", NULL);
-        return(NULL);
-    }
-
-    ret = xmlSecBufferReadFile(&buffer, filename);
-    if((ret < 0) || (xmlSecBufferGetData(&buffer) == NULL) || (xmlSecBufferGetSize(&buffer) <= 0)) {
-        xmlSecInternalError2("xmlSecBufferReadFile", NULL,
-                            "filename=%s", xmlSecErrorsSafeString(filename));
-        xmlSecBufferFinalize(&buffer);
-        return(NULL);
-    }
-
-    key = xmlSecGnuTLSAppPkcs12LoadMemory(xmlSecBufferGetData(&buffer),
-                    xmlSecBufferGetSize(&buffer),
-                    pwd, pwdCallback, pwdCallbackCtx);
-    if(key == NULL) {
-        xmlSecInternalError2("xmlSecGnuTLSAppPkcs12LoadMemory", NULL,
-                            "filename=%s", xmlSecErrorsSafeString(filename));
-        xmlSecBufferFinalize(&buffer);
-        return(NULL);
-    }
-
-    /* cleanup */
-    xmlSecBufferFinalize(&buffer);
-    return(key);
+    return(xmlSecGnuTLSAppKeyLoadEx(filename, xmlSecKeyDataTypePrivate, xmlSecKeyDataFormatPkcs12,
+        pwd, pwdCallback, pwdCallbackCtx));
 }
 
 /**
- * xmlSecGnuTLSAppPkcs12LoadMemory:
- * @data:               the PKCS12 binary data.
- * @dataSize:           the PKCS12 binary data size.
- * @pwd:                the PKCS12 file password.
- * @pwdCallback:        the password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key and all associated certificates from the PKCS12 data in memory buffer.
+ * @brief Reads key and certs from PKCS12 memory buffer.
+ * @details Reads a key and all associated certificates from the PKCS12 data in the memory buffer.
  * For uniformity, call xmlSecGnuTLSAppKeyLoadMemory instead of this function. Pass
  * in format=xmlSecKeyDataFormatPkcs12.
  *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @param data the PKCS12 binary data.
+ * @param dataSize the PKCS12 binary data size.
+ * @param pwd the PKCS12 file password.
+ * @param pwdCallback the password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecGnuTLSAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
-                                const char *pwd,
-                                void* pwdCallback ATTRIBUTE_UNUSED,
-                                void* pwdCallbackCtx ATTRIBUTE_UNUSED)
-{
+    const char *pwd, void* pwdCallback XMLSEC_ATTRIBUTE_UNUSED, void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED
+) {
     xmlSecKeyPtr key = NULL;
     xmlSecKeyPtr res = NULL;
     xmlSecPtrList certsList;
-    xmlSecKeyDataPtr keyData = NULL;
     xmlSecKeyDataPtr x509Data = NULL;
-    gnutls_x509_privkey_t priv_key = NULL;
+    gnutls_x509_privkey_t x509_privkey = NULL;
+    gnutls_privkey_t privkey = NULL;
     gnutls_x509_crt_t key_cert = NULL;
+    xmlChar * keyName = NULL;
     xmlSecSize certsSize;
+    int err;
     int ret;
 
     xmlSecAssert2(data != NULL, NULL);
@@ -380,41 +463,47 @@ xmlSecGnuTLSAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
     }
 
     /* load pkcs12 */
-    ret = xmlSecGnuTLSPkcs12LoadMemory(data, dataSize, pwd, &priv_key, &key_cert, &certsList);
-    if((ret < 0) || (priv_key == NULL)) {
+    ret = xmlSecGnuTLSPkcs12LoadMemory(data, dataSize, pwd, &x509_privkey, &key_cert, &certsList, &keyName);
+    if((ret < 0) || (x509_privkey == NULL)) {
         xmlSecInternalError("xmlSecGnuTLSPkcs12LoadMemory", NULL);
         goto done;
     }
 
+    /* convert x509 privkey to privkey */
+    err = gnutls_privkey_init(&privkey);
+    if (err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_privkey_init", err, NULL);
+        goto done;
+    }
+
+    err = gnutls_privkey_import_x509(privkey, x509_privkey, GNUTLS_PRIVKEY_IMPORT_AUTO_RELEASE);
+    if (err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_privkey_import_x509", err, NULL);
+       goto done;
+    }
+    x509_privkey = NULL; /* owned by privkey now */
+
+
     /* create key */
-    key = xmlSecKeyCreate();
+    key = xmlSecGnuTLSAsymmetricKeyCreatePriv(privkey);
     if(key == NULL) {
-        xmlSecInternalError("xmlSecKeyCreate", NULL);
+        xmlSecInternalError("xmlSecGnuTLSAsymmetricKeyCreatePriv", NULL);
         goto done;
     }
+    privkey = NULL; /* owned by key now */
 
-    /* create key value data */
-    keyData = xmlSecGnuTLSCreateKeyDataAndAdoptPrivKey(priv_key);
-    if(keyData == NULL) {
-        xmlSecInternalError("xmlSecGnuTLSCreateKeyDataAndAdoptPrivKey", NULL);
-        goto done;
+    /* set key name */
+    if(keyName != NULL) {
+        ret = xmlSecKeySetName(key, keyName);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecKeySetName", NULL);
+            goto done;
+        }
     }
-    priv_key = NULL; /* owned by keyData now */
-
-    ret = xmlSecKeySetValue(key, keyData);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecKeySetValue",
-                            xmlSecKeyDataGetName(x509Data));
-        goto done;
-    }
-    keyData = NULL; /* owned by key now */
-
 
     /* create x509 certs data */
     certsSize = xmlSecPtrListGetSize(&certsList);
     if((certsSize > 0) || (key_cert != NULL)) {
-        xmlSecSize ii;
-
         x509Data = xmlSecKeyDataCreate(xmlSecGnuTLSKeyDataX509Id);
         if(x509Data == NULL) {
             xmlSecInternalError("xmlSecKeyDataCreate(xmlSecGnuTLSKeyDataX509Id)", NULL);
@@ -432,8 +521,8 @@ xmlSecGnuTLSAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
         }
 
         /* copy all other certs */
-        for(ii = 0; ii < certsSize; ++ii) {
-            gnutls_x509_crt_t cert = xmlSecPtrListRemoveAndReturn(&certsList, ii);
+        while(xmlSecPtrListGetSize(&certsList) > 0) {
+            gnutls_x509_crt_t cert = xmlSecPtrListRemoveAndReturn(&certsList, 0);
             if(cert == NULL) {
                 continue;
             }
@@ -461,14 +550,17 @@ xmlSecGnuTLSAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
     key = NULL;
 
 done:
+    if(keyName != NULL) {
+        xmlFree(keyName);
+    }
     if(key_cert != NULL) {
         gnutls_x509_crt_deinit(key_cert);
     }
-    if(priv_key != NULL) {
-        gnutls_x509_privkey_deinit(priv_key);
+    if(x509_privkey != NULL) {
+        gnutls_x509_privkey_deinit(x509_privkey);
     }
-    if(keyData != NULL) {
-        xmlSecKeyDataDestroy(keyData);
+    if(privkey != NULL) {
+        gnutls_privkey_deinit(privkey);
     }
     if(x509Data != NULL) {
         xmlSecKeyDataDestroy(x509Data);
@@ -479,57 +571,183 @@ done:
     xmlSecPtrListFinalize(&certsList);
     return(res);
 }
+#endif /* XMLSEC_NO_X509 */
 
-static xmlSecKeyPtr
-xmlSecGnuTLSAppKeyFromCertLoad(const char *filename,
-                               xmlSecKeyDataFormat format)
-{
-    xmlSecKeyPtr key;
-    xmlSecBuffer buffer;
-    int ret;
 
-    xmlSecAssert2(filename != NULL, NULL);
+static gnutls_privkey_t
+xmlSecGnuTLSAppPemDerPrivKeyLoadMemory(const gnutls_datum_t * datum, gnutls_x509_crt_fmt_t fmt) {
+    gnutls_x509_privkey_t x509_privkey = NULL;
+    gnutls_privkey_t privkey = NULL;
+    int err;
 
-    ret = xmlSecBufferInitialize(&buffer, 4*1024);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferInitialize", NULL);
+    xmlSecAssert2(datum != NULL, NULL);
+
+    err = gnutls_x509_privkey_init(&x509_privkey);
+    if(err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_x509_privkey_init", err, NULL);
         return(NULL);
     }
 
-    ret = xmlSecBufferReadFile(&buffer, filename);
-    if((ret < 0) || (xmlSecBufferGetData(&buffer) == NULL) || (xmlSecBufferGetSize(&buffer) <= 0)) {
-        xmlSecInternalError2("xmlSecBufferReadFile", NULL,
-                             "filename=%s", xmlSecErrorsSafeString(filename));
-        xmlSecBufferFinalize(&buffer);
+    err = gnutls_x509_privkey_import(x509_privkey, datum, fmt);
+    if(err != GNUTLS_E_SUCCESS) {
+        /* ignore this error so we don't pollute logs when trying to read public keys */
+        /* xmlSecGnuTLSError("gnutls_x509_privkey_import", err, NULL); */
+        gnutls_x509_privkey_deinit(x509_privkey);
         return(NULL);
     }
 
-    key = xmlSecGnuTLSAppKeyFromCertLoadMemory(
-                    xmlSecBufferGetData(&buffer),
-                    xmlSecBufferGetSize(&buffer),
-                    format);
-    if(key == NULL) {
-        xmlSecInternalError2("xmlSecGnuTLSAppKeyFromCertLoadMemory", NULL,
-                             "filename=%s", xmlSecErrorsSafeString(filename));
-        xmlSecBufferFinalize(&buffer);
+    err = gnutls_privkey_init(&privkey);
+    if (err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_privkey_init", err, NULL);
+        gnutls_x509_privkey_deinit(x509_privkey);
         return(NULL);
     }
 
-    /* cleanup */
-    xmlSecBufferFinalize(&buffer);
-    return(key);
+    err = gnutls_privkey_import_x509(privkey, x509_privkey, GNUTLS_PRIVKEY_IMPORT_AUTO_RELEASE);
+    if (err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_privkey_import_x509", err, NULL);
+        gnutls_x509_privkey_deinit(x509_privkey);
+        gnutls_privkey_deinit(privkey);
+        return(NULL);
+    }
+    x509_privkey = NULL; /* owned by privkey now */
+
+    /* success */
+    return(privkey);
+}
+
+static gnutls_pubkey_t
+xmlSecGnuTLSAppPemDerPubKeyLoadMemory(const gnutls_datum_t * datum, gnutls_x509_crt_fmt_t fmt) {
+    gnutls_pubkey_t pubkey = NULL;
+    int err;
+
+    xmlSecAssert2(datum != NULL, NULL);
+
+	err = gnutls_pubkey_init(&pubkey);
+	if(err < 0) {
+        xmlSecGnuTLSError("gnutls_pubkey_init", err, NULL);
+        return(NULL);
+	}
+
+	/* Convert our raw public-key to a gnutls_pubkey_t structure */
+	err = gnutls_pubkey_import(pubkey, datum, fmt);
+	if(err < 0) {
+        xmlSecGnuTLSError("gnutls_pubkey_init", err, NULL);
+        gnutls_pubkey_deinit(pubkey);
+        return(NULL);
+	}
+
+    /* done! */
+    return(pubkey);
 }
 
 static xmlSecKeyPtr
-xmlSecGnuTLSAppKeyFromCertLoadMemory(const xmlSecByte* data,
-                                     xmlSecSize dataSize,
-                                     xmlSecKeyDataFormat format)
+xmlSecGnuTLSAppPemDerKeyLoadMemory(const xmlSecByte * data, xmlSecSize dataSize, gnutls_x509_crt_fmt_t fmt) {
+    gnutls_privkey_t privkey = NULL;
+    gnutls_pubkey_t pubkey = NULL;
+    xmlSecKeyPtr key = NULL;
+    gnutls_datum_t datum;
+
+    xmlSecAssert2(data != NULL, NULL);
+    xmlSecAssert2(dataSize > 0, NULL);
+
+    datum.data = (xmlSecByte*)data; /* for const */
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(dataSize, datum.size, return(NULL), NULL);
+
+    /* try private key first */
+    privkey = xmlSecGnuTLSAppPemDerPrivKeyLoadMemory(&datum, fmt);
+    if(privkey != NULL) {
+        key = xmlSecGnuTLSAsymmetricKeyCreatePriv(privkey);
+        if(key == NULL) {
+            xmlSecInternalError("xmlSecGnuTLSAsymmetricKeyCreatePriv", NULL);
+            gnutls_privkey_deinit(privkey);
+            return(NULL);
+        }
+        return(key);
+    }
+
+    /* then public key */
+    pubkey = xmlSecGnuTLSAppPemDerPubKeyLoadMemory(&datum, fmt);
+    if(pubkey != NULL) {
+        key = xmlSecGnuTLSAsymmetricKeyCreatePub(pubkey);
+        if(key == NULL) {
+            xmlSecInternalError("xmlSecGnuTLSAsymmetricKeyCreatePub", NULL);
+            gnutls_pubkey_deinit(pubkey);
+            return(NULL);
+        }
+        return(key);
+    }
+
+    xmlSecInternalError3("Cannot read private or public keys", NULL,
+            "format=%d; keySize=" XMLSEC_SIZE_FMT, (int)fmt, dataSize);
+    return(NULL);
+}
+
+static xmlSecKeyPtr
+xmlSecGnuTLSAppPkcs8KeyLoadMemory(const xmlSecByte * data, xmlSecSize dataSize, gnutls_x509_crt_fmt_t fmt,
+    const char *pwd, void* pwdCallback XMLSEC_ATTRIBUTE_UNUSED, void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED)
+{
+    gnutls_x509_privkey_t x509_privkey = NULL;
+    gnutls_privkey_t privkey = NULL;
+    xmlSecKeyPtr key = NULL;
+    gnutls_datum_t datum;
+    int err;
+
+    xmlSecAssert2(data != NULL, NULL);
+    xmlSecAssert2(dataSize > 0, NULL);
+
+    datum.data = (xmlSecByte*)data; /* for const */
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(dataSize, datum.size, return(NULL), NULL);
+
+    /* read the private key from pkcs8 */
+    err = gnutls_x509_privkey_init(&x509_privkey);
+    if(err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_x509_privkey_init", err, NULL);
+        return(NULL);
+    }
+    err = gnutls_x509_privkey_import_pkcs8(x509_privkey, &datum, fmt, pwd, 0);
+    if(err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_x509_privkey_import_pkcs8", err, NULL);
+        gnutls_x509_privkey_deinit(x509_privkey);
+        return(NULL);
+    }
+
+    /* create privkey from x509 privkey */
+    err = gnutls_privkey_init(&privkey);
+    if (err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_privkey_init", err, NULL);
+        gnutls_x509_privkey_deinit(x509_privkey);
+        return(NULL);
+    }
+
+    err = gnutls_privkey_import_x509(privkey, x509_privkey, GNUTLS_PRIVKEY_IMPORT_AUTO_RELEASE);
+    if (err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_privkey_import_x509", err, NULL);
+        gnutls_x509_privkey_deinit(x509_privkey);
+        gnutls_privkey_deinit(privkey);
+        return(NULL);
+    }
+    x509_privkey = NULL; /* owned by privkey now */
+
+    key = xmlSecGnuTLSAsymmetricKeyCreatePriv(privkey);
+    if(key == NULL) {
+        xmlSecInternalError("xmlSecGnuTLSAsymmetricKeyCreatePriv", NULL);
+        gnutls_privkey_deinit(privkey);
+        return(NULL);
+    }
+
+    /* done */
+    return(key);
+}
+
+#ifndef XMLSEC_NO_X509
+static xmlSecKeyPtr
+xmlSecGnuTLSAppKeyFromCertLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format)
 {
     xmlSecKeyPtr key = NULL;
     xmlSecKeyDataPtr keyData = NULL;
     xmlSecKeyDataPtr x509Data = NULL;
     gnutls_x509_crt_t cert = NULL;
-    gnutls_x509_crt_t keyCert = NULL;
     xmlSecKeyPtr res = NULL;
     int ret;
 
@@ -537,16 +755,10 @@ xmlSecGnuTLSAppKeyFromCertLoadMemory(const xmlSecByte* data,
     xmlSecAssert2(dataSize > 0, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
 
-    /* read cert and make a copy for keyCert */
+    /* read cert  */
     cert = xmlSecGnuTLSX509CertRead(data, dataSize, format);
     if(cert == NULL) {
         xmlSecInternalError("xmlSecGnuTLSX509CertRead", NULL);
-        goto done;
-    }
-
-    keyCert = xmlSecGnuTLSX509CertDup(cert);
-    if(keyCert == NULL) {
-        xmlSecInternalError("xmlSecGnuTLSX509CertDup", NULL);
         goto done;
     }
 
@@ -563,33 +775,22 @@ xmlSecGnuTLSAppKeyFromCertLoadMemory(const xmlSecByte* data,
         xmlSecInternalError("xmlSecGnuTLSX509CertGetKey", NULL);
         goto done;
     }
-
     ret = xmlSecKeySetValue(key, keyData);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeySetValue",
-                            xmlSecKeyDataGetName(x509Data));
+        xmlSecInternalError("xmlSecKeySetValue", NULL);
         goto done;
     }
     keyData = NULL; /* owned by key now */
 
-    /* create x509 data */
+    /* create x509 data and add key cert */
     x509Data = xmlSecKeyEnsureData(key, xmlSecGnuTLSKeyDataX509Id);
     if(x509Data == NULL) {
         xmlSecInternalError("xmlSecKeyEnsureData", NULL);
         goto done;
     }
-
-    /* add cert and key cert */
-    ret = xmlSecGnuTLSKeyDataX509AdoptKeyCert(x509Data, keyCert);
+    ret = xmlSecGnuTLSKeyDataX509AdoptKeyCert(x509Data, cert);
     if(ret < 0) {
         xmlSecInternalError("xmlSecGnuTLSKeyDataX509AdoptKeyCert", NULL);
-        goto done;
-    }
-    keyCert = NULL; /* owned by x509Data now */
-
-    ret = xmlSecGnuTLSKeyDataX509AdoptCert(x509Data, cert);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecGnuTLSKeyDataX509AdoptCert", NULL);
         goto done;
     }
     cert = NULL; /* owned by x509Data now */
@@ -602,9 +803,6 @@ done:
     if(cert != NULL) {
         gnutls_x509_crt_deinit(cert);
     }
-    if(keyCert != NULL) {
-        gnutls_x509_crt_deinit(keyCert);
-    }
     if(keyData != NULL) {
         xmlSecKeyDataDestroy(keyData);
     }
@@ -615,17 +813,16 @@ done:
 }
 
 /**
- * xmlSecGnuTLSAppKeysMngrCertLoad:
- * @mngr:               the keys manager.
- * @filename:           the certificate file.
- * @format:             the certificate file format.
- * @type:               the flag that indicates is the certificate in @filename
+ * @brief Reads a cert from a file and adds to the key store.
+ * @details Reads cert from @p filename and adds to the list of trusted or known
+ * untrusted certs in @p store.
+ *
+ * @param mngr the keys manager.
+ * @param filename the certificate file.
+ * @param format the certificate file format.
+ * @param type the flag that indicates is the certificate in @p filename
  *                      trusted or not.
- *
- * Reads cert from @filename and adds to the list of trusted or known
- * untrusted certs in @store.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGnuTLSAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr,
@@ -671,17 +868,16 @@ xmlSecGnuTLSAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr,
 }
 
 /**
- * xmlSecGnuTLSAppKeysMngrCertLoadMemory:
- * @mngr:               the keys manager.
- * @data:               the certificate binary data.
- * @dataSize:           the certificate binary data size.
- * @format:             the certificate file format.
- * @type:               the flag that indicates is the certificate trusted or not.
+ * @brief Reads cert from buffer and adds to the key store.
+ * @details Reads cert from binary buffer @p data and adds to the list of trusted or known
+ * untrusted certs in @p store.
  *
- * Reads cert from binary buffer @data and adds to the list of trusted or known
- * untrusted certs in @store.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the keys manager.
+ * @param data the certificate binary data.
+ * @param dataSize the certificate binary data size.
+ * @param format the certificate file format.
+ * @param type the flag that indicates is the certificate trusted or not.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGnuTLSAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr,
@@ -720,16 +916,199 @@ xmlSecGnuTLSAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr,
     return(0);
 }
 
+/**
+ * @brief Reads CRLs from a file and adds to the store.
+ * @details Reads crls from @p filename and adds to the list of crls in @p store.
+ *
+ * @param mngr the keys manager.
+ * @param filename the CRL file.
+ * @param format the CRL file format.
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecGnuTLSAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSecKeyDataFormat format) {
+    xmlSecBuffer buffer;
+    int ret;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(filename != NULL, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
+
+    ret = xmlSecBufferInitialize(&buffer, 4*1024);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecBufferInitialize", NULL);
+        return(-1);
+    }
+
+    ret = xmlSecBufferReadFile(&buffer, filename);
+    if((ret < 0) || (xmlSecBufferGetData(&buffer) == NULL) || (xmlSecBufferGetSize(&buffer) <= 0)) {
+        xmlSecInternalError2("xmlSecBufferReadFile", NULL,
+                            "filename=%s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
+        return(-1);
+    }
+
+    ret = xmlSecGnuTLSAppKeysMngrCrlLoadMemory(mngr,
+                    xmlSecBufferGetData(&buffer),
+                    xmlSecBufferGetSize(&buffer),
+                    format);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecGnuTLSAppKeysMngrCrlLoadMemory", NULL,
+                             "filename=%s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
+        return(-1);
+    }
+
+    /* cleanup */
+    xmlSecBufferFinalize(&buffer);
+    return(0);
+}
+
+/**
+ * @brief Loads and verifies a CRL from a file.
+ * @details Atomically loads and verifies a CRL from @p filename.
+ *
+ * @param mngr the keys manager.
+ * @param filename the CRL filename.
+ * @param format the CRL format (PEM or DER).
+ * @param keyInfoCtx the key info context for verification parameters.
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecGnuTLSAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *filename,
+    xmlSecKeyDataFormat format, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    xmlSecKeyDataStorePtr x509Store;
+    xmlSecBuffer buffer;
+    gnutls_x509_crl_t crl = NULL;
+    int ret;
+    int res = -1;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(filename != NULL, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    /* Get X509 store from keys manager */
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecGnuTLSX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore(xmlSecGnuTLSX509StoreId)", NULL);
+        return(-1);
+    }
+
+    /* Initialize buffer */
+    ret = xmlSecBufferInitialize(&buffer, 4*1024);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecBufferInitialize", NULL);
+        return(-1);
+    }
+
+    /* Load CRL from file ONCE into memory */
+    ret = xmlSecBufferReadFile(&buffer, filename);
+    if((ret < 0) || (xmlSecBufferGetData(&buffer) == NULL) || (xmlSecBufferGetSize(&buffer) <= 0)) {
+        xmlSecInternalError2("xmlSecBufferReadFile", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        goto done;
+    }
+
+    /* Parse CRL from memory */
+    crl = xmlSecGnuTLSX509CrlRead(xmlSecBufferGetData(&buffer),
+                                   xmlSecBufferGetSize(&buffer),
+                                   format);
+    if(crl == NULL) {
+        xmlSecInternalError2("xmlSecGnuTLSX509CrlRead", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        goto done;
+    }
+
+    /* Verify the in-memory CRL */
+    ret = xmlSecGnuTLSX509StoreVerifyCrl(x509Store, crl, keyInfoCtx);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecGnuTLSX509StoreVerifyCrl", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        goto done;
+    } else if(ret != 1) {
+        /* Verification failed - treat as error */
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        goto done;
+    }
+
+    /* Adopt the verified in-memory CRL */
+    ret = xmlSecGnuTLSX509StoreAdoptCrl(x509Store, crl);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecGnuTLSX509StoreAdoptCrl", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        goto done;
+    }
+
+    /* Success - CRL is now owned by store, don't free it */
+    crl = NULL;
+    res = 0;
+
+done:
+    xmlSecBufferFinalize(&buffer);
+    if(crl != NULL) {
+        gnutls_x509_crl_deinit(crl);
+    }
+    return(res);
+}
+
+/**
+ * @brief Reads CRL from buffer and adds to the key store.
+ * @details Reads CRL from binary buffer @p data and adds to the list of trusted or known
+ * untrusted CRL in @p store.
+ *
+ * @param mngr the keys manager.
+ * @param data the CRL binary data.
+ * @param dataSize the CRL binary data size.
+ * @param format the CRL file format.
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecGnuTLSAppKeysMngrCrlLoadMemory(xmlSecKeysMngrPtr mngr,
+    const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format
+) {
+    xmlSecKeyDataStorePtr x509Store;
+    gnutls_x509_crl_t crl;
+    int ret;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(dataSize > 0, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
+
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecGnuTLSX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore(StoreId)", NULL);
+        return(-1);
+    }
+
+    crl = xmlSecGnuTLSX509CrlRead(data, dataSize, format);
+    if(crl == NULL) {
+        xmlSecInternalError("xmlSecGnuTLSX509CrlRead", NULL);
+        return(-1);
+    }
+
+    ret = xmlSecGnuTLSX509StoreAdoptCrl(x509Store, crl);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGnuTLSX509StoreAdoptCrl", NULL);
+        gnutls_x509_crl_deinit(crl);
+        return(-1);
+    }
+
+    return(0);
+}
+
+
 #endif /* XMLSEC_NO_X509 */
 
 /**
- * xmlSecGnuTLSAppDefaultKeysMngrInit:
- * @mngr:               the pointer to keys manager.
- *
- * Initializes @mngr with simple keys store #xmlSecSimpleKeysStoreId
+ * @brief Initializes the default key manager for GnuTLS.
+ * @details Initializes @p mngr with simple keys store #xmlSecGnuTLSKeysStoreId
  * and a default GnuTLS crypto key data stores.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGnuTLSAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
@@ -741,9 +1120,9 @@ xmlSecGnuTLSAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
     if(xmlSecKeysMngrGetKeysStore(mngr) == NULL) {
         xmlSecKeyStorePtr keysStore;
 
-        keysStore = xmlSecKeyStoreCreate(xmlSecSimpleKeysStoreId);
+        keysStore = xmlSecKeyStoreCreate(xmlSecGnuTLSKeysStoreId);
         if(keysStore == NULL) {
-            xmlSecInternalError("xmlSecKeyStoreCreate(StoreId)", NULL);
+            xmlSecInternalError("xmlSecKeyStoreCreate(xmlSecGnuTLSKeysStoreId)", NULL);
             return(-1);
         }
 
@@ -761,20 +1140,18 @@ xmlSecGnuTLSAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
         return(-1);
     }
 
-    /* TODO */
     mngr->getKey = xmlSecKeysMngrGetKey;
     return(0);
 }
 
 /**
- * xmlSecGnuTLSAppDefaultKeysMngrAdoptKey:
- * @mngr:               the pointer to keys manager.
- * @key:                the pointer to key.
- *
- * Adds @key to the keys manager @mngr created with #xmlSecGnuTLSAppDefaultKeysMngrInit
+ * @brief Adds @p key to the keys manager.
+ * @details Adds @p key to the keys manager @p mngr created with #xmlSecGnuTLSAppDefaultKeysMngrInit
  * function.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param key the pointer to key.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGnuTLSAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key) {
@@ -790,9 +1167,9 @@ xmlSecGnuTLSAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key)
         return(-1);
     }
 
-    ret = xmlSecSimpleKeysStoreAdoptKey(store, key);
+    ret = xmlSecGnuTLSKeysStoreAdoptKey(store, key);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecSimpleKeysStoreAdoptKey", NULL);
+        xmlSecInternalError("xmlSecGnuTLSKeysStoreAdoptKey", NULL);
         return(-1);
     }
 
@@ -800,14 +1177,57 @@ xmlSecGnuTLSAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key)
 }
 
 /**
- * xmlSecGnuTLSAppDefaultKeysMngrLoad:
- * @mngr:               the pointer to keys manager.
- * @uri:                the uri.
+ * @brief Verifies @p key using the keys manager.
+ * @details Verifies @p key with the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * function:
+ * - Checks that key certificate is present
+ * - Checks that key certificate is valid
  *
- * Loads XML keys file from @uri to the keys manager @mngr created
+ * Adds @p key to the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * function.
+ *
+ * @param mngr the pointer to keys manager.
+ * @param key the pointer to key.
+ * @param keyInfoCtx the key info context for verification.
+ * @return 1 if key is verified, 0 otherwise, or a negative value if an error occurs.
+ */
+int
+xmlSecGnuTLSAppDefaultKeysMngrVerifyKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+#ifndef XMLSEC_NO_X509
+    xmlSecKeyDataStorePtr x509Store;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecGnuTLSX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore(xmlSecGnuTLSX509StoreId)", NULL);
+        return(-1);
+    }
+
+    return(xmlSecGnuTLSX509StoreVerifyKey(x509Store, key, keyInfoCtx));
+
+#else  /* XMLSEC_NO_X509 */
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    xmlSecNotImplementedError("X509 support is disabled during compilation");
+    return(-1);
+
+#endif /* XMLSEC_NO_X509 */
+}
+
+/**
+ * @brief Loads the XML keys file into the keys manager.
+ * @details Loads XML keys file from @p uri to the keys manager @p mngr created
  * with #xmlSecGnuTLSAppDefaultKeysMngrInit function.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param uri the uri.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGnuTLSAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
@@ -823,9 +1243,9 @@ xmlSecGnuTLSAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
         return(-1);
     }
 
-    ret = xmlSecSimpleKeysStoreLoad(store, uri, mngr);
+    ret = xmlSecGnuTLSKeysStoreLoad(store, uri, mngr);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecSimpleKeysStoreLoad", NULL,
+        xmlSecInternalError2("xmlSecGnuTLSKeysStoreLoad", NULL,
                              "uri=%s", xmlSecErrorsSafeString(uri));
         return(-1);
     }
@@ -834,14 +1254,11 @@ xmlSecGnuTLSAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
 }
 
 /**
- * xmlSecGnuTLSAppDefaultKeysMngrSave:
- * @mngr:               the pointer to keys manager.
- * @filename:           the destination filename.
- * @type:               the type of keys to save (public/private/symmetric).
- *
- * Saves keys from @mngr to  XML keys file.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Saves keys from @p mngr to XML keys file.
+ * @param mngr the pointer to keys manager.
+ * @param filename the destination filename.
+ * @param type the type of keys to save (public/private/symmetric).
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGnuTLSAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename, xmlSecKeyDataType type) {
@@ -857,9 +1274,9 @@ xmlSecGnuTLSAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename,
         return(-1);
     }
 
-    ret = xmlSecSimpleKeysStoreSave(store, filename, type);
+    ret = xmlSecGnuTLSKeysStoreSave(store, filename, type);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecSimpleKeysStoreSave", NULL,
+        xmlSecInternalError2("xmlSecGnuTLSKeysStoreSave", NULL,
                              "filename=%s", xmlSecErrorsSafeString(filename));
         return(-1);
     }
@@ -868,14 +1285,12 @@ xmlSecGnuTLSAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename,
 }
 
 /**
- * xmlSecGnuTLSAppGetDefaultPwdCallback:
+ * @brief Gets default password callback.
  *
- * Gets default password callback.
- *
- * Returns: default password callback.
+ * @return default password callback.
  */
 void*
 xmlSecGnuTLSAppGetDefaultPwdCallback(void) {
+    /* TODO: GnuTLS doesn't support password callback */
     return(NULL);
 }
-

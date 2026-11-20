@@ -1,12 +1,12 @@
-/*
- * XML Security Library
+/**
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * globals.h: internal header only used during the compilation
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief Internal global header for GCrypt used during compilation.
  */
 #ifndef __XMLSEC_GLOBALS_H__
 #define __XMLSEC_GLOBALS_H__
@@ -28,12 +28,11 @@
 
 
 /**
- * xmlSecGCryptError:
- * @errorFunction:      the failed function name.
- * @errCode:            the GCrypt error code.
- * @errorObject:        the error specific error object (e.g. transform, key data, etc).
- *
- * Macro. The XMLSec library macro for reporting GCrypt crypro errors.
+ * @brief Macro. Reports GCrypt crypto errors.
+ * @details Macro. The XMLSec library macro for reporting GCrypt crypro errors.
+ * @param errorFunction the failed function name.
+ * @param errCode the GCrypt error code.
+ * @param errorObject the error specific error object (e.g. transform, key data, etc).
  */
 #define xmlSecGCryptError(errorFunction, errCode, errorObject)  \
     {                                                       \
@@ -43,22 +42,21 @@
                     (const char*)(errorObject),             \
                     (errorFunction),                        \
                     XMLSEC_ERRORS_R_CRYPTO_FAILED,          \
-                    "gcrypt error: %u: %s: %s",          \
+                    "gcrypt error: %u: %s: %s",             \
                     (errCode),                              \
-                    xmlSecErrorsSafeString(source),        \
+                    xmlSecErrorsSafeString(source),         \
                     xmlSecErrorsSafeString(message)         \
         );                                                  \
     }
 
 /**
- * xmlSecGCryptError2:
- * @errorFunction:      the failed function name.
- * @errCode:            the GCrypt error code.
- * @errorObject:        the error specific error object (e.g. transform, key data, etc).
- * @msg:                the extra message.
- * @param:              the extra message param.
- *
- * Macro. The XMLSec library macro for reporting GCrypt crypro errors.
+ * @brief Macro. Reports GCrypt crypto errors.
+ * @details Macro. The XMLSec library macro for reporting GCrypt crypro errors.
+ * @param errorFunction the failed function name.
+ * @param errCode the GCrypt error code.
+ * @param errorObject the error specific error object (e.g. transform, key data, etc).
+ * @param msg the extra message.
+ * @param param the extra message param.
  */
 #define xmlSecGCryptError2(errorFunction, errCode, errorObject, msg, param) \
     {                                                       \
@@ -68,7 +66,7 @@
                     (const char*)(errorObject),             \
                     (errorFunction),                        \
                     XMLSEC_ERRORS_R_CRYPTO_FAILED,          \
-                    msg "; gcrypt error: %u: %s:  %s",      \
+                    msg "; gcrypt error: %u: %s: %s",       \
                     (param),                                \
                     (errCode),                              \
                     xmlSecErrorsSafeString(source),         \

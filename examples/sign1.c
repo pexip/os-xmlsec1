@@ -1,21 +1,31 @@
 /**
- * XML Security Library example: Signing a template file.
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Signs a template file using a key from PEM file
+ * This is free software; see the Copyright file in the source distribution for precise wording.
+ *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library example: Signing a template file.
+ * @details Signs a template file using a key from PEM file
  *
  * Usage:
+ *
+ * \code{.sh}
  *      ./sign1 <xml-tmpl> <pem-key>
+ * \endcode
  *
  * Example:
+ *
+ * \code{.sh}
  *      ./sign1 sign1-tmpl.xml rsakey.pem > sign1-res.xml
+ * \endcode
  *
- * The result signature could be validated using verify1 example:
+ * The resulting signature can be validated using the verify1 example:
+ *
+ * \code{.sh}
  *      ./verify1 sign1-res.xml rsapub.pem
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * \endcode
  */
 #include <stdlib.h>
 #include <string.h>
@@ -51,18 +61,13 @@ main(int argc, char **argv) {
         return(1);
     }
 
-    /* Init libxml and libxslt libraries */
+    /* Init LibXML2 */
     xmlInitParser();
     LIBXML_TEST_VERSION
-    xmlLoadExtDtdDefaultValue = XML_DETECT_IDS | XML_COMPLETE_ATTRS;
-    xmlSubstituteEntitiesDefault(1);
-#ifndef XMLSEC_NO_XSLT
-    xmlIndentTreeOutput = 1;
-#endif /* XMLSEC_NO_XSLT */
 
-    /* Init libxslt */
+    /* Init LibXSLT */
 #ifndef XMLSEC_NO_XSLT
-    /* disable everything */
+    /* disable all XSLT file and network access */
     xsltSecPrefs = xsltNewSecurityPrefs();
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
@@ -72,7 +77,7 @@ main(int argc, char **argv) {
     xsltSetDefaultSecurityPrefs(xsltSecPrefs);
 #endif /* XMLSEC_NO_XSLT */
 
-    /* Init xmlsec library */
+    /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
         return(-1);
@@ -120,10 +125,10 @@ main(int argc, char **argv) {
     /* Shutdown crypto library */
     xmlSecCryptoAppShutdown();
 
-    /* Shutdown xmlsec library */
+    /* Shutdown XMLSec */
     xmlSecShutdown();
 
-    /* Shutdown libxslt/libxml */
+    /* Shutdown LibXSLT / LibXML2*/
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
@@ -134,13 +139,11 @@ main(int argc, char **argv) {
 }
 
 /**
- * sign_file:
- * @tmpl_file:          the signature template file name.
- * @key_file:           the PEM private key file name.
- *
- * Signs the #tmpl_file using private key from #key_file.
- *
- * Returns 0 on success or a negative value if an error occurs.
+ * @brief Signs an XML template file using a private key.
+ * @details Signs the #tmpl_file using private key from #key_file.
+ * @param tmpl_file the signature template file name.
+ * @param key_file the PEM private key file name.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 sign_file(const char* tmpl_file, const char* key_file) {
@@ -153,7 +156,7 @@ sign_file(const char* tmpl_file, const char* key_file) {
     assert(key_file);
 
     /* load template */
-    doc = xmlParseFile(tmpl_file);
+    doc = xmlReadFile(tmpl_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", tmpl_file);
         goto done;
@@ -173,14 +176,19 @@ sign_file(const char* tmpl_file, const char* key_file) {
         goto done;
     }
 
-    /* load private key, assuming that there is not password */
-    dsigCtx->signKey = xmlSecCryptoAppKeyLoad(key_file, xmlSecKeyDataFormatPem, NULL, NULL, NULL);
+    /* load private key, assuming that there is no password */
+    dsigCtx->signKey = xmlSecCryptoAppKeyLoadEx(key_file,
+        xmlSecKeyDataTypePrivate,
+        xmlSecKeyDataFormatPem,
+        NULL,
+        NULL,
+        NULL);
     if(dsigCtx->signKey == NULL) {
         fprintf(stderr,"Error: failed to load private pem key from \"%s\"\n", key_file);
         goto done;
     }
 
-    /* set key name to the file name, this is just an example! */
+    /* set the key name to the file name; this is only an example */
     if(xmlSecKeySetName(dsigCtx->signKey, BAD_CAST key_file) < 0) {
         fprintf(stderr,"Error: failed to set key name for key from \"%s\"\n", key_file);
         goto done;
@@ -209,4 +217,3 @@ done:
     }
     return(res);
 }
-

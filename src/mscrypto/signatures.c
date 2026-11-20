@@ -1,27 +1,21 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2005-2006 Cryptocom LTD (http://www.cryptocom.ru).
  */
 /**
- * SECTION:signatures
- * @Short_description: Signatures implementation for Microsoft Crypto API.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_mscrypto_crypto
+ * @brief Signatures implementation for MSCrypto.
  */
-
 #include "globals.h"
 
 #include <string.h>
+#include <stdlib.h>
 
-#include <windows.h>
-#include <wincrypt.h>
 #ifndef XMLSEC_NO_GOST
 #include "csp_calg.h"
 #endif
@@ -40,17 +34,18 @@
 #include "../cast_helpers.h"
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * Internal MSCrypto signatures ctx
  *
- *****************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecMSCryptoSignatureCtx      xmlSecMSCryptoSignatureCtx,
                                                 *xmlSecMSCryptoSignatureCtxPtr;
 struct _xmlSecMSCryptoSignatureCtx {
     xmlSecKeyDataPtr    data;
     ALG_ID              alg_id;
     HCRYPTHASH          mscHash;
+    HCRYPTPROV          hFallbackProv;  /* fallback provider acquired when default provider can't create hash */
     ALG_ID              digestAlgId;
     xmlSecKeyDataId     keyId;
 };
@@ -59,7 +54,7 @@ struct _xmlSecMSCryptoSignatureCtx {
  *
  * Signature transforms
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(MSCryptoSignature, xmlSecMSCryptoSignatureCtx)
 #define xmlSecMSCryptoSignatureSize XMLSEC_TRANSFORM_SIZE(MSCryptoSignature)
 
@@ -241,6 +236,10 @@ static void xmlSecMSCryptoSignatureFinalize(xmlSecTransformPtr transform) {
         CryptDestroyHash(ctx->mscHash);
     }
 
+    if (ctx->hFallbackProv != 0) {
+        CryptReleaseContext(ctx->hFallbackProv, 0);
+    }
+
     if (ctx->data != NULL)  {
         xmlSecKeyDataDestroy(ctx->data);
         ctx->data = NULL;
@@ -410,6 +409,7 @@ static int xmlSecMSCryptoSignatureVerify(xmlSecTransformPtr transform,
             xmlSecOtherError(XMLSEC_ERRORS_R_DATA_NOT_MATCH, xmlSecTransformGetName(transform),
                 "CryptVerifySignature: signature verification failed");
             transform->status = xmlSecTransformStatusFail;
+            res = 0;
             goto done;
         } else {
             xmlSecMSCryptoError("CryptVerifySignature", xmlSecTransformGetName(transform));
@@ -434,15 +434,12 @@ done:
 static int
 xmlSecMSCryptoSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPtr transformCtx) {
     xmlSecMSCryptoSignatureCtxPtr ctx;
-    HCRYPTPROV hProv;
     DWORD dwKeySpec;
     xmlSecBufferPtr in, out;
     xmlSecSize inSize, outSize;
     int ret;
     DWORD dwSigLen;
     BYTE *tmpBuf, *outBuf;
-    int bOk;
-    PCRYPT_KEY_PROV_INFO pProviderInfo = NULL;
 
     xmlSecAssert2(xmlSecMSCryptoSignatureCheckId(transform), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationSign) || (transform->operation == xmlSecTransformOperationVerify), -1);
@@ -457,11 +454,14 @@ xmlSecMSCryptoSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTra
     inSize = xmlSecBufferGetSize(in);
     outSize = xmlSecBufferGetSize(out);
 
-    ctx = xmlSecMSCryptoSignatureGetCtx(transform);
-    xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->digestAlgId != 0, -1);
 
     if(transform->status == xmlSecTransformStatusNone) {
+        HCRYPTPROV hProv;
+        HCRYPTPROV hFallbackProv = 0;
+        PCRYPT_KEY_PROV_INFO pProviderInfo = NULL;
+        int bOk;
+
         xmlSecAssert2(outSize == 0, -1);
 
         if (0 == (hProv = xmlSecMSCryptoKeyDataGetMSCryptoProvider(ctx->data))) {
@@ -470,65 +470,65 @@ xmlSecMSCryptoSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTra
             return (-1);
         }
 
-        //First try create hash with provider acquired in function xmlSecMSCryptoKeyDataAdoptCert.
+        /* First try: create hash with provider acquired in xmlSecMSCryptoKeyDataAdoptCert */
         bOk = CryptCreateHash(hProv, ctx->digestAlgId, 0, 0, &(ctx->mscHash));
 
-        //Then try it with container name, provider name and type acquired from certificate context.
+        /* Second try: use container name, provider name and type from certificate context */
         if(!bOk) {
             pProviderInfo = xmlSecMSCryptoKeyDataGetMSCryptoProviderInfo(ctx->data);
-
             if(pProviderInfo == NULL) {
                 xmlSecInternalError("xmlSecMSCryptoKeyDataGetMSCryptoProviderInfo", NULL);
                 return(-1);
             }
 
-            if(!CryptReleaseContext(hProv, 0)) {
-                xmlSecMSCryptoError("CryptReleaseContext", NULL);
-                return(-1);
-            }
-            hProv = (HCRYPTPROV)0;
-
-            if(!CryptAcquireContextW(&hProv,
+            if(!CryptAcquireContextW(&hFallbackProv,
                 pProviderInfo->pwszContainerName,
                 pProviderInfo->pwszProvName,
                 pProviderInfo->dwProvType,
                 0)) {
 
                 xmlSecMSCryptoError("CryptAcquireContext", NULL);
+                xmlFree(pProviderInfo);
                 return(-1);
             }
 
-            bOk = CryptCreateHash(hProv, ctx->digestAlgId, 0, 0, &(ctx->mscHash));
+            bOk = CryptCreateHash(hFallbackProv, ctx->digestAlgId, 0, 0, &(ctx->mscHash));
         }
 
-        //Last try it with PROV_RSA_AES provider type.
+        /* Third try: use PROV_RSA_AES provider type */
         if(!bOk) {
-            if (!CryptReleaseContext(hProv, 0)) {
-                xmlSecMSCryptoError("CryptReleaseContext", NULL);
-                return(-1);
+            if (hFallbackProv != 0) {
+                CryptReleaseContext(hFallbackProv, 0);
+                hFallbackProv = 0;
             }
-            hProv = (HCRYPTPROV)0;
 
-            if(!CryptAcquireContextW(&hProv,
+            if(!CryptAcquireContextW(&hFallbackProv,
                 pProviderInfo->pwszContainerName,
                 NULL,
                 PROV_RSA_AES,
                 0)) {
                 xmlSecMSCryptoError("CryptAcquireContext", NULL);
+                xmlFree(pProviderInfo);
                 return(-1);
             }
 
-            bOk = CryptCreateHash(hProv, ctx->digestAlgId, 0, 0, &(ctx->mscHash));
+            bOk = CryptCreateHash(hFallbackProv, ctx->digestAlgId, 0, 0, &(ctx->mscHash));
         }
 
         if(pProviderInfo != NULL) {
-            free(pProviderInfo);
+            xmlFree(pProviderInfo);
         }
 
         if(!bOk) {
+            if (hFallbackProv != 0) {
+                CryptReleaseContext(hFallbackProv, 0);
+            }
             xmlSecMSCryptoError("CryptCreateHash", NULL);
             return(-1);
         }
+
+        /* Store the fallback provider so it gets released in Finalize */
+        ctx->hFallbackProv = hFallbackProv;
 
         transform->status = xmlSecTransformStatusWorking;
     }
@@ -673,11 +673,11 @@ xmlSecMSCryptoSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTra
 #ifndef XMLSEC_NO_RSA
 
 #ifndef XMLSEC_NO_MD5
-/****************************************************************************
+/******************************************************************************
  *
  * RSA-MD5 signature transform
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoRsaMd5Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
@@ -706,11 +706,8 @@ static xmlSecTransformKlass xmlSecMSCryptoRsaMd5Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformRsaMd5GetKlass:
- *
- * The RSA-MD5 signature transform klass.
- *
- * Returns: RSA-MD5 signature transform klass.
+ * @brief The RSA-MD5 signature transform klass.
+ * @return RSA-MD5 signature transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformRsaMd5GetKlass(void) {
@@ -719,11 +716,11 @@ xmlSecMSCryptoTransformRsaMd5GetKlass(void) {
 #endif /* XMLSEC_NO_MD5 */
 
 #ifndef XMLSEC_NO_SHA1
-/****************************************************************************
+/******************************************************************************
  *
  * RSA-SHA1 signature transform
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoRsaSha1Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
@@ -752,11 +749,8 @@ static xmlSecTransformKlass xmlSecMSCryptoRsaSha1Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformRsaSha1GetKlass:
- *
- * The RSA-SHA1 signature transform klass.
- *
- * Returns: RSA-SHA1 signature transform klass.
+ * @brief The RSA-SHA1 signature transform klass.
+ * @return RSA-SHA1 signature transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformRsaSha1GetKlass(void) {
@@ -765,11 +759,11 @@ xmlSecMSCryptoTransformRsaSha1GetKlass(void) {
 #endif /* XMLSEC_NO_SHA1 */
 
 #ifndef XMLSEC_NO_SHA256
-/****************************************************************************
+/******************************************************************************
  *
- * RSA-SHA256 signature transform
+ * RSA-SHA2-256 signature transform
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoRsaSha256Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),              /* xmlSecSize klassSize */
@@ -798,11 +792,8 @@ static xmlSecTransformKlass xmlSecMSCryptoRsaSha256Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformRsaSha256GetKlass:
- *
- * The RSA-SHA256 signature transform klass.
- *
- * Returns: RSA-SHA256 signature transform klass.
+ * @brief The RSA-SHA2-256 signature transform klass.
+ * @return RSA-SHA2-256 signature transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformRsaSha256GetKlass(void) {
@@ -811,11 +802,11 @@ xmlSecMSCryptoTransformRsaSha256GetKlass(void) {
 #endif /* XMLSEC_NO_SHA256 */
 
 #ifndef XMLSEC_NO_SHA384
-/****************************************************************************
+/******************************************************************************
  *
- * RSA-SHA384 signature transform
+ * RSA-SHA2-384 signature transform
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoRsaSha384Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),              /* xmlSecSize klassSize */
@@ -844,11 +835,8 @@ static xmlSecTransformKlass xmlSecMSCryptoRsaSha384Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformRsaSha384GetKlass:
- *
- * The RSA-SHA384 signature transform klass.
- *
- * Returns: RSA-SHA384 signature transform klass.
+ * @brief The RSA-SHA2-384 signature transform klass.
+ * @return RSA-SHA2-384 signature transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformRsaSha384GetKlass(void) {
@@ -857,11 +845,11 @@ xmlSecMSCryptoTransformRsaSha384GetKlass(void) {
 #endif /* XMLSEC_NO_SHA384 */
 
 #ifndef XMLSEC_NO_SHA512
-/****************************************************************************
+/******************************************************************************
  *
  * RSA-SHA2512 signature transform
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoRsaSha512Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),              /* xmlSecSize klassSize */
@@ -890,11 +878,8 @@ static xmlSecTransformKlass xmlSecMSCryptoRsaSha512Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformRsaSha512GetKlass:
- *
- * The RSA-SHA512 signature transform klass.
- *
- * Returns: RSA-SHA512 signature transform klass.
+ * @brief The RSA-SHA2-512 signature transform klass.
+ * @return RSA-SHA2-512 signature transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformRsaSha512GetKlass(void) {
@@ -905,11 +890,11 @@ xmlSecMSCryptoTransformRsaSha512GetKlass(void) {
 #endif /* XMLSEC_NO_RSA */
 
 #ifndef XMLSEC_NO_DSA
-/****************************************************************************
+/******************************************************************************
  *
  * DSA-SHA1 signature transform
  *
- ***************************************************************************/
+  *****************************************************************************/
 
 static xmlSecTransformKlass xmlSecMSCryptoDsaSha1Klass = {
     /* klass/object sizes */
@@ -939,11 +924,8 @@ static xmlSecTransformKlass xmlSecMSCryptoDsaSha1Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformDsaSha1GetKlass:
- *
- * The DSA-SHA1 signature transform klass.
- *
- * Returns: DSA-SHA1 signature transform klass.
+ * @brief The DSA-SHA1 signature transform klass.
+ * @return DSA-SHA1 signature transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformDsaSha1GetKlass(void) {
@@ -953,11 +935,11 @@ xmlSecMSCryptoTransformDsaSha1GetKlass(void) {
 #endif /* XMLSEC_NO_DSA */
 
 #ifndef XMLSEC_NO_GOST
-/****************************************************************************
+/******************************************************************************
  *
  * GOST2001-GOSTR3411_94 signature transform
  *
- ***************************************************************************/
+  *****************************************************************************/
 
 static xmlSecTransformKlass xmlSecMSCryptoGost2001GostR3411_94Klass = {
     /* klass/object sizes */
@@ -987,11 +969,9 @@ static xmlSecTransformKlass xmlSecMSCryptoGost2001GostR3411_94Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformGost2001GostR3411_94GetKlass:
- *
- * The GOST2001-GOSTR3411_94 signature transform klass.
- *
- * Returns: GOST2001-GOSTR3411_94 signature transform klass.
+ * @brief The GOST2001-GOSTR3411_94 signature transform klass.
+ * @details The GOST2001-GOSTR3411_94 signature transform klass.
+ * @return GOST2001-GOSTR3411_94 signature transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformGost2001GostR3411_94GetKlass(void) {
@@ -1003,11 +983,11 @@ xmlSecMSCryptoTransformGost2001GostR3411_94GetKlass(void) {
 
 #ifndef XMLSEC_NO_GOST2012
 
-/****************************************************************************
+/******************************************************************************
  *
  * GOST R 34.10-2012 256 signature transform
  *
- ***************************************************************************/
+  *****************************************************************************/
 
 static xmlSecTransformKlass xmlSecMSCryptoGost2012_256Klass = {
     /* klass/object sizes */
@@ -1037,22 +1017,19 @@ static xmlSecTransformKlass xmlSecMSCryptoGost2012_256Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformGost2012GostR3411_94GetKlass:
- *
- * The GOST R 34.10-2012 signature transform klass.
- *
- * Returns: GOST2001-GOST R 34.10-2012 signature transform klass.
+ * @brief The GOST R 34.10-2012 signature transform klass.
+ * @return GOST2001-GOST R 34.10-2012 signature transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformGost2012_256GetKlass(void) {
     return(&xmlSecMSCryptoGost2012_256Klass);
 }
 
-/****************************************************************************
+/******************************************************************************
  *
  * GOST R 34.10-2012 512 signature transform
  *
- ***************************************************************************/
+  *****************************************************************************/
 
 static xmlSecTransformKlass xmlSecMSCryptoGost2012_512Klass = {
     /* klass/object sizes */
@@ -1082,11 +1059,8 @@ static xmlSecTransformKlass xmlSecMSCryptoGost2012_512Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformGost2012GostR3411_94GetKlass:
- *
- * The GOST R 34.10-2012 signature transform klass.
- *
- * Returns: GOST2001-GOST R 34.10-2012 signature transform klass.
+ * @brief The GOST R 34.10-2012 signature transform klass.
+ * @return GOST2001-GOST R 34.10-2012 signature transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformGost2012_512GetKlass(void) {
@@ -1094,4 +1068,3 @@ xmlSecMSCryptoTransformGost2012_512GetKlass(void) {
 }
 
 #endif /* XMLSEC_NO_GOST2012*/
-

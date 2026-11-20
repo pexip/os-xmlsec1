@@ -1,17 +1,13 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:dl
- * @Short_description: Dynamic crypto-engine library loading functions.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_core_dl
+ * @brief Dynamic crypto-engine library loading functions.
  */
 #include "globals.h"
 
@@ -47,11 +43,11 @@
 
 #include "cast_helpers.h"
 
-/***********************************************************************
+/******************************************************************************
  *
  * loaded libraries list
  *
- **********************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecCryptoDLLibrary                                   xmlSecCryptoDLLibrary,
                                                                         *xmlSecCryptoDLLibraryPtr;
 struct _xmlSecCryptoDLLibrary {
@@ -100,8 +96,6 @@ xmlSecCryptoDLLibraryCreate(const xmlChar* name) {
     xmlSecCryptoGetFunctionsCallback * getFunctions = NULL;
 
     xmlSecAssert2(name != NULL, NULL);
-
-    /* fprintf (stderr, "loading \"library %s\"...\n", name); */
 
     /* Allocate a new xmlSecCryptoDLLibrary and fill the fields. */
     lib = (xmlSecCryptoDLLibraryPtr)xmlMalloc(sizeof(xmlSecCryptoDLLibrary));
@@ -195,7 +189,6 @@ xmlSecCryptoDLLibraryCreate(const xmlChar* name) {
         return(NULL);
     }
 
-    /* fprintf (stderr, "library %s loaded\n", name); */
     return(lib);
 }
 
@@ -203,7 +196,6 @@ static void
 xmlSecCryptoDLLibraryDestroy(xmlSecCryptoDLLibraryPtr lib) {
     xmlSecAssert(lib != NULL);
 
-    /* fprintf (stderr, "unloading \"library %s\"...\n", lib->name); */
     if(lib->name != NULL) {
         xmlFree(lib->name);
     }
@@ -343,17 +335,15 @@ xmlSecCryptoDLLibrariesListFindByName(xmlSecPtrListPtr list, const xmlChar* name
  *
  * Dynamic load functions
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecCryptoDLFunctionsPtr gXmlSecCryptoDLFunctions = NULL;
 static xmlSecPtrList gXmlSecCryptoDLLibraries;
 
 /**
- * xmlSecCryptoDLInit:
- *
- * Initializes dynamic loading engine. This is an internal function
+ * @brief Initializes the dynamic library loading engine.
+ * @details Initializes dynamic loading engine. This is an internal function
  * and should not be called by application directly.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecCryptoDLInit(void) {
@@ -380,12 +370,10 @@ xmlSecCryptoDLInit(void) {
 
 
 /**
- * xmlSecCryptoDLShutdown:
- *
- * Shutdowns dynamic loading engine. This is an internal function
+ * @brief Shuts down the dynamic library loading engine.
+ * @details Shutdowns dynamic loading engine. This is an internal function
  * and should not be called by application directly.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecCryptoDLShutdown(void) {
@@ -407,15 +395,13 @@ xmlSecCryptoDLShutdown(void) {
 }
 
 /**
- * xmlSecCryptoDLLoadLibrary:
- * @crypto:             the desired crypto library name ("openssl", "nss", ...). If NULL
- *                      then the default crypto engine will be used.
- *
- * Loads the xmlsec-$crypto library. This function is NOT thread safe,
+ * @brief Loads a crypto library.
+ * @details Loads the xmlsec-$crypto library. This function is NOT thread safe,
  * application MUST NOT call #xmlSecCryptoDLLoadLibrary, #xmlSecCryptoDLGetLibraryFunctions,
  * and #xmlSecCryptoDLUnloadLibrary functions from multiple threads.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @param crypto the desired crypto library name ("openssl", "nss", ...). If NULL
+ *                      then the default crypto engine will be used.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecCryptoDLLoadLibrary(const xmlChar* crypto) {
@@ -439,14 +425,12 @@ xmlSecCryptoDLLoadLibrary(const xmlChar* crypto) {
 }
 
 /**
- * xmlSecCryptoDLGetLibraryFunctions:
- * @crypto:             the desired crypto library name ("openssl", "nss", ...).
- *
- * Loads the xmlsec-$crypto library and gets global crypto functions/transforms/keys data/keys store
+ * @brief Loads a crypto library and returns its function table.
+ * @details Loads the xmlsec-$crypto library and gets global crypto functions/transforms/keys data/keys store
  * table. This function is NOT thread safe, application MUST NOT call #xmlSecCryptoDLLoadLibrary,
  * #xmlSecCryptoDLGetLibraryFunctions, and #xmlSecCryptoDLUnloadLibrary functions from multiple threads.
- *
- * Returns: the table or NULL if an error occurs.
+ * @param crypto the desired crypto library name ("openssl", "nss", ...).
+ * @return the table or NULL if an error occurs.
  */
 xmlSecCryptoDLFunctionsPtr
 xmlSecCryptoDLGetLibraryFunctions(const xmlChar* crypto) {
@@ -483,15 +467,13 @@ xmlSecCryptoDLGetLibraryFunctions(const xmlChar* crypto) {
 }
 
 /**
- * xmlSecCryptoDLUnloadLibrary:
- * @crypto:             the desired crypto library name ("openssl", "nss", ...).
- *
- * Unloads the xmlsec-$crypto library. All pointers to this library
+ * @brief Unloads a crypto library.
+ * @details Unloads the xmlsec-$crypto library. All pointers to this library
  * functions tables became invalid. This function is NOT thread safe,
  * application MUST NOT call #xmlSecCryptoDLLoadLibrary, #xmlSecCryptoDLGetLibraryFunctions,
  * and #xmlSecCryptoDLUnloadLibrary functions from multiple threads.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @param crypto the desired crypto library name ("openssl", "nss", ...).
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecCryptoDLUnloadLibrary(const xmlChar* crypto) {
@@ -522,12 +504,10 @@ xmlSecCryptoDLUnloadLibrary(const xmlChar* crypto) {
 }
 
 /**
- * xmlSecCryptoDLSetFunctions:
- * @functions:          the new table
- *
- * Sets global crypto functions/transforms/keys data/keys store table.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Sets global crypto function table.
+ * @details Sets global crypto functions/transforms/keys data/keys store table.
+ * @param functions the new table
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecCryptoDLSetFunctions(xmlSecCryptoDLFunctionsPtr functions) {
@@ -539,11 +519,9 @@ xmlSecCryptoDLSetFunctions(xmlSecCryptoDLFunctionsPtr functions) {
 }
 
 /**
- * xmlSecCryptoDLGetFunctions:
- *
- * Gets global crypto functions/transforms/keys data/keys store table.
- *
- * Returns: the table.
+ * @brief Gets global crypto function table.
+ * @details Gets global crypto functions/transforms/keys data/keys store table.
+ * @return the table.
  */
 xmlSecCryptoDLFunctionsPtr
 xmlSecCryptoDLGetFunctions(void) {
@@ -552,367 +530,218 @@ xmlSecCryptoDLGetFunctions(void) {
 
 #endif /* XMLSEC_NO_CRYPTO_DYNAMIC_LOADING */
 
+
+#define XMLSEC_REGISTER_KEY_DATA(name)      \
+    if((functions->keyData ## name ## GetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyData ## name ## GetKlass()) < 0)) {    \
+        xmlSecInternalError("xmlSecKeyDataIdsRegister", xmlSecKeyDataKlassGetName(functions->keyData ## name ## GetKlass()));             \
+        return(-1);                                                                                                                       \
+    }                                                                                                                                     \
+
+#define XMLSEC_REGISTER_DISABLED_KEY_DATA(name)      \
+    if((functions->keyData ## name ## GetKlass != NULL) && (xmlSecKeyDataIdsRegisterDisabled(functions->keyData ## name ## GetKlass()) < 0)) {    \
+        xmlSecInternalError("xmlSecKeyDataIdsRegisterDisabled", xmlSecKeyDataKlassGetName(functions->keyData ## name ## GetKlass()));             \
+        return(-1);                                                                                                                       \
+    }                                                                                                                                     \
+
+#define XMLSEC_REGISTER_TRANSFORM(name)     \
+    if((functions->transform ## name ## GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transform ## name ## GetKlass()) < 0) {   \
+        xmlSecInternalError("xmlSecTransformIdsRegister", xmlSecTransformKlassGetName(functions->transform ## name ## GetKlass()));          \
+        return(-1);                                                                                                                          \
+    }                                                                                                                                        \
+
+
 /**
- * xmlSecCryptoDLFunctionsRegisterKeyDataAndTransforms:
- * @functions:          the functions table.
- *
- * Registers the key data and transforms klasses from @functions table in xmlsec.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Registers key data and transforms from a crypto library.
+ * @details Registers the key data and transforms klasses from @p functions table in xmlsec.
+ * @param functions the functions table.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecCryptoDLFunctionsRegisterKeyDataAndTransforms(struct _xmlSecCryptoDLFunctions* functions) {
     xmlSecAssert2(functions != NULL, -1);
 
-    /****************************************************************************
+    /******************************************************************************
      *
      * Register keys
      *
-     ****************************************************************************/
-    if((functions->keyDataAesGetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataAesGetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataAesGetKlass()));
-        return(-1);
-    }
-    if((functions->keyDataDesGetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataDesGetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataDesGetKlass()));
-        return(-1);
-    }
-    if((functions->keyDataDsaGetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataDsaGetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataDsaGetKlass()));
-        return(-1);
-    }
-    if((functions->keyDataEcdsaGetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataEcdsaGetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataEcdsaGetKlass()));
-        return(-1);
-    }
-    if((functions->keyDataGost2001GetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataGost2001GetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataGost2001GetKlass()));
-        return(-1);
-    }
-    if((functions->keyDataGostR3410_2012_256GetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataGostR3410_2012_256GetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataGostR3410_2012_256GetKlass()));
-        return(-1);
-    }
-    if((functions->keyDataGostR3410_2012_512GetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataGostR3410_2012_512GetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataGostR3410_2012_512GetKlass()));
-        return(-1);
-    }    if((functions->keyDataHmacGetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataHmacGetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataHmacGetKlass()));
-        return(-1);
-    }
-    if((functions->keyDataRsaGetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataRsaGetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataRsaGetKlass()));
-        return(-1);
-    }
-    if((functions->keyDataX509GetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataX509GetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataX509GetKlass()));
-        return(-1);
-    }
-    if((functions->keyDataRawX509CertGetKlass != NULL) && (xmlSecKeyDataIdsRegister(functions->keyDataRawX509CertGetKlass()) < 0)) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister",
-                            xmlSecKeyDataKlassGetName(functions->keyDataRawX509CertGetKlass()));
-        return(-1);
-    }
+      *****************************************************************************/
+
+    /* raw key values should not be used in production w/o understanding of the security risks */
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Aes);                  // keyDataAesGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Camellia);             // keyDataCamelliaGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(ChaCha20);             // keyDataChaCha20GetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(ConcatKdf);            // keyDataConcatKdfGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Des);                  // keyDataDesGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Dh);                   // keyDataDhGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Dsa);                  // keyDataDsaGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Ec);                   // keyDataEcGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Gost2001);             // keyDataGost2001GetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(GostR3410_2012_256);   // keyDataGostR3410_2012_256GetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(GostR3410_2012_512);   // keyDataGostR3410_2012_512GetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Hmac);                 // keyDataHmacGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Hkdf);                 // keyDataHkdfGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(MLDSA);                // keyDataMLDSAGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(MLKEM);                // keyDataMLKEMGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Pbkdf2);               // keyDataPbkdf2GetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Rsa);                  // keyDataRsaGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(SLHDSA);               // keyDataSLHDSAGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(EdDSA);                // keyDataEdDSAGetKlass
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(Xdh);                  // keyDataXdhGetKlass
+
+     /* DEREncodedKeyValue key data should not be used in production w/o understanding of the security risks */
+    XMLSEC_REGISTER_DISABLED_KEY_DATA(DEREncodedKeyValue);   // keyDataDEREncodedKeyValueGetKlass
+
+    XMLSEC_REGISTER_KEY_DATA(X509);                          // keyDataX509GetKlass
+    XMLSEC_REGISTER_KEY_DATA(RawX509Cert);                   // keyDataRawX509CertGetKlass
 
 
-    /****************************************************************************
+    /******************************************************************************
      *
      * Register transforms
      *
-     ****************************************************************************/
-    if((functions->transformAes128CbcGetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformAes128CbcGetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformAes128CbcGetKlass()));
-        return(-1);
-    }
+      *****************************************************************************/
+    XMLSEC_REGISTER_TRANSFORM(Aes128Cbc);                           // transformAes128CbcGetKlass
+    XMLSEC_REGISTER_TRANSFORM(Aes192Cbc);                           // transformAes192CbcGetKlass
+    XMLSEC_REGISTER_TRANSFORM(Aes192Cbc);                           // transformAes192CbcGetKlass
+    XMLSEC_REGISTER_TRANSFORM(Aes256Cbc);                           // transformAes256CbcGetKlass
 
-    if((functions->transformAes192CbcGetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformAes192CbcGetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformAes192CbcGetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Aes128Gcm);                           // transformAes128GcmGetKlass
+    XMLSEC_REGISTER_TRANSFORM(Aes192Gcm);                           // transformAes192GcmGetKlass
+    XMLSEC_REGISTER_TRANSFORM(Aes256Gcm);                           // transformAes256GcmGetKlass
 
-    if((functions->transformAes256CbcGetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformAes256CbcGetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformAes256CbcGetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(ConcatKdf);                           // transformConcatKdfGetKlass
 
-    if ((functions->transformAes128GcmGetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformAes128GcmGetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformAes128GcmGetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(KWAes128);                            // transformKWAes128GetKlass
+    XMLSEC_REGISTER_TRANSFORM(KWAes192);                            // transformKWAes192GetKlass
+    XMLSEC_REGISTER_TRANSFORM(KWAes256);                            // transformKWAes256GetKlass
 
-    if ((functions->transformAes192GcmGetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformAes192GcmGetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformAes192GcmGetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Camellia128Cbc);                      // transformCamellia128CbcGetKlass
+    XMLSEC_REGISTER_TRANSFORM(Camellia192Cbc);                      // transformCamellia192CbcGetKlass
+    XMLSEC_REGISTER_TRANSFORM(Camellia256Cbc);                      // transformCamellia256CbcGetKlass
 
-    if ((functions->transformAes256GcmGetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformAes256GcmGetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformAes256GcmGetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(KWCamellia128);                       // transformKWCamellia128GetKlass
+    XMLSEC_REGISTER_TRANSFORM(KWCamellia192);                       // transformKWCamellia192GetKlass
+    XMLSEC_REGISTER_TRANSFORM(KWCamellia256);                       // transformKWCamellia256GetKlass
 
-    if((functions->transformKWAes128GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformKWAes128GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformKWAes128GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(ChaCha20);                            // transformChaCha20GetKlass
+    XMLSEC_REGISTER_TRANSFORM(ChaCha20Poly1305);                    // transformChaCha20Poly1305GetKlass
 
-    if((functions->transformKWAes192GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformKWAes192GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformKWAes192GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Des3Cbc);                             // transformDes3CbcGetKlass
 
-    if((functions->transformKWAes256GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformKWAes256GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformKWAes256GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(KWDes3);                              // transformKWDes3GetKlass
 
-    if((functions->transformDes3CbcGetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformDes3CbcGetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformDes3CbcGetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Gost2001GostR3411_94);                // transformGost2001GostR3411_94GetKlass
+    XMLSEC_REGISTER_TRANSFORM(GostR3410_2012GostR3411_2012_256);    // transformGostR3410_2012GostR3411_2012_256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(GostR3410_2012GostR3411_2012_512);    // transformGostR3410_2012GostR3411_2012_512GetKlass
 
-    if((functions->transformKWDes3GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformKWDes3GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformKWDes3GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(GostR3411_94);                        // transformGostR3411_94GetKlass
+    XMLSEC_REGISTER_TRANSFORM(GostR3411_2012_256);                  // transformGostR3411_2012_256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(GostR3411_2012_512);                  // transformGostR3411_2012_512GetKlass
 
-    if((functions->transformGost2001GostR3411_94GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformGost2001GostR3411_94GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformGost2001GostR3411_94GetKlass()));
-        return(-1);
-    }
 
-    if((functions->transformGostR3410_2012GostR3411_2012_256GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformGostR3410_2012GostR3411_2012_256GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformGostR3410_2012GostR3411_2012_256GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(DhEs);                                // transformDhEsGetKlass
 
-    if((functions->transformGostR3410_2012GostR3411_2012_512GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformGostR3410_2012GostR3411_2012_512GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformGostR3410_2012GostR3411_2012_512GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(DsaSha1);                             // transformDsaSha1GetKlass
+    XMLSEC_REGISTER_TRANSFORM(DsaSha256);                           // transformDsaSha256GetKlass
 
-    if((functions->transformDsaSha1GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformDsaSha1GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformDsaSha1GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Ecdh);                                // transformEcdhGetKlass
 
-    if((functions->transformDsaSha256GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformDsaSha256GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformDsaSha256GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(X25519);                              // transformX25519GetKlass
+    XMLSEC_REGISTER_TRANSFORM(X448);                                // transformX448GetKlass
 
-    if((functions->transformEcdsaSha1GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformEcdsaSha1GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformEcdsaSha1GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(EcdsaRipemd160);                      // transformEcdsaRipemd160GetKlass
 
-    if((functions->transformEcdsaSha224GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformEcdsaSha224GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformEcdsaSha224GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(EcdsaSha1);                           // transformEcdsaSha1GetKlass
 
-    if((functions->transformEcdsaSha256GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformEcdsaSha256GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformEcdsaSha256GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(EcdsaSha224);                         // transformEcdsaSha224GetKlass
+    XMLSEC_REGISTER_TRANSFORM(EcdsaSha256);                         // transformEcdsaSha256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(EcdsaSha384);                         // transformEcdsaSha384GetKlass
+    XMLSEC_REGISTER_TRANSFORM(EcdsaSha512);                         // transformEcdsaSha512GetKlass
 
-    if((functions->transformEcdsaSha384GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformEcdsaSha384GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformEcdsaSha384GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(EcdsaSha3_224);                       // transformEcdsaSha3_224GetKlass
+    XMLSEC_REGISTER_TRANSFORM(EcdsaSha3_256);                       // transformEcdsaSha3_256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(EcdsaSha3_384);                       // transformEcdsaSha3_384GetKlass
+    XMLSEC_REGISTER_TRANSFORM(EcdsaSha3_512);                       // transformEcdsaSha3_512GetKlass
 
-    if((functions->transformEcdsaSha512GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformEcdsaSha512GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformEcdsaSha512GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(HmacMd5);                             // transformHmacMd5GetKlass
 
-    if((functions->transformHmacMd5GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformHmacMd5GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformHmacMd5GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(HmacRipemd160);                       // transformHmacRipemd160GetKlass
 
-    if((functions->transformHmacRipemd160GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformHmacRipemd160GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformHmacRipemd160GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(HmacSha1);                            // transformHmacSha1GetKlass
 
-    if((functions->transformHmacSha1GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformHmacSha1GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformHmacSha1GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(HmacSha224);                          // transformHmacSha224GetKlass
+    XMLSEC_REGISTER_TRANSFORM(HmacSha256);                          // transformHmacSha256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(HmacSha384);                          // transformHmacSha384GetKlass
+    XMLSEC_REGISTER_TRANSFORM(HmacSha512);                          // transformHmacSha512GetKlass
 
-    if((functions->transformHmacSha224GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformHmacSha224GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformHmacSha224GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Md5);                                 // transformMd5GetKlass
 
-    if((functions->transformHmacSha256GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformHmacSha256GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformHmacSha256GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(MLDSA44);                             // transformMLDSA44GetKlass
+    XMLSEC_REGISTER_TRANSFORM(MLDSA65);                             // transformMLDSA65GetKlass
+    XMLSEC_REGISTER_TRANSFORM(MLDSA87);                             // transformMLDSA87GetKlass
 
-    if((functions->transformHmacSha384GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformHmacSha384GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformHmacSha384GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(MLKEM512);                            // transformMLKEM512GetKlass
+    XMLSEC_REGISTER_TRANSFORM(MLKEM768);                            // transformMLKEM768GetKlass
+    XMLSEC_REGISTER_TRANSFORM(MLKEM1024);                           // transformMLKEM1024GetKlass
 
-    if((functions->transformHmacSha512GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformHmacSha512GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformHmacSha512GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Hkdf);                               // transformHkdfGetKlass
+    XMLSEC_REGISTER_TRANSFORM(Pbkdf2);                              // transformPbkdf2GetKlass
 
-    if((functions->transformMd5GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformMd5GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformMd5GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Ripemd160);                           // transformRipemd160GetKlass
 
-    if((functions->transformRipemd160GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRipemd160GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRipemd160GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(RsaMd5);                              // transformRsaMd5GetKlass
 
-    if((functions->transformRsaMd5GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRsaMd5GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRsaMd5GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(RsaRipemd160);                        // transformRsaRipemd160GetKlass
 
-    if((functions->transformRsaRipemd160GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRsaRipemd160GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRsaRipemd160GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(RsaSha1);                             // transformRsaSha1GetKlass
 
-    if((functions->transformRsaSha1GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRsaSha1GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRsaSha1GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(RsaSha224);                           // transformRsaSha224GetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaSha256);                           // transformRsaSha256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaSha384);                           // transformRsaSha384GetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaSha512);                           // transformRsaSha512GetKlass
 
-    if((functions->transformRsaSha224GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRsaSha224GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRsaSha224GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(RsaPssSha1);                          // transformRsaPssSha1GetKlass
 
-    if((functions->transformRsaSha256GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRsaSha256GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRsaSha256GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(RsaPssSha224);                        // transformRsaPssSha224GetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaPssSha256);                        // transformRsaPssSha256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaPssSha384);                        // transformRsaPssSha384GetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaPssSha512);                        // transformRsaPssSha512GetKlass
 
-    if((functions->transformRsaSha384GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRsaSha384GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRsaSha384GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(RsaPssSha3_224);                      // transformRsaPssSha3_224GetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaPssSha3_256);                      // transformRsaPssSha3_256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaPssSha3_384);                      // transformRsaPssSha3_384GetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaPssSha3_512);                      // transformRsaPssSha3_512GetKlass
 
-    if((functions->transformRsaSha512GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRsaSha512GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRsaSha512GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(RsaPkcs1);                            // transformRsaPkcs1GetKlass
 
-    if((functions->transformRsaPkcs1GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRsaPkcs1GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRsaPkcs1GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(RsaOaep);                             // transformRsaOaepGetKlass
+    XMLSEC_REGISTER_TRANSFORM(RsaOaepEnc11);                        // transformRsaOaepEnc11GetKlass
 
-    if((functions->transformRsaOaepGetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformRsaOaepGetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformRsaOaepGetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(SLHDSA_SHA2_128f);                     // transformSLHDSA_SHA2_128fGetKlass
+    XMLSEC_REGISTER_TRANSFORM(SLHDSA_SHA2_128s);                     // transformSLHDSA_SHA2_128sGetKlass
+    XMLSEC_REGISTER_TRANSFORM(SLHDSA_SHA2_192f);                     // transformSLHDSA_SHA2_192fGetKlass
+    XMLSEC_REGISTER_TRANSFORM(SLHDSA_SHA2_192s);                     // transformSLHDSA_SHA2_192sGetKlass
+    XMLSEC_REGISTER_TRANSFORM(SLHDSA_SHA2_256f);                     // transformSLHDSA_SHA2_256fGetKlass
+    XMLSEC_REGISTER_TRANSFORM(SLHDSA_SHA2_256s);                     // transformSLHDSA_SHA2_256sGetKlass
 
-    if((functions->transformGostR3411_94GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformGostR3411_94GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformGostR3411_94GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(EdDSAEd25519);                        // transformEdDSAEd25519GetKlass
+    XMLSEC_REGISTER_TRANSFORM(EdDSAEd25519ctx);                     // transformEdDSAEd25519ctxGetKlass
+    XMLSEC_REGISTER_TRANSFORM(EdDSAEd25519ph);                      // transformEdDSAEd25519phGetKlass
+    XMLSEC_REGISTER_TRANSFORM(EdDSAEd448);                          // transformEdDSAEd448GetKlass
+    XMLSEC_REGISTER_TRANSFORM(EdDSAEd448ph);                        // transformEdDSAEd448phGetKlass
 
-    if((functions->transformGostR3411_2012_256GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformGostR3411_2012_256GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformGostR3411_2012_256GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Sha1);                                // transformSha1GetKlass
 
-    if((functions->transformGostR3411_2012_512GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformGostR3411_2012_512GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformGostR3411_2012_512GetKlass()));
-        return(-1);
-    }
-    if((functions->transformSha1GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformSha1GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformSha1GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Sha224);                              // transformSha224GetKlass
+    XMLSEC_REGISTER_TRANSFORM(Sha256);                              // transformSha256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(Sha384);                              // transformSha384GetKlass
+    XMLSEC_REGISTER_TRANSFORM(Sha512);                              // transformSha512GetKlass
 
-    if((functions->transformSha224GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformSha224GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformSha224GetKlass()));
-        return(-1);
-    }
-
-    if((functions->transformSha256GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformSha256GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformSha256GetKlass()));
-        return(-1);
-    }
-
-    if((functions->transformSha384GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformSha384GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformSha384GetKlass()));
-        return(-1);
-    }
-
-    if((functions->transformSha512GetKlass != NULL) && xmlSecTransformIdsRegister(functions->transformSha512GetKlass()) < 0) {
-        xmlSecInternalError("xmlSecTransformIdsRegister",
-                            xmlSecTransformKlassGetName(functions->transformSha512GetKlass()));
-        return(-1);
-    }
+    XMLSEC_REGISTER_TRANSFORM(Sha3_224);                            // transformSha3_224GetKlass
+    XMLSEC_REGISTER_TRANSFORM(Sha3_256);                            // transformSha3_256GetKlass
+    XMLSEC_REGISTER_TRANSFORM(Sha3_384);                            // transformSha3_384GetKlass
+    XMLSEC_REGISTER_TRANSFORM(Sha3_512);                            // transformSha3_512GetKlass
 
     /* done */
     return(0);
 }
-
-

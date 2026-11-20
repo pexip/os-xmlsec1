@@ -1,19 +1,15 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2003 America Online, Inc.  All rights reserved.
  */
 /**
- * SECTION:pkikeys
- * @Short_description: Private/public keys implementation for NSS.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_nss_pkikeys
+ * @brief Private/public keys implementation for NSS.
  */
-
 #include "globals.h"
 
 #include <string.h>
@@ -29,20 +25,20 @@
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/private.h>
 #include <xmlsec/transforms.h>
+#include <xmlsec/xmltree.h>
 
 #include <xmlsec/nss/crypto.h>
-#include <xmlsec/nss/bignum.h>
 #include <xmlsec/nss/pkikeys.h>
 
 #include "../cast_helpers.h"
 #include "../keysdata_helpers.h"
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * Internal NSS PKI key CTX
  *
- *************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecNssPKIKeyDataCtx  xmlSecNssPKIKeyDataCtx,
                                                 *xmlSecNssPKIKeyDataCtxPtr;
 struct _xmlSecNssPKIKeyDataCtx {
@@ -52,14 +48,17 @@ struct _xmlSecNssPKIKeyDataCtx {
 
 /******************************************************************************
  *
- * PKI key data (dsa/rsa)
+ * PKI key data (dsa/rsa/ec)
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_KEY_DATA_DECLARE(NssPKIKeyData, xmlSecNssPKIKeyDataCtx)
 #define xmlSecNssPKIKeyDataSize XMLSEC_KEY_DATA_SIZE(NssPKIKeyData)
 
 static int              xmlSecNssPKIKeyDataInitialize   (xmlSecKeyDataPtr data);
 static void             xmlSecNssPKIKeyDataFinalize     (xmlSecKeyDataPtr data);
+static xmlSecKeyDataType xmlSecNssPKIKeyDataGetType     (xmlSecKeyDataPtr data);
+static xmlSecSize        xmlSecNssPKIKeyDataGetSize     (xmlSecKeyDataPtr data);
+
 
 
 static void             xmlSecNSSPKIKeyDataCtxFree      (xmlSecNssPKIKeyDataCtxPtr ctx);
@@ -147,53 +146,66 @@ xmlSecNssPKIKeyDataAdoptKey(xmlSecKeyDataPtr data,
                             SECKEYPublicKey  *pubkey)
 {
     xmlSecNssPKIKeyDataCtxPtr ctx;
+    SECKEYPublicKey *pubkey2 = NULL;
     KeyType pubType = nullKey;
     KeyType priType = nullKey;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), -1);
     xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecNssPKIKeyDataSize), -1);
 
-    if(privkey != NULL) {
-        priType = SECKEY_GetPrivateKeyType(privkey);
-    }
-
-    if(pubkey != NULL) {
-        pubType = SECKEY_GetPublicKeyType(pubkey);
-    }
-
-    if(priType != nullKey && pubType != nullKey) {
-        if(pubType != priType) {
-            xmlSecNssError3("SECKEY_GetPrivateKeyType/SECKEY_GetPublicKeyType", NULL,
-                "pubType=%u; priType=%u", pubType, priType);
-            return -1;
-        }
-    }
-
     ctx = xmlSecNssPKIKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
 
-    if (ctx->privkey) {
+    /* get public key if needed from private */
+    if ((pubkey == NULL) && (privkey != NULL)) {
+        pubkey2 = SECKEY_ConvertToPublicKey(privkey);
+        if(pubkey2 == NULL) {
+            xmlSecNssError("SECKEY_ConvertToPublicKey", NULL);
+            return(-1);
+        }
+    }
+
+    /* ensure key types match */
+    if (privkey != NULL) {
+        priType = SECKEY_GetPrivateKeyType(privkey);
+    }
+
+    if (pubkey != NULL) {
+        pubType = SECKEY_GetPublicKeyType(pubkey);
+    } else if (pubkey2 != NULL) {
+        pubType = SECKEY_GetPublicKeyType(pubkey2);
+    }
+    if ((priType != nullKey) && (pubType != priType)) {
+        xmlSecNssError3("SECKEY_GetPrivateKeyType/SECKEY_GetPublicKeyType", NULL, "pubType=%u; priType=%u", pubType, priType);
+        if (pubkey2 != NULL) {
+            SECKEY_DestroyPublicKey(pubkey2);
+        }
+        return(-1);
+    }
+
+    /* destroy old keys (if needed) and set new ones */
+    if (ctx->privkey != NULL) {
         SECKEY_DestroyPrivateKey(ctx->privkey);
     }
     ctx->privkey = privkey;
 
-    if (ctx->pubkey) {
+    if (ctx->pubkey != NULL) {
         SECKEY_DestroyPublicKey(ctx->pubkey);
     }
-    ctx->pubkey = pubkey;
+    ctx->pubkey = (pubkey != NULL) ? pubkey : pubkey2;
 
+    /* done */
     return(0);
 }
 
 /**
- * xmlSecNssPKIAdoptKey:
- * @privkey:        the NSS Private Key handle
- * @pubkey:         the NSS Public Key handle
+ * @brief Build a KeyData object from the given Private Key and Public
+ * @param privkey the NSS Private Key handle
+ * @param pubkey the NSS Public Key handle
  *
- * Build a KeyData object from the given Private Key and Public
  * Key handles.
  *
- * Returns: pointer to KeyData object or NULL if an error occurs.
+ * @return pointer to KeyData object or NULL if an error occurs.
  */
 xmlSecKeyDataPtr
 xmlSecNssPKIAdoptKey(SECKEYPrivateKey *privkey,
@@ -240,15 +252,33 @@ xmlSecNssPKIAdoptKey(SECKEYPrivateKey *privkey,
         }
         break;
 #endif /* XMLSEC_NO_DSA */
-#ifndef XMLSEC_NO_ECDSA
+#ifndef XMLSEC_NO_EC
     case ecKey:
-        data = xmlSecKeyDataCreate(xmlSecNssKeyDataEcdsaId);
+        data = xmlSecKeyDataCreate(xmlSecNssKeyDataEcId);
         if(data == NULL) {
             xmlSecInternalError("xmlSecKeyDataCreate", NULL);
             return(NULL);
         }
         break;
-#endif /* XMLSEC_NO_ECDSA */
+#endif /* XMLSEC_NO_EC */
+#ifndef XMLSEC_NO_EDDSA
+    case edKey:
+        data = xmlSecKeyDataCreate(xmlSecNssKeyDataEdDSAId);
+        if(data == NULL) {
+            xmlSecInternalError("xmlSecKeyDataCreate", NULL);
+            return(NULL);
+        }
+        break;
+#endif /* XMLSEC_NO_EDDSA */
+#ifndef XMLSEC_NO_XDH
+    case ecMontKey:
+        data = xmlSecKeyDataCreate(xmlSecNssKeyDataXdhId);
+        if(data == NULL) {
+            xmlSecInternalError("xmlSecKeyDataCreate", NULL);
+            return(NULL);
+        }
+        break;
+#endif /* XMLSEC_NO_XDH */
     default:
         xmlSecUnsupportedEnumValueError("pubType", pubType, NULL);
         return(NULL);
@@ -265,12 +295,11 @@ xmlSecNssPKIAdoptKey(SECKEYPrivateKey *privkey,
 }
 
 /**
- * xmlSecNssPKIKeyDataGetPubKey:
- * @data:               the pointer to NSS Key data.
+ * @brief Gets the Public Key from the key data.
+ * @param data the pointer to NSS Key data.
  *
- * Gets the Public Key from the key data.
  *
- * Returns: pointer to SECKEYPublicKey or NULL if an error occurs.
+ * @return pointer to SECKEYPublicKey or NULL if an error occurs.
  * Caller is responsible for freeing the key when done
  */
 SECKEYPublicKey *
@@ -290,12 +319,11 @@ xmlSecNssPKIKeyDataGetPubKey(xmlSecKeyDataPtr data) {
 }
 
 /**
- * xmlSecNssPKIKeyDataGetPrivKey:
- * @data:               the pointer to NSS Key data.
+ * @brief Gets the Private Key from the key data.
+ * @param data the pointer to NSS Key data.
  *
- * Gets the Private Key from the key data.
  *
- * Returns: pointer to SECKEYPrivateKey or NULL if an error occurs.
+ * @return pointer to SECKEYPrivateKey or NULL if an error occurs.
  * Caller is responsible for freeing the key when done
  */
 SECKEYPrivateKey*
@@ -315,17 +343,14 @@ xmlSecNssPKIKeyDataGetPrivKey(xmlSecKeyDataPtr data) {
 }
 
 /**
- * xmlSecNssPKIKeyDataGetKeyType:
- * @data:               the pointer to NSS Key data.
- *
- * Gets the Key Type from the key data.
- *
- * Returns: Key Type
+ * @brief Gets the Key Type from the key data.
+ * @param data the pointer to NSS Key data.
+ * @return Key Type
  */
 KeyType
 xmlSecNssPKIKeyDataGetKeyType(xmlSecKeyDataPtr data) {
     xmlSecNssPKIKeyDataCtxPtr ctx;
-    KeyType kt;
+    KeyType kt = nullKey;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), nullKey);
     xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecNssPKIKeyDataSize), nullKey);
@@ -335,7 +360,7 @@ xmlSecNssPKIKeyDataGetKeyType(xmlSecKeyDataPtr data) {
 
     if (ctx->pubkey != NULL) {
         kt = SECKEY_GetPublicKeyType(ctx->pubkey);
-    } else {
+    } else if(ctx->privkey != NULL) {
         kt = SECKEY_GetPrivateKeyType(ctx->privkey);
     }
     return(kt);
@@ -343,12 +368,12 @@ xmlSecNssPKIKeyDataGetKeyType(xmlSecKeyDataPtr data) {
 
 /**
  * xmlSecNssPKIKeyDataDuplicate
- * @dst:               the pointer to NSS Key data to copy to.
- * @src:               the pointer to NSS Key data to copy from.
+ * @param dst the pointer to NSS Key data to copy to.
+ * @param src the pointer to NSS Key data to copy from.
  *
- * Duplicates the keydata from src to dst
+ * @brief Duplicates the keydata from src to dst
  *
- * Returns: -1 on error, 0 on success
+ * @return -1 on error, 0 on success
  */
 int
 xmlSecNssPKIKeyDataDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
@@ -375,11 +400,58 @@ xmlSecNssPKIKeyDataDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
     return(0);
 }
 
-/**************************************************************************
+static xmlSecKeyDataType
+xmlSecNssPKIKeyDataGetType(xmlSecKeyDataPtr data) {
+    xmlSecNssPKIKeyDataCtxPtr ctx;
+
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecNssPKIKeyDataSize), xmlSecKeyDataTypeUnknown);
+
+    ctx = xmlSecNssPKIKeyDataGetCtx(data);
+    xmlSecAssert2(ctx != NULL, xmlSecKeyDataTypeUnknown);
+
+    if(ctx->pubkey == NULL) {
+        return(xmlSecKeyDataTypeUnknown);
+    }
+    return ((ctx->privkey != NULL) ? (xmlSecKeyDataTypePrivate | xmlSecKeyDataTypePublic) : xmlSecKeyDataTypePublic);
+}
+
+static xmlSecSize
+xmlSecNssPKIKeyDataGetSize(xmlSecKeyDataPtr data) {
+    xmlSecNssPKIKeyDataCtxPtr ctx;
+
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), 0);
+    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecNssPKIKeyDataSize), 0);
+
+    ctx = xmlSecNssPKIKeyDataGetCtx(data);
+    xmlSecAssert2(ctx != NULL, 0);
+    xmlSecAssert2(ctx->pubkey != NULL, 0);
+
+    switch(SECKEY_GetPublicKeyType(ctx->pubkey)) {
+    case dsaKey:
+    case rsaKey:
+        return(8 * SECKEY_PublicKeyStrength(ctx->pubkey));
+    case ecKey:
+        return(SECKEY_SignatureLen(ctx->pubkey));
+#ifndef XMLSEC_NO_EDDSA
+    case edKey:
+        return(SECKEY_SignatureLen(ctx->pubkey));
+#endif /* XMLSEC_NO_EDDSA */
+#ifndef XMLSEC_NO_XDH
+    case ecMontKey:
+        return(8 * ctx->pubkey->u.ec.publicValue.len);
+#endif /* XMLSEC_NO_XDH */
+    default:
+        break;
+    }
+    return(0);
+}
+
+/******************************************************************************
  *
  * Helpers
  *
- *************************************************************************/
+  *****************************************************************************/
 static int
 xmlSecNssGetBigNumValue(xmlSecBufferPtr buf, PRArenaPool *arena, SECItem *val) {
     xmlSecByte* data;
@@ -425,10 +497,49 @@ xmlSecNssSetBigNumValue(const SECItem *val, xmlSecBufferPtr buf) {
     return(0);
 }
 
-#ifndef XMLSEC_NO_DSA
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:DSAKeyValue> processing
+ * Helper macro to declare PKI key data klass (dsa/rsa/ec)
+ *
+  *****************************************************************************/
+#define XMLSEC_NSS_PKI_KEY_KLASS_EX(lcname, ucname, ns, generate, xmlRead, xmlWrite)           \
+static xmlSecKeyDataKlass xmlSecNssKeyData ## lcname ## Klass = {                               \
+    sizeof(xmlSecKeyDataKlass),                 /* xmlSecSize klassSize */                       \
+    xmlSecNssPKIKeyDataSize,                    /* xmlSecSize objSize */                         \
+    /* data */                                                                                   \
+    xmlSecName ## ucname ## KeyValue,           /* const xmlChar* name; */                       \
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml, \
+                                                /* xmlSecKeyDataUsage usage; */                  \
+    xmlSecHref ## ucname ## KeyValue,           /* const xmlChar* href; */                       \
+    xmlSecNode ## ucname ## KeyValue,           /* const xmlChar* dataNodeName; */               \
+    ns,                                         /* const xmlChar* dataNodeNs; */                 \
+    /* constructors/destructor */                                                                \
+    xmlSecNssPKIKeyDataInitialize,              /* xmlSecKeyDataInitializeMethod initialize; */  \
+    xmlSecNssPKIKeyDataDuplicate,               /* xmlSecKeyDataDuplicateMethod duplicate; */    \
+    xmlSecNssPKIKeyDataFinalize,                /* xmlSecKeyDataFinalizeMethod finalize; */      \
+    generate,                                   /* xmlSecKeyDataGenerateMethod generate; */      \
+    /* get info */                                                                               \
+    xmlSecNssPKIKeyDataGetType,                 /* xmlSecKeyDataGetTypeMethod getType; */        \
+    xmlSecNssPKIKeyDataGetSize,                 /* xmlSecKeyDataGetSizeMethod getSize; */        \
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */ \
+    /* read/write */                                                                             \
+    xmlRead,                                    /* xmlSecKeyDataXmlReadMethod xmlRead; */        \
+    xmlWrite,                                   /* xmlSecKeyDataXmlWriteMethod xmlWrite; */      \
+    NULL,                                       /* xmlSecKeyDataBinReadMethod binRead; */        \
+    NULL,                                       /* xmlSecKeyDataBinWriteMethod binWrite; */      \
+    /* debug */                                                                                  \
+    xmlSecKeyDataDebugDumpImpl,                 /* xmlSecKeyDataDebugDumpMethod debugDump; */    \
+    xmlSecKeyDataDebugXmlDumpImpl,              /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */ \
+    /* reserved for the future */                                                                \
+    NULL,                                       /* void* reserved0; */                          \
+    NULL,                                       /* void* reserved1; */                          \
+};
+
+
+#ifndef XMLSEC_NO_DSA
+/******************************************************************************
+ *
+ * &lt;dsig:DSAKeyValue/&gt; processing
  *
  *
  * The DSAKeyValue Element (http://www.w3.org/TR/xmldsig-core/#sec-DSAKeyValue)
@@ -495,14 +606,11 @@ xmlSecNssSetBigNumValue(const SECItem *val, xmlSecBufferPtr buf) {
  * ============================================================================
  *
  * To support reading/writing private keys an X element added (before Y).
- * todo: The current implementation does not support Seed and PgenCounter!
+ *
+ * The current implementation does not support Seed and PgenCounter!
  * by this the P, Q and G are *required*!
  *
- *************************************************************************/
-static int              xmlSecNssKeyDataDsaInitialize   (xmlSecKeyDataPtr data);
-static int              xmlSecNssKeyDataDsaDuplicate    (xmlSecKeyDataPtr dst,
-                                                         xmlSecKeyDataPtr src);
-static void             xmlSecNssKeyDataDsaFinalize     (xmlSecKeyDataPtr data);
+  *****************************************************************************/
 static int              xmlSecNssKeyDataDsaXmlRead      (xmlSecKeyDataId id,
                                                          xmlSecKeyPtr key,
                                                          xmlNodePtr node,
@@ -515,13 +623,6 @@ static int              xmlSecNssKeyDataDsaGenerate     (xmlSecKeyDataPtr data,
                                                          xmlSecSize sizeBits,
                                                          xmlSecKeyDataType type);
 
-static xmlSecKeyDataType xmlSecNssKeyDataDsaGetType     (xmlSecKeyDataPtr data);
-static xmlSecSize        xmlSecNssKeyDataDsaGetSize     (xmlSecKeyDataPtr data);
-static void              xmlSecNssKeyDataDsaDebugDump   (xmlSecKeyDataPtr data,
-                                                         FILE* output);
-static void              xmlSecNssKeyDataDsaDebugXmlDump(xmlSecKeyDataPtr data,
-                                                         FILE* output);
-
 
 static xmlSecKeyDataPtr xmlSecNssKeyDataDsaRead         (xmlSecKeyDataId id,
                                                          xmlSecKeyValueDsaPtr dsaValue);
@@ -530,78 +631,20 @@ static int              xmlSecNssKeyDataDsaWrite        (xmlSecKeyDataId id,
                                                          xmlSecKeyValueDsaPtr dsaValue,
                                                          int writePrivateKey);
 
-static xmlSecKeyDataKlass xmlSecNssKeyDataDsaKlass = {
-    sizeof(xmlSecKeyDataKlass),
-    xmlSecNssPKIKeyDataSize,
-
-    /* data */
-    xmlSecNameDSAKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
-                                        /* xmlSecKeyDataUsage usage; */
-    xmlSecHrefDSAKeyValue,              /* const xmlChar* href; */
-    xmlSecNodeDSAKeyValue,              /* const xmlChar* dataNodeName; */
-    xmlSecDSigNs,                       /* const xmlChar* dataNodeNs; */
-
-    /* constructors/destructor */
-    xmlSecNssKeyDataDsaInitialize,      /* xmlSecKeyDataInitializeMethod initialize; */
-    xmlSecNssKeyDataDsaDuplicate,       /* xmlSecKeyDataDuplicateMethod duplicate; */
-    xmlSecNssKeyDataDsaFinalize,        /* xmlSecKeyDataFinalizeMethod finalize; */
-    xmlSecNssKeyDataDsaGenerate,        /* xmlSecKeyDataGenerateMethod generate; */
-
-    /* get info */
-    xmlSecNssKeyDataDsaGetType,         /* xmlSecKeyDataGetTypeMethod getType; */
-    xmlSecNssKeyDataDsaGetSize,         /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                               /* xmlSecKeyDataGetIdentifier getIdentifier; */
-
-    /* read/write */
-    xmlSecNssKeyDataDsaXmlRead,         /* xmlSecKeyDataXmlReadMethod xmlRead; */
-    xmlSecNssKeyDataDsaXmlWrite,        /* xmlSecKeyDataXmlWriteMethod xmlWrite; */
-    NULL,                               /* xmlSecKeyDataBinReadMethod binRead; */
-    NULL,                               /* xmlSecKeyDataBinWriteMethod binWrite; */
-
-    /* debug */
-    xmlSecNssKeyDataDsaDebugDump,       /* xmlSecKeyDataDebugDumpMethod debugDump; */
-    xmlSecNssKeyDataDsaDebugXmlDump,    /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */
-
-    /* reserved for the future */
-    NULL,                               /* void* reserved0; */
-    NULL,                               /* void* reserved1; */
-};
+XMLSEC_NSS_PKI_KEY_KLASS_EX(Dsa, DSA, xmlSecDSigNs,
+    xmlSecNssKeyDataDsaGenerate,
+    xmlSecNssKeyDataDsaXmlRead,
+    xmlSecNssKeyDataDsaXmlWrite)
 
 /**
- * xmlSecNssKeyDataDsaGetKlass:
- *
- * The DSA key data klass.
- *
- * Returns: pointer to DSA key data klass.
+ * @brief The DSA key data klass.
+ * @return pointer to DSA key data klass.
  */
 xmlSecKeyDataId
 xmlSecNssKeyDataDsaGetKlass(void) {
     return(&xmlSecNssKeyDataDsaKlass);
 }
 
-
-static int
-xmlSecNssKeyDataDsaInitialize(xmlSecKeyDataPtr data) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataDsaId), -1);
-
-    return(xmlSecNssPKIKeyDataInitialize(data));
-}
-
-static int
-xmlSecNssKeyDataDsaDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(dst, xmlSecNssKeyDataDsaId), -1);
-    xmlSecAssert2(xmlSecKeyDataCheckId(src, xmlSecNssKeyDataDsaId), -1);
-
-    return(xmlSecNssPKIKeyDataDuplicate(dst, src));
-}
-
-static void
-xmlSecNssKeyDataDsaFinalize(xmlSecKeyDataPtr data) {
-    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataDsaId));
-
-    xmlSecNssPKIKeyDataFinalize(data);
-}
 
 static int
 xmlSecNssKeyDataDsaXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
@@ -621,7 +664,7 @@ xmlSecNssKeyDataDsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 }
 
 static int
-xmlSecNssKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type ATTRIBUTE_UNUSED) {
+xmlSecNssKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     PQGParams    *pqgParams = NULL;
     PQGVerify    *pqgVerify = NULL;
     SECStatus     rv;
@@ -710,57 +753,6 @@ done:
     return(-1);
 }
 
-static xmlSecKeyDataType
-xmlSecNssKeyDataDsaGetType(xmlSecKeyDataPtr data) {
-    xmlSecNssPKIKeyDataCtxPtr ctx;
-
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataDsaId), xmlSecKeyDataTypeUnknown);
-
-    ctx = xmlSecNssPKIKeyDataGetCtx(data);
-    xmlSecAssert2(ctx != NULL, xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(SECKEY_GetPublicKeyType(ctx->pubkey) == dsaKey, xmlSecKeyDataTypeUnknown);
-
-    if (ctx->privkey != NULL) {
-        return(xmlSecKeyDataTypePrivate | xmlSecKeyDataTypePublic);
-    } else {
-        return(xmlSecKeyDataTypePublic);
-    }
-
-    return(xmlSecKeyDataTypeUnknown);
-}
-
-static xmlSecSize
-xmlSecNssKeyDataDsaGetSize(xmlSecKeyDataPtr data) {
-    xmlSecNssPKIKeyDataCtxPtr ctx;
-
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataDsaId), 0);
-
-    ctx = xmlSecNssPKIKeyDataGetCtx(data);
-    xmlSecAssert2(ctx != NULL, 0);
-    xmlSecAssert2(ctx->pubkey != NULL, 0);
-    xmlSecAssert2(SECKEY_GetPublicKeyType(ctx->pubkey) == dsaKey, 0);
-
-    return(8 * SECKEY_PublicKeyStrength(ctx->pubkey));
-}
-
-static void
-xmlSecNssKeyDataDsaDebugDump(xmlSecKeyDataPtr data, FILE* output) {
-    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataDsaId));
-    xmlSecAssert(output != NULL);
-
-    fprintf(output, "=== dsa key: size = " XMLSEC_SIZE_FMT "\n",
-        xmlSecNssKeyDataDsaGetSize(data));
-}
-
-static void
-xmlSecNssKeyDataDsaDebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
-    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataDsaId));
-    xmlSecAssert(output != NULL);
-
-    fprintf(output, "<DSAKeyValue size=\"" XMLSEC_SIZE_FMT "\" />\n",
-        xmlSecNssKeyDataDsaGetSize(data));
-}
-
 static xmlSecKeyDataPtr
 xmlSecNssKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     xmlSecKeyDataPtr data = NULL;
@@ -797,7 +789,7 @@ xmlSecNssKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     pubkey->keyType = dsaKey;
     arena = NULL; /* owned by pubkey */
 
-    /*** p ***/
+    /* p */
     ret = xmlSecNssGetBigNumValue(&(dsaValue->p), pubkey->arena, &(pubkey->u.dsa.params.prime));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssGetBigNumValue(p)",
@@ -805,7 +797,7 @@ xmlSecNssKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
         goto done;
     }
 
-    /*** q ***/
+    /* q */
     ret = xmlSecNssGetBigNumValue(&(dsaValue->q), pubkey->arena, &(pubkey->u.dsa.params.subPrime));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssGetBigNumValue(q)",
@@ -813,7 +805,7 @@ xmlSecNssKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
         goto done;
     }
 
-    /*** g ***/
+    /* g */
     ret = xmlSecNssGetBigNumValue(&(dsaValue->g), pubkey->arena, &(pubkey->u.dsa.params.base));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssGetBigNumValue(g)",
@@ -823,15 +815,13 @@ xmlSecNssKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
 
     /* next is X (priv key). NSS does not support it, we just ignore it */
 
-    /*** y ***/
+    /* y */
     ret = xmlSecNssGetBigNumValue(&(dsaValue->y), pubkey->arena, &(pubkey->u.dsa.publicValue));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssGetBigNumValue(y)",
                             xmlSecKeyDataKlassGetName(id));
         goto done;
     }
-
-    /* todo: add support for J , seed, pgencounter */
 
     /* create key */
     handle = PK11_ImportPublicKey(slot, pubkey, PR_FALSE);
@@ -879,7 +869,7 @@ done:
 static int
 xmlSecNssKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
                          xmlSecKeyValueDsaPtr dsaValue,
-                         int writePrivateKey ATTRIBUTE_UNUSED) {
+                         int writePrivateKey XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecNssPKIKeyDataCtxPtr ctx;
     int ret;
 
@@ -891,9 +881,10 @@ xmlSecNssKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
 
     ctx = xmlSecNssPKIKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->pubkey != NULL, -1);
     xmlSecAssert2(SECKEY_GetPublicKeyType(ctx->pubkey) == dsaKey, -1);
 
-    /*** p ***/
+    /* p */
     ret = xmlSecNssSetBigNumValue(&(ctx->pubkey->u.dsa.params.prime), &(dsaValue->p));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssNodeSetBigNumValue(p)",
@@ -901,7 +892,7 @@ xmlSecNssKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         return(-1);
     }
 
-    /*** q ***/
+    /* q */
     ret = xmlSecNssSetBigNumValue(&(ctx->pubkey->u.dsa.params.subPrime), &(dsaValue->q));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssNodeSetBigNumValue(q)",
@@ -909,7 +900,7 @@ xmlSecNssKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         return(-1);
     }
 
-    /*** g ***/
+    /* g */
     ret = xmlSecNssSetBigNumValue(&(ctx->pubkey->u.dsa.params.base), &(dsaValue->g));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssNodeSetBigNumValue(g)",
@@ -917,9 +908,9 @@ xmlSecNssKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         return(-1);
     }
 
-    /*** x: not supported in NSS ***/
+    /* x: not supported in NSS */
 
-    /*** y ***/
+    /* y */
     ret = xmlSecNssSetBigNumValue(&(ctx->pubkey->u.dsa.publicValue), &(dsaValue->y));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssNodeSetBigNumValue(y)",
@@ -934,9 +925,9 @@ xmlSecNssKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
 #endif /* XMLSEC_NO_DSA */
 
 #ifndef XMLSEC_NO_RSA
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:RSAKeyValue> processing
+ * &lt;dsig:RSAKeyValue/&gt; processing
  *
  * http://www.w3.org/TR/xmldsig-core/#sec-RSAKeyValue
  * The RSAKeyValue Element
@@ -975,12 +966,8 @@ xmlSecNssKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
  * To support reading/writing private keys an PrivateExponent element is added
  * to the end
  *
- *************************************************************************/
+  *****************************************************************************/
 
-static int              xmlSecNssKeyDataRsaInitialize   (xmlSecKeyDataPtr data);
-static int              xmlSecNssKeyDataRsaDuplicate    (xmlSecKeyDataPtr dst,
-                                                         xmlSecKeyDataPtr src);
-static void             xmlSecNssKeyDataRsaFinalize     (xmlSecKeyDataPtr data);
 static int              xmlSecNssKeyDataRsaXmlRead      (xmlSecKeyDataId id,
                                                          xmlSecKeyPtr key,
                                                          xmlNodePtr node,
@@ -993,13 +980,6 @@ static int              xmlSecNssKeyDataRsaGenerate     (xmlSecKeyDataPtr data,
                                                          xmlSecSize sizeBits,
                                                         xmlSecKeyDataType type);
 
-static xmlSecKeyDataType xmlSecNssKeyDataRsaGetType     (xmlSecKeyDataPtr data);
-static xmlSecSize        xmlSecNssKeyDataRsaGetSize     (xmlSecKeyDataPtr data);
-static void             xmlSecNssKeyDataRsaDebugDump    (xmlSecKeyDataPtr data,
-                                                         FILE* output);
-static void             xmlSecNssKeyDataRsaDebugXmlDump (xmlSecKeyDataPtr data,
-                                                         FILE* output);
-
 static xmlSecKeyDataPtr xmlSecNssKeyDataRsaRead         (xmlSecKeyDataId id,
                                                          xmlSecKeyValueRsaPtr rsaValue);
 static int              xmlSecNssKeyDataRsaWrite        (xmlSecKeyDataId id,
@@ -1007,76 +987,18 @@ static int              xmlSecNssKeyDataRsaWrite        (xmlSecKeyDataId id,
                                                          xmlSecKeyValueRsaPtr rsaValue,
                                                          int writePrivateKey);
 
-static xmlSecKeyDataKlass xmlSecNssKeyDataRsaKlass = {
-    sizeof(xmlSecKeyDataKlass),
-    xmlSecNssPKIKeyDataSize,
-
-    /* data */
-    xmlSecNameRSAKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
-                                        /* xmlSecKeyDataUsage usage; */
-    xmlSecHrefRSAKeyValue,              /* const xmlChar* href; */
-    xmlSecNodeRSAKeyValue,              /* const xmlChar* dataNodeName; */
-    xmlSecDSigNs,                       /* const xmlChar* dataNodeNs; */
-
-    /* constructors/destructor */
-    xmlSecNssKeyDataRsaInitialize,      /* xmlSecKeyDataInitializeMethod initialize; */
-    xmlSecNssKeyDataRsaDuplicate,       /* xmlSecKeyDataDuplicateMethod duplicate; */
-    xmlSecNssKeyDataRsaFinalize,        /* xmlSecKeyDataFinalizeMethod finalize; */
-    xmlSecNssKeyDataRsaGenerate,        /* xmlSecKeyDataGenerateMethod generate; */
-
-    /* get info */
-    xmlSecNssKeyDataRsaGetType,         /* xmlSecKeyDataGetTypeMethod getType; */
-    xmlSecNssKeyDataRsaGetSize,         /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                               /* xmlSecKeyDataGetIdentifier getIdentifier; */
-
-    /* read/write */
-    xmlSecNssKeyDataRsaXmlRead,         /* xmlSecKeyDataXmlReadMethod xmlRead; */
-    xmlSecNssKeyDataRsaXmlWrite,        /* xmlSecKeyDataXmlWriteMethod xmlWrite; */
-    NULL,                               /* xmlSecKeyDataBinReadMethod binRead; */
-    NULL,                               /* xmlSecKeyDataBinWriteMethod binWrite; */
-
-    /* debug */
-    xmlSecNssKeyDataRsaDebugDump,       /* xmlSecKeyDataDebugDumpMethod debugDump; */
-    xmlSecNssKeyDataRsaDebugXmlDump,    /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */
-
-    /* reserved for the future */
-    NULL,                               /* void* reserved0; */
-    NULL,                               /* void* reserved1; */
-};
+XMLSEC_NSS_PKI_KEY_KLASS_EX(Rsa, RSA, xmlSecDSigNs,
+    xmlSecNssKeyDataRsaGenerate,
+    xmlSecNssKeyDataRsaXmlRead,
+    xmlSecNssKeyDataRsaXmlWrite)
 
 /**
- * xmlSecNssKeyDataRsaGetKlass:
- *
- * The RSA key data klass.
- *
- * Returns: pointer to RSA key data klass.
+ * @brief The RSA key data klass.
+ * @return pointer to RSA key data klass.
  */
 xmlSecKeyDataId
 xmlSecNssKeyDataRsaGetKlass(void) {
     return(&xmlSecNssKeyDataRsaKlass);
-}
-
-static int
-xmlSecNssKeyDataRsaInitialize(xmlSecKeyDataPtr data) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataRsaId), -1);
-
-    return(xmlSecNssPKIKeyDataInitialize(data));
-}
-
-static int
-xmlSecNssKeyDataRsaDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(dst, xmlSecNssKeyDataRsaId), -1);
-    xmlSecAssert2(xmlSecKeyDataCheckId(src, xmlSecNssKeyDataRsaId), -1);
-
-    return(xmlSecNssPKIKeyDataDuplicate(dst, src));
-}
-
-static void
-xmlSecNssKeyDataRsaFinalize(xmlSecKeyDataPtr data) {
-    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataRsaId));
-
-    xmlSecNssPKIKeyDataFinalize(data);
 }
 
 static int
@@ -1094,57 +1016,6 @@ xmlSecNssKeyDataRsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
     return(xmlSecKeyDataRsaXmlWrite(id, key, node, keyInfoCtx,
         xmlSecBase64GetDefaultLineSize(), 1, /* add line breaks */
         xmlSecNssKeyDataRsaWrite));
-}
-
-static xmlSecKeyDataType
-xmlSecNssKeyDataRsaGetType(xmlSecKeyDataPtr data) {
-    xmlSecNssPKIKeyDataCtxPtr ctx;
-
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataRsaId), xmlSecKeyDataTypeUnknown);
-
-    ctx = xmlSecNssPKIKeyDataGetCtx(data);
-    xmlSecAssert2(ctx != NULL, xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(ctx->pubkey == NULL || SECKEY_GetPublicKeyType(ctx->pubkey) == rsaKey, xmlSecKeyDataTypeUnknown);
-
-    if (ctx->privkey != NULL) {
-        return(xmlSecKeyDataTypePrivate | xmlSecKeyDataTypePublic);
-    } else {
-        return(xmlSecKeyDataTypePublic);
-    }
-
-    return(xmlSecKeyDataTypeUnknown);
-}
-
-static xmlSecSize
-xmlSecNssKeyDataRsaGetSize(xmlSecKeyDataPtr data) {
-    xmlSecNssPKIKeyDataCtxPtr ctx;
-
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataRsaId), 0);
-
-    ctx = xmlSecNssPKIKeyDataGetCtx(data);
-    xmlSecAssert2(ctx != NULL, 0);
-    xmlSecAssert2(ctx->pubkey != NULL, 0);
-    xmlSecAssert2(SECKEY_GetPublicKeyType(ctx->pubkey) == rsaKey, 0);
-
-    return(8 * SECKEY_PublicKeyStrength(ctx->pubkey));
-}
-
-static void
-xmlSecNssKeyDataRsaDebugDump(xmlSecKeyDataPtr data, FILE* output) {
-    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataRsaId));
-    xmlSecAssert(output != NULL);
-
-    fprintf(output, "=== rsa key: size = " XMLSEC_SIZE_FMT "\n",
-        xmlSecNssKeyDataRsaGetSize(data));
-}
-
-static void
-xmlSecNssKeyDataRsaDebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
-    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataRsaId));
-    xmlSecAssert(output != NULL);
-
-    fprintf(output, "<RSAKeyValue size=\"" XMLSEC_SIZE_FMT "\" />\n",
-        xmlSecNssKeyDataRsaGetSize(data));
 }
 
 static xmlSecKeyDataPtr
@@ -1181,7 +1052,7 @@ xmlSecNssKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
     pubkey->keyType = rsaKey;
     arena = NULL; /* owned by pubkey */
 
-    /*** Modulus ***/
+    /* Modulus */
     ret = xmlSecNssGetBigNumValue(&(rsaValue->modulus), pubkey->arena, &(pubkey->u.rsa.modulus));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssGetBigNumValue(Modulus)",
@@ -1189,7 +1060,7 @@ xmlSecNssKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
         goto done;
     }
 
-    /*** Exponent ***/
+    /* Exponent */
     ret = xmlSecNssGetBigNumValue(&(rsaValue->publicExponent), pubkey->arena, &(pubkey->u.rsa.publicExponent));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssGetBigNumValue(Exponent)",
@@ -1240,7 +1111,7 @@ done:
 static int
 xmlSecNssKeyDataRsaWrite(xmlSecKeyDataId id,xmlSecKeyDataPtr data,
                          xmlSecKeyValueRsaPtr rsaValue,
-                         int writePrivateKey ATTRIBUTE_UNUSED) {
+                         int writePrivateKey XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecNssPKIKeyDataCtxPtr ctx;
     int ret;
 
@@ -1252,9 +1123,10 @@ xmlSecNssKeyDataRsaWrite(xmlSecKeyDataId id,xmlSecKeyDataPtr data,
 
     ctx = xmlSecNssPKIKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->pubkey != NULL, -1);
     xmlSecAssert2(SECKEY_GetPublicKeyType(ctx->pubkey) == rsaKey, -1);
 
-    /*** Modulus ***/
+    /* Modulus */
     ret = xmlSecNssSetBigNumValue(&(ctx->pubkey->u.rsa.modulus), &(rsaValue->modulus));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssNodeSetBigNumValue(Modulus)",
@@ -1262,7 +1134,7 @@ xmlSecNssKeyDataRsaWrite(xmlSecKeyDataId id,xmlSecKeyDataPtr data,
         return(-1);
     }
 
-    /*** Exponent ***/
+    /* Exponent */
     ret = xmlSecNssSetBigNumValue(&(ctx->pubkey->u.rsa.publicExponent), &(rsaValue->publicExponent));
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssNodeSetBigNumValue(Exponent)",
@@ -1276,7 +1148,7 @@ xmlSecNssKeyDataRsaWrite(xmlSecKeyDataId id,xmlSecKeyDataPtr data,
 }
 
 static int
-xmlSecNssKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type ATTRIBUTE_UNUSED) {
+xmlSecNssKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     PK11RSAGenParams  params;
     PK11SlotInfo *slot = NULL;
     SECKEYPrivateKey *privkey = NULL;
@@ -1338,137 +1210,398 @@ done:
 
 #endif /* XMLSEC_NO_RSA */
 
-#ifndef XMLSEC_NO_ECDSA
-static int xmlSecNssKeyDataEcdsaInitialize(xmlSecKeyDataPtr data);
-static int xmlSecNssKeyDataEcdsaDuplicate(xmlSecKeyDataPtr dst,
-                                          xmlSecKeyDataPtr src);
-static void xmlSecNssKeyDataEcdsaFinalize(xmlSecKeyDataPtr data);
+#ifndef XMLSEC_NO_EC
 
-static xmlSecKeyDataType xmlSecNssKeyDataEcdsaGetType(xmlSecKeyDataPtr data);
-static xmlSecSize xmlSecNssKeyDataEcdsaGetSize(xmlSecKeyDataPtr data);
-static void xmlSecNssKeyDataEcdsaDebugDump(xmlSecKeyDataPtr data,
-                                           FILE* output);
-static void xmlSecNssKeyDataEcdsaDebugXmlDump(xmlSecKeyDataPtr data,
-                                              FILE* output);
+static int              xmlSecNssKeyDataEcXmlRead       (xmlSecKeyDataId id,
+                                                         xmlSecKeyPtr key,
+                                                         xmlNodePtr node,
+                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
+static int              xmlSecNssKeyDataEcXmlWrite      (xmlSecKeyDataId id,
+                                                         xmlSecKeyPtr key,
+                                                         xmlNodePtr node,
+                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
 
-static xmlSecKeyDataKlass xmlSecNssKeyDataEcdsaKlass = {
-    sizeof(xmlSecKeyDataKlass),
-    xmlSecNssPKIKeyDataSize,
+static xmlSecKeyDataPtr xmlSecNssKeyDataEcRead          (xmlSecKeyDataId id,
+                                                         xmlSecKeyValueEcPtr ecValue);
+static int              xmlSecNssKeyDataEcWrite         (xmlSecKeyDataId id,
+                                                         xmlSecKeyDataPtr data,
+                                                         xmlSecKeyValueEcPtr ecValue);
 
-    /* data */
-    xmlSecNameECDSAKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
-                                                /* xmlSecKeyDataUsage usage; */
-    xmlSecHrefECDSAKeyValue,                    /* const xmlChar* href; */
-    xmlSecNodeECDSAKeyValue,                    /* const xmlChar* dataNodeName; */
-    xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
-    /* constructors/destructor */
-    xmlSecNssKeyDataEcdsaInitialize,            /* xmlSecKeyDataInitializeMethod initialize; */
-    xmlSecNssKeyDataEcdsaDuplicate,             /* xmlSecKeyDataDuplicateMethod duplicate; */
-    xmlSecNssKeyDataEcdsaFinalize,              /* xmlSecKeyDataFinalizeMethod finalize; */
-    NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
-
-    /* get info */
-    xmlSecNssKeyDataEcdsaGetType,               /* xmlSecKeyDataGetTypeMethod getType; */
-    xmlSecNssKeyDataEcdsaGetSize,               /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                                       /* xmlSecKeyDataGetIdentifier getIdentifier; */
-
-    /* read/write */
-    NULL,                                       /* xmlSecKeyDataXmlReadMethod xmlRead; */
-    NULL,                                       /* xmlSecKeyDataXmlWriteMethod xmlWrite; */
-    NULL,                                       /* xmlSecKeyDataBinReadMethod binRead; */
-    NULL,                                       /* xmlSecKeyDataBinWriteMethod binWrite; */
-
-    /* debug */
-    xmlSecNssKeyDataEcdsaDebugDump,             /* xmlSecKeyDataDebugDumpMethod debugDump; */
-    xmlSecNssKeyDataEcdsaDebugXmlDump,          /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */
-
-    /* reserved for the future */
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+XMLSEC_NSS_PKI_KEY_KLASS_EX(Ec, EC, xmlSecDSig11Ns,
+    NULL,
+    xmlSecNssKeyDataEcXmlRead,
+    xmlSecNssKeyDataEcXmlWrite)
 
 /**
- * xmlSecNssKeyDataEcdsaGetKlass:
- *
- * The ECDSA key data klass.
- *
- * Returns: pointer to ECDSA key data klass.
+ * @brief The EC key data klass.
+ * @return pointer to EC key data klass.
  */
 xmlSecKeyDataId
-xmlSecNssKeyDataEcdsaGetKlass(void) {
-    return(&xmlSecNssKeyDataEcdsaKlass);
+xmlSecNsskeyDataEcGetKlass(void) {
+    return(&xmlSecNssKeyDataEcKlass);
 }
 
 static int
-xmlSecNssKeyDataEcdsaInitialize(xmlSecKeyDataPtr data) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataEcdsaId), -1);
-
-    return(xmlSecNssPKIKeyDataInitialize(data));
+xmlSecNssKeyDataEcXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
+                           xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    xmlSecAssert2(id == xmlSecNssKeyDataEcId, -1);
+    return(xmlSecKeyDataEcXmlRead(id, key, node, keyInfoCtx,
+        xmlSecNssKeyDataEcRead));
 }
 
 static int
-xmlSecNssKeyDataEcdsaDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(dst, xmlSecNssKeyDataEcdsaId), -1);
-    xmlSecAssert2(xmlSecKeyDataCheckId(src, xmlSecNssKeyDataEcdsaId), -1);
-
-    return(xmlSecNssPKIKeyDataDuplicate(dst, src));
+xmlSecNssKeyDataEcXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
+                                xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    xmlSecAssert2(id == xmlSecNssKeyDataEcId, -1);
+    return(xmlSecKeyDataEcXmlWrite(id, key, node, keyInfoCtx,
+        xmlSecBase64GetDefaultLineSize(), 1, /* add line breaks */
+        xmlSecNssKeyDataEcWrite));
 }
 
-static void
-xmlSecNssKeyDataEcdsaFinalize(xmlSecKeyDataPtr data) {
-    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataEcdsaId));
+typedef struct _xmlSecNssKeyDataEcCurveNameAndOID {
+    SECOidTag curveOidTag;
+    xmlChar oid[128];
+} xmlSecNssKeyDataEcCurveNameAndOID;
 
-    xmlSecNssPKIKeyDataFinalize(data);
-}
+static const xmlSecNssKeyDataEcCurveNameAndOID g_xmlSecNssKeyDataEcCurveNameAndOID[] = {
+    { SEC_OID_ANSIX962_EC_PRIME192V1, "1.2.840.10045.3.1.1" }, /* "prime192v1" */
+    { SEC_OID_ANSIX962_EC_PRIME192V2, "1.2.840.10045.3.1.2" },
+    { SEC_OID_ANSIX962_EC_PRIME192V3, "1.2.840.10045.3.1.3" },
+    { SEC_OID_ANSIX962_EC_PRIME239V1, "1.2.840.10045.3.1.4" },
+    { SEC_OID_ANSIX962_EC_PRIME239V2, "1.2.840.10045.3.1.5" },
+    { SEC_OID_ANSIX962_EC_PRIME239V3, "1.2.840.10045.3.1.6" },
+    { SEC_OID_ANSIX962_EC_PRIME256V1, "1.2.840.10045.3.1.7" }, /* prime256v1 */
+    { SEC_OID_SECG_EC_SECP224R1, "1.3.132.0.33" }, /* secp224r1 */
+    { SEC_OID_SECG_EC_SECP384R1, "1.3.132.0.34" }, /* secp384r1 */
+    { SEC_OID_SECG_EC_SECP521R1, "1.3.132.0.35" }  /* secp521r1 */
+};
 
-static xmlSecKeyDataType
-xmlSecNssKeyDataEcdsaGetType(xmlSecKeyDataPtr data) {
-    xmlSecNssPKIKeyDataCtxPtr ctx;
 
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataEcdsaId), xmlSecKeyDataTypeUnknown);
+static const xmlChar*
+xmlSecNssKeyDataEcGetOidFromOidTag(SECOidTag curveOidTag) {
+    xmlSecSize size = sizeof(g_xmlSecNssKeyDataEcCurveNameAndOID) / sizeof(g_xmlSecNssKeyDataEcCurveNameAndOID[0]);
 
-    ctx = xmlSecNssPKIKeyDataGetCtx(data);
-    xmlSecAssert2(ctx != NULL, xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(ctx->pubkey == NULL || SECKEY_GetPublicKeyType(ctx->pubkey) == ecKey, xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(curveOidTag != SEC_OID_UNKNOWN, NULL);
 
-    if (ctx->privkey != NULL) {
-        return(xmlSecKeyDataTypePrivate | xmlSecKeyDataTypePublic);
-    } else {
-        return(xmlSecKeyDataTypePublic);
+    for(xmlSecSize ii = 0; ii < size; ++ii) {
+        if(curveOidTag == g_xmlSecNssKeyDataEcCurveNameAndOID[ii].curveOidTag) {
+            return(g_xmlSecNssKeyDataEcCurveNameAndOID[ii].oid);
+        }
     }
+    return(NULL);
 }
 
-static xmlSecSize
-xmlSecNssKeyDataEcdsaGetSize(xmlSecKeyDataPtr data) {
-    xmlSecNssPKIKeyDataCtxPtr ctx;
+static SECOidTag
+xmlSecNssKeyDataEcGetOidTagFromOid(const xmlChar * oid) {
+    xmlSecSize size = sizeof(g_xmlSecNssKeyDataEcCurveNameAndOID) / sizeof(g_xmlSecNssKeyDataEcCurveNameAndOID[0]);
 
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataEcdsaId), 0);
+    xmlSecAssert2(oid != NULL, SEC_OID_UNKNOWN);
+
+    for(xmlSecSize ii = 0; ii < size; ++ii) {
+        if(xmlStrcmp(oid, g_xmlSecNssKeyDataEcCurveNameAndOID[ii].oid) == 0) {
+            return(g_xmlSecNssKeyDataEcCurveNameAndOID[ii].curveOidTag);
+        }
+    }
+    return(SEC_OID_UNKNOWN);
+}
+
+
+static xmlSecKeyDataPtr
+xmlSecNssKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
+    xmlSecKeyDataPtr data = NULL;
+    xmlSecKeyDataPtr res = NULL;
+    PK11SlotInfo *slot = NULL;
+    CK_OBJECT_HANDLE handle;
+    SECKEYPublicKey *pubkey=NULL;
+    PRArenaPool *arena = NULL;
+    SECItem ecparams = { siBuffer, NULL, 0 };
+    SECOidData *oidData = NULL;
+    SECOidTag oidTag;
+    SECStatus rv;
+    int ret;
+
+    xmlSecAssert2(id == xmlSecNssKeyDataEcId, NULL);
+    xmlSecAssert2(ecValue != NULL, NULL);
+    xmlSecAssert2(ecValue->curve != NULL, NULL);
+
+    /* prepare and create public key */
+    slot = PK11_GetBestSlot(CKM_ECDSA, NULL);
+    if(slot == NULL) {
+        xmlSecNssError("PK11_GetBestSlot", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    arena = PORT_NewArena(DER_DEFAULT_CHUNKSIZE);
+    if(arena == NULL) {
+        xmlSecNssError("PORT_NewArena", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    pubkey = (SECKEYPublicKey *)PORT_ArenaZAlloc(arena, sizeof(SECKEYPublicKey));
+    if(pubkey == NULL) {
+        xmlSecNssError2("PORT_ArenaZAlloc", xmlSecKeyDataKlassGetName(id),
+            "size=" XMLSEC_SIZE_T_FMT, sizeof(SECKEYPublicKey));
+        goto done;
+    }
+    pubkey->arena = arena;
+    pubkey->keyType = ecKey;
+    arena = NULL; /* owned by pubkey */
+
+    /* get curve */
+    oidTag = xmlSecNssKeyDataEcGetOidTagFromOid(ecValue->curve);
+    if(oidTag == SEC_OID_UNKNOWN) {
+        xmlSecInternalError2("xmlSecNssKeyDataEcGetOidTagFromOid",  xmlSecKeyDataKlassGetName(id),
+            "curve_oid=%s", xmlSecErrorsSafeString(ecValue->curve));
+        goto done;
+    }
+    oidData = SECOID_FindOIDByTag(oidTag);
+    if(oidData == NULL) {
+        xmlSecNssError2("SECOID_FindOIDByTag",  xmlSecKeyDataKlassGetName(id),
+            "curve_oid=%s", xmlSecErrorsSafeString(ecValue->curve));
+        goto done;
+    }
+    if(SECITEM_AllocItem(pubkey->arena, &ecparams, (2 + oidData->oid.len)) == NULL) {
+        xmlSecNssError2("SECITEM_AllocItem",  xmlSecKeyDataKlassGetName(id),
+            "curve_oid=%u", (2 + oidData->oid.len));
+        goto done;
+    }
+    ecparams.data[0] = SEC_ASN1_OBJECT_ID;
+    XMLSEC_SAFE_CAST_UINT_TO_BYTE(oidData->oid.len, ecparams.data[1], goto done, xmlSecKeyDataKlassGetName(id));
+    memcpy(ecparams.data + 2, oidData->oid.data, oidData->oid.len);
+
+    rv = SECITEM_CopyItem(pubkey->arena, &(pubkey->u.ec.DEREncodedParams), &(ecparams));
+    if(rv != SECSuccess) {
+        xmlSecNssError("SECITEM_CopyItem", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* publicValue */
+    ret = xmlSecNssGetBigNumValue(&(ecValue->pubkey), pubkey->arena, &(pubkey->u.ec.publicValue));
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssGetBigNumValue(publicValue)", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* create key */
+    handle = PK11_ImportPublicKey(slot, pubkey, PR_FALSE);
+    if(handle == CK_INVALID_HANDLE) {
+        xmlSecNssError("PK11_ImportPublicKey", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    data = xmlSecKeyDataCreate(id);
+    if(data == NULL) {
+        xmlSecInternalError("xmlSecKeyDataCreate", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    ret = xmlSecNssPKIKeyDataAdoptKey(data, NULL, pubkey);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssPKIKeyDataAdoptKey", xmlSecKeyDataGetName(data));
+        goto done;
+    }
+    pubkey = NULL; /* owned by data now */
+
+    /* success */
+    res = data;
+    data = NULL;
+
+done:
+    if (pubkey != NULL) {
+        SECKEY_DestroyPublicKey(pubkey);
+    }
+    if (arena != NULL) {
+        PORT_FreeArena(arena, PR_FALSE);
+    }
+    if (slot != NULL) {
+        PK11_FreeSlot(slot);
+    }
+    if (data != NULL) {
+        xmlSecKeyDataDestroy(data);
+    }
+    return(res);
+}
+
+
+static SECOidTag
+xmlSecNssKeyDataEcGetOidTag(const SECKEYECParams *params)
+{
+    SECItem oid = { siBuffer, NULL, 0 };
+    SECOidData *oidData = NULL;
+
+    xmlSecAssert2(params != NULL, SEC_OID_UNKNOWN);
+
+    /*
+     * params->data needs to contain the ASN encoding of an object ID (OID)
+     * representing a named curve. Here, we strip away everything
+     * before the actual OID and use the OID to look up a named curve.
+     */
+    if((params->len <= 2) || (params->data[0] != SEC_ASN1_OBJECT_ID)) {
+        return(SEC_OID_UNKNOWN);
+    }
+    oid.len = params->len - 2;
+    oid.data = params->data + 2;
+    oidData = SECOID_FindOID(&oid);
+    if(oidData == NULL) {
+        return(SEC_OID_UNKNOWN);
+    }
+    return oidData->offset;
+}
+
+
+static int
+xmlSecNssKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKeyValueEcPtr ecValue) {
+    xmlSecNssPKIKeyDataCtxPtr ctx;
+    SECOidTag oidTag;
+    const xmlChar * curve;
+    int ret;
+
+    xmlSecAssert2(id == xmlSecNssKeyDataEcId, -1);
+    xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataEcId), -1);
+    xmlSecAssert2(ecValue != NULL, -1);
+    xmlSecAssert2(ecValue->curve == NULL, -1);
 
     ctx = xmlSecNssPKIKeyDataGetCtx(data);
-    xmlSecAssert2(ctx != NULL, 0);
-    xmlSecAssert2(ctx->pubkey != NULL, 0);
-    xmlSecAssert2(SECKEY_GetPublicKeyType(ctx->pubkey) == ecKey, 0);
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->pubkey != NULL, -1);
+    xmlSecAssert2(SECKEY_GetPublicKeyType(ctx->pubkey) == ecKey, -1);
 
-    return(SECKEY_SignatureLen(ctx->pubkey));
+    /* curve */
+    oidTag = xmlSecNssKeyDataEcGetOidTag(&(ctx->pubkey->u.ec.DEREncodedParams));
+    if(oidTag == SEC_OID_UNKNOWN) {
+        xmlSecInternalError("xmlSecNssKeyDataEcGetOidTag", xmlSecKeyDataKlassGetName(id));
+        return(-1);
+    }
+    curve = xmlSecNssKeyDataEcGetOidFromOidTag(oidTag);
+    if(curve == NULL) {
+        xmlSecNssError2("xmlSecNssKeyDataEcGetOidFromOidTag", xmlSecKeyDataKlassGetName(id),
+            "oidTag=%d", (int)oidTag);
+        return(-1);
+    }
+    ecValue->curve = xmlStrdup(curve);
+    if(ecValue->curve == NULL) {
+        xmlSecStrdupError(curve, xmlSecKeyDataKlassGetName(id));
+        return(-1);
+    }
+
+    /* publicValue */
+    ret = xmlSecNssSetBigNumValue(&(ctx->pubkey->u.ec.publicValue), &(ecValue->pubkey));
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssNodeSetBigNumValue(p)", xmlSecKeyDataKlassGetName(id));
+        return(-1);
+    }
+
+    /* done */
+    return(0);
+}
+#endif /* XMLSEC_NO_EC */
+
+#ifndef XMLSEC_NO_EDDSA
+/******************************************************************************
+ *
+ * EdDSA key data (Ed25519 and Ed448)
+ *
+  *****************************************************************************/
+
+/* EdDSA klass: no XML KeyValue representation, load from file/DER/PEM only */
+#define XMLSEC_NSS_PKI_KEY_KLASS_EDDSA(lcname, ucname, generate)                          \
+static xmlSecKeyDataKlass xmlSecNssKeyData ## lcname ## Klass = {                        \
+    sizeof(xmlSecKeyDataKlass),                 /* xmlSecSize klassSize */                \
+    xmlSecNssPKIKeyDataSize,                    /* xmlSecSize objSize */                  \
+    /* data */                                                                            \
+    xmlSecName ## ucname ## KeyValue,           /* const xmlChar* name; */                \
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml,            \
+                                                /* xmlSecKeyDataUsage usage; */           \
+    xmlSecHref ## ucname ## KeyValue,           /* const xmlChar* href; */                \
+    NULL,                                       /* const xmlChar* dataNodeName; */        \
+    NULL,                                       /* const xmlChar* dataNodeNs; */          \
+    /* constructors/destructor */                                                         \
+    xmlSecNssPKIKeyDataInitialize,              /* xmlSecKeyDataInitializeMethod initialize; */ \
+    xmlSecNssPKIKeyDataDuplicate,               /* xmlSecKeyDataDuplicateMethod duplicate; */   \
+    xmlSecNssPKIKeyDataFinalize,                /* xmlSecKeyDataFinalizeMethod finalize; */      \
+    generate,                                   /* xmlSecKeyDataGenerateMethod generate; */      \
+    /* get info */                                                                        \
+    xmlSecNssPKIKeyDataGetType,                 /* xmlSecKeyDataGetTypeMethod getType; */ \
+    xmlSecNssPKIKeyDataGetSize,                 /* xmlSecKeyDataGetSizeMethod getSize; */ \
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */ \
+    /* read/write */                                                                      \
+    NULL,                                       /* xmlSecKeyDataXmlReadMethod xmlRead; */ \
+    NULL,                                       /* xmlSecKeyDataXmlWriteMethod xmlWrite; */ \
+    NULL,                                       /* xmlSecKeyDataBinReadMethod binRead; */ \
+    NULL,                                       /* xmlSecKeyDataBinWriteMethod binWrite; */ \
+    /* debug */                                                                           \
+    xmlSecKeyDataDebugDumpImpl,                 /* xmlSecKeyDataDebugDumpMethod debugDump; */ \
+    xmlSecKeyDataDebugXmlDumpImpl,              /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */ \
+    /* reserved for the future */                                                         \
+    NULL,                                       /* void* reserved0; */                   \
+    NULL,                                       /* void* reserved1; */                   \
+};
+
+XMLSEC_NSS_PKI_KEY_KLASS_EDDSA(EdDSA, EdDSA, NULL)
+
+/**
+ * @brief The EdDSA key data klass (Ed25519 and Ed448).
+ * @return pointer to EdDSA key data klass.
+ */
+xmlSecKeyDataId
+xmlSecNssKeyDataEdDSAGetKlass(void) {
+    return(&xmlSecNssKeyDataEdDSAKlass);
 }
 
-static void
-xmlSecNssKeyDataEcdsaDebugDump(xmlSecKeyDataPtr data, FILE* output) {
-    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataEcdsaId));
-    xmlSecAssert(output != NULL);
+#endif /* XMLSEC_NO_EDDSA */
 
-    fprintf(output, "=== ecdsa key: size = " XMLSEC_SIZE_FMT "\n",
-        xmlSecNssKeyDataEcdsaGetSize(data));
+#ifndef XMLSEC_NO_XDH
+/******************************************************************************
+ *
+ * XDH key data (X25519 and X448, RFC 7748)
+ *
+  *****************************************************************************/
+
+/* XDH klass: no XML KeyValue representation, load from file/DER/PEM only */
+#define XMLSEC_NSS_PKI_KEY_KLASS_XDH(lcname, ucname, generate)                          \
+static xmlSecKeyDataKlass xmlSecNssKeyData ## lcname ## Klass = {                        \
+    sizeof(xmlSecKeyDataKlass),                 /* xmlSecSize klassSize */                \
+    xmlSecNssPKIKeyDataSize,                    /* xmlSecSize objSize */                  \
+    /* data */                                                                            \
+    xmlSecName ## ucname ## KeyValue,           /* const xmlChar* name; */                \
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml,            \
+                                                /* xmlSecKeyDataUsage usage; */           \
+    xmlSecHref ## ucname ## KeyValue,           /* const xmlChar* href; */                \
+    NULL,                                       /* const xmlChar* dataNodeName; */        \
+    NULL,                                       /* const xmlChar* dataNodeNs; */          \
+    /* constructors/destructor */                                                         \
+    xmlSecNssPKIKeyDataInitialize,              /* xmlSecKeyDataInitializeMethod initialize; */ \
+    xmlSecNssPKIKeyDataDuplicate,               /* xmlSecKeyDataDuplicateMethod duplicate; */   \
+    xmlSecNssPKIKeyDataFinalize,                /* xmlSecKeyDataFinalizeMethod finalize; */      \
+    generate,                                   /* xmlSecKeyDataGenerateMethod generate; */      \
+    /* get info */                                                                        \
+    xmlSecNssPKIKeyDataGetType,                 /* xmlSecKeyDataGetTypeMethod getType; */ \
+    xmlSecNssPKIKeyDataGetSize,                 /* xmlSecKeyDataGetSizeMethod getSize; */ \
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */ \
+    /* read/write */                                                                      \
+    NULL,                                       /* xmlSecKeyDataXmlReadMethod xmlRead; */ \
+    NULL,                                       /* xmlSecKeyDataXmlWriteMethod xmlWrite; */ \
+    NULL,                                       /* xmlSecKeyDataBinReadMethod binRead; */ \
+    NULL,                                       /* xmlSecKeyDataBinWriteMethod binWrite; */ \
+    /* debug */                                                                           \
+    xmlSecKeyDataDebugDumpImpl,                 /* xmlSecKeyDataDebugDumpMethod debugDump; */ \
+    xmlSecKeyDataDebugXmlDumpImpl,              /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */ \
+    /* reserved for the future */                                                         \
+    NULL,                                       /* void* reserved0; */                   \
+    NULL,                                       /* void* reserved1; */                   \
+};
+
+XMLSEC_NSS_PKI_KEY_KLASS_XDH(Xdh, XDH, NULL)
+
+/**
+ * @brief The XDH key data klass (X25519 and X448).
+ * @return pointer to XDH key data klass.
+ */
+xmlSecKeyDataId
+xmlSecNssKeyDataXdhGetKlass(void) {
+    return(&xmlSecNssKeyDataXdhKlass);
 }
 
-static void
-xmlSecNssKeyDataEcdsaDebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
-    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecNssKeyDataEcdsaId));
-    xmlSecAssert(output != NULL);
-
-    fprintf(output, "<ECDSAKeyValue size=\"" XMLSEC_SIZE_FMT "\" />\n",
-        xmlSecNssKeyDataEcdsaGetSize(data));
-}
-#endif /* XMLSEC_NO_ECDSA */
+#endif /* XMLSEC_NO_XDH */

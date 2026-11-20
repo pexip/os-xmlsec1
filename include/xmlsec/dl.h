@@ -1,14 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 #ifndef __XMLSEC_DL_H__
 #define __XMLSEC_DL_H__
+
+/**
+ * @defgroup xmlsec_core_dl Dynamic Loading
+ * @ingroup xmlsec_core
+ * @brief Dynamic loading of XML Security crypto back-ends.
+ * @{
+ */
 
 #ifndef XMLSEC_NO_CRYPTO_DYNAMIC_LOADING
 
@@ -31,16 +36,22 @@ extern "C" {
 typedef struct _xmlSecCryptoDLFunctions         xmlSecCryptoDLFunctions,
                                                 *xmlSecCryptoDLFunctionsPtr;
 
+/**
+ * @brief Registers key data and transforms from the crypto back-end.
+ * @details Registers the key data and transforms provided by the crypto back-end.
+ * @param functions the functions table.
+ * @return 0 on success or a negative value if an error occurs.
+ */
 XMLSEC_EXPORT int                               xmlSecCryptoDLFunctionsRegisterKeyDataAndTransforms
-                                                                            (xmlSecCryptoDLFunctionsPtr functions);
+                                                (xmlSecCryptoDLFunctionsPtr functions);
 
 #ifndef XMLSEC_NO_CRYPTO_DYNAMIC_LOADING
 
-/****************************************************************************
+/******************************************************************************
  *
  * Dynamic load functions
  *
- ****************************************************************************/
+  *****************************************************************************/
 XMLSEC_EXPORT int                               xmlSecCryptoDLInit              (void);
 XMLSEC_EXPORT int                               xmlSecCryptoDLShutdown          (void);
 
@@ -57,5 +68,6 @@ XMLSEC_EXPORT xmlSecCryptoDLFunctionsPtr        xmlSecCryptoDLGetFunctions      
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_APP_H__ */
+/** @} */ /** xmlsec_core_dl */
 
+#endif /* __XMLSEC_DL_H__ */

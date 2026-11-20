@@ -1,21 +1,31 @@
 /**
- * XML Security Library example: Encrypting data using a template file.
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Encrypts binary data using a template file and a DES key from a binary file
+ * This is free software; see the Copyright file in the source distribution for precise wording.
+ *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library example: Encrypting data using a template file.
+ * @details Encrypts binary data using a template file and a DES key from a binary file
  *
  * Usage:
+ *
+ * \code{.sh}
  *      ./encrypt1 <xml-tmpl> <des-key-file>
+ * \endcode
  *
  * Example:
+ *
+ * \code{.sh}
  *      ./encrypt1 encrypt1-tmpl.xml deskey.bin > encrypt1-res.xml
+ * \endcode
  *
- * The result could be decrypted with decrypt1 example:
+ * The result can be decrypted using the decrypt1 example:
+ *
+ * \code{.sh}
  *      ./decrypt1 encrypt1-res.xml deskey.bin
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * \endcode
  */
 #include <stdlib.h>
 #include <string.h>
@@ -52,18 +62,13 @@ main(int argc, char **argv) {
         return(1);
     }
 
-    /* Init libxml and libxslt libraries */
+    /* Init LibXML2 */
     xmlInitParser();
     LIBXML_TEST_VERSION
-    xmlLoadExtDtdDefaultValue = XML_DETECT_IDS | XML_COMPLETE_ATTRS;
-    xmlSubstituteEntitiesDefault(1);
-#ifndef XMLSEC_NO_XSLT
-    xmlIndentTreeOutput = 1;
-#endif /* XMLSEC_NO_XSLT */
 
-    /* Init libxslt */
+    /* Init LibXSLT */
 #ifndef XMLSEC_NO_XSLT
-    /* disable everything */
+    /* disable all XSLT file and network access */
     xsltSecPrefs = xsltNewSecurityPrefs();
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
@@ -73,7 +78,7 @@ main(int argc, char **argv) {
     xsltSetDefaultSecurityPrefs(xsltSecPrefs);
 #endif /* XMLSEC_NO_XSLT */
 
-    /* Init xmlsec library */
+    /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
         return(-1);
@@ -121,10 +126,10 @@ main(int argc, char **argv) {
     /* Shutdown crypto library */
     xmlSecCryptoAppShutdown();
 
-    /* Shutdown xmlsec library */
+    /* Shutdown XMLSec */
     xmlSecShutdown();
 
-    /* Shutdown libxslt/libxml */
+    /* Shutdown LibXSLT / LibXML2*/
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
@@ -135,16 +140,14 @@ main(int argc, char **argv) {
 }
 
 /**
- * encrypt_file:
- * @tmpl_file:          the encryption template file name.
- * @key_file:           the Triple DES key file.
- * @data:               the binary data to encrypt.
- * @dataSize:           the binary data size.
- *
- * Encrypts binary #data using template from #tmpl_file and DES key from
+ * @brief Encrypts binary data using a DES key and a template file.
+ * @details Encrypts binary #data using template from #tmpl_file and DES key from
  * #key_file.
- *
- * Returns 0 on success or a negative value if an error occurs.
+ * @param tmpl_file the encryption template file name.
+ * @param key_file the Triple DES key file.
+ * @param data the binary data to encrypt.
+ * @param dataSize the binary data size.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 encrypt_file(const char* tmpl_file, const char* key_file,
@@ -159,7 +162,7 @@ encrypt_file(const char* tmpl_file, const char* key_file,
     assert(data);
 
     /* load template */
-    doc = xmlParseFile(tmpl_file);
+    doc = xmlReadFile(tmpl_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", tmpl_file);
         goto done;
@@ -179,14 +182,14 @@ encrypt_file(const char* tmpl_file, const char* key_file,
         goto done;
     }
 
-    /* load DES key, assuming that there is not password */
+    /* load DES key, assuming that there is no password */
     encCtx->encKey = xmlSecKeyReadBinaryFile(xmlSecKeyDataDesId, key_file);
     if(encCtx->encKey == NULL) {
         fprintf(stderr,"Error: failed to load des key from binary file \"%s\"\n", key_file);
         goto done;
     }
 
-    /* set key name to the file name, this is just an example! */
+    /* set the key name to the file name; this is only an example */
     if(xmlSecKeySetName(encCtx->encKey, BAD_CAST key_file) < 0) {
         fprintf(stderr,"Error: failed to set key name for key from \"%s\"\n", key_file);
         goto done;
@@ -216,4 +219,3 @@ done:
     }
     return(res);
 }
-

@@ -10,8 +10,7 @@ override_dh_auto_clean:
 	if [ -d docs.bak ]; then rm -rf docs; mv docs.bak docs; fi
 	rm -f man/xmlsec1-config.1 man/xmlsec1.1
 	rm -f config.log config.cache config.status
-	rm -f docs/api/home.png docs/api/left-insensitive.png docs/api/left.png docs/api/right-insensitive.png docs/api/right.png docs/api/up-insensitive.png docs/api/up.png
-	rm -f docs/api/xmlsec-index.html docs/api/xmlsec.devhelp2
+	rm -f docs/md/api/*.md docs/md/examples/*.md
 
 override_dh_auto_configure:
 
@@ -21,9 +20,12 @@ override_dh_auto_build-arch:
 		--with-html-dir=\$${prefix}/share/doc/libxmlsec1-dev/html \
 		--disable-crypto-dl \
 		--disable-apps-crypto-dl \
-		--enable-soap \
-		--enable-openssl3-engines
+		--enable-openssl3-engines \
+		--with-legacy-features \
+		--enable-ripemd160
 	dh_auto_build --no-parallel
+	# FIXME. Why not done upstream?
+	cd man && $(MAKE) docs
 
 override_dh_auto_build-indep:
 	dh_auto_configure -- \
@@ -32,9 +34,12 @@ override_dh_auto_build-indep:
 		--with-html-dir=\$${prefix}/share/doc/libxmlsec1-dev/html \
 		--disable-crypto-dl \
 		--disable-apps-crypto-dl \
-		--enable-soap \
-		--enable-openssl3-engines
+		--enable-openssl3-engines \
+		--with-legacy-fe0atures \
+		--enable-ripemd160
 	dh_auto_build --no-parallel
+	# FIXME. Why not done upstream?
+	cd docs && $(MAKE) docs
 
 override_dh_auto_test:
 ifeq (,$(findstring nocheck, $(DEB_BUILD_OPTIONS)))

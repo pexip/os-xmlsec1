@@ -1,17 +1,13 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:templates
- * @Short_description: XML signature and encryption template functions.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_core_templates
+ * @brief XML signature and encryption template functions.
  */
 #include "globals.h"
 
@@ -26,6 +22,7 @@
 #include <xmlsec/strings.h>
 #include <xmlsec/base64.h>
 #include <xmlsec/templates.h>
+#include <xmlsec/parser.h>
 #include <xmlsec/errors.h>
 
 
@@ -38,28 +35,27 @@ static int              xmlSecTmplPrepareEncData        (xmlNodePtr parentNode,
                                                          xmlSecTransformId encMethodId);
 static int              xmlSecTmplNodeWriteNsList       (xmlNodePtr parentNode,
                                                          const xmlChar** namespaces);
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:Signature/> node
+ * &lt;dsig:Signature/&gt; node
  *
- **************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecTmplSignatureCreate:
- * @doc:                the pointer to signature document or NULL; in the
- *                      second case, application must later call @xmlSetTreeDoc
- *                      to ensure that all the children nodes have correct
- *                      pointer to XML document.
- * @c14nMethodId:       the signature canonicalization method.
- * @signMethodId:       the signature  method.
- * @id:                 the node id (may be NULL).
- *
- * Creates new <dsig:Signature/> node with the mandatory <dsig:SignedInfo/>,
- * <dsig:CanonicalizationMethod/>, <dsig:SignatureMethod/> and
- * <dsig:SignatureValue/> children and sub-children.
+ * @brief Creates a new &lt;dsig:Signature/&gt; node with required children.
+ * @details Creates new &lt;dsig:Signature/&gt; node with the mandatory &lt;dsig:SignedInfo/&gt;,
+ * &lt;dsig:CanonicalizationMethod/&gt;, &lt;dsig:SignatureMethod/&gt; and
+ * &lt;dsig:SignatureValue/&gt; children and sub-children.
  * The application is responsible for inserting the returned node
  * in the XML document.
+ * @param doc the pointer to signature document or NULL; in the
+ *                      second case, application must later call xmlSetTreeDoc
+ *                      to ensure that all the children nodes have correct
+ *                      pointer to XML document.
+ * @param c14nMethodId the signature canonicalization method.
+ * @param signMethodId the signature  method.
+ * @param id the node id (may be NULL).
  *
- * Returns: the pointer to newly created <dsig:Signature/> node or NULL if an
+ * @return the pointer to newly created &lt;dsig:Signature/&gt; node or NULL if an
  * error occurs.
  */
 xmlNodePtr
@@ -69,26 +65,25 @@ xmlSecTmplSignatureCreate(xmlDocPtr doc, xmlSecTransformId c14nMethodId,
 }
 
 /**
- * xmlSecTmplSignatureCreateNsPref:
- * @doc:                the pointer to signature document or NULL; in the
- *                      second case, application must later call @xmlSetTreeDoc
- *                      to ensure that all the children nodes have correct
- *                      pointer to XML document.
- * @c14nMethodId:       the signature canonicalization method.
- * @signMethodId:       the signature  method.
- * @id:                 the node id (may be NULL).
- * @nsPrefix:   the namespace prefix for the signature element (e.g. "dsig"), or NULL
- *
- * Creates new <dsig:Signature/> node with the mandatory
- * <dsig:SignedInfo/>, <dsig:CanonicalizationMethod/>,
- * <dsig:SignatureMethod/> and <dsig:SignatureValue/> children and
+ * @brief Creates a new &lt;dsig:Signature/&gt; node with a custom namespace prefix.
+ * @details Creates new &lt;dsig:Signature/&gt; node with the mandatory
+ * &lt;dsig:SignedInfo/&gt;, &lt;dsig:CanonicalizationMethod/&gt;,
+ * &lt;dsig:SignatureMethod/&gt; and &lt;dsig:SignatureValue/&gt; children and
  * sub-children. This method differs from xmlSecTmplSignatureCreate in
  * that it will define the http://www.w3.org/2000/09/xmldsig#
  * namespace with the given prefix that will be used for all of the
  * appropriate child nodes.  The application is responsible for
  * inserting the returned node in the XML document.
+ * @param doc the pointer to signature document or NULL; in the
+ *                      second case, application must later call xmlSetTreeDoc
+ *                      to ensure that all the children nodes have correct
+ *                      pointer to XML document.
+ * @param c14nMethodId the signature canonicalization method.
+ * @param signMethodId the signature  method.
+ * @param id the node id (may be NULL).
+ * @param nsPrefix the namespace prefix for the signature element (e.g. "dsig"), or NULL
  *
- * Returns: the pointer to newly created <dsig:Signature/> node or NULL if an
+ * @return the pointer to newly created &lt;dsig:Signature/&gt; node or NULL if an
  * error occurs.
  */
 xmlNodePtr
@@ -174,14 +169,13 @@ xmlSecTmplSignatureCreateNsPref(xmlDocPtr doc, xmlSecTransformId c14nMethodId,
 }
 
 /**
- * xmlSecTmplSignatureEnsureKeyInfo:
- * @signNode:           the  pointer to <dsig:Signature/> node.
- * @id:                 the node id (may be NULL).
+ * @brief Ensures a &lt;dsig:KeyInfo/&gt; child node in the &lt;dsig:Signature/&gt; node.
+ * @details Adds (if necessary) &lt;dsig:KeyInfo/&gt; node to the &lt;dsig:Signature/&gt;
+ * node @p signNode.
+ * @param signNode the  pointer to &lt;dsig:Signature/&gt; node.
+ * @param id the node id (may be NULL).
  *
- * Adds (if necessary) <dsig:KeyInfo/> node to the <dsig:Signature/>
- * node @signNode.
- *
- * Returns: the pointer to newly created <dsig:KeyInfo/> node or NULL if an
+ * @return the pointer to newly created &lt;dsig:KeyInfo/&gt; node or NULL if an
  * error occurs.
  */
 xmlNodePtr
@@ -214,18 +208,17 @@ xmlSecTmplSignatureEnsureKeyInfo(xmlNodePtr signNode, const xmlChar *id) {
 }
 
 /**
- * xmlSecTmplSignatureAddReference:
- * @signNode:           the pointer to <dsig:Signature/> node.
- * @digestMethodId:     the reference digest method.
- * @id:                 the node id (may be NULL).
- * @uri:                the reference node uri (may be NULL).
- * @type:               the reference node type (may be NULL).
+ * @brief Adds a &lt;dsig:Reference/&gt; node to the &lt;dsig:SignedInfo/&gt; child.
+ * @details Adds &lt;dsig:Reference/&gt; node with given URI (@p uri), Id (@p id) and
+ * Type (@p type) attributes and the required children &lt;dsig:DigestMethod/&gt; and
+ * &lt;dsig:DigestValue/&gt; to the &lt;dsig:SignedInfo/&gt; child of @p signNode.
+ * @param signNode the pointer to &lt;dsig:Signature/&gt; node.
+ * @param digestMethodId the reference digest method.
+ * @param id the node id (may be NULL).
+ * @param uri the reference node uri (may be NULL).
+ * @param type the reference node type (may be NULL).
  *
- * Adds <dsig:Reference/> node with given URI (@uri), Id (@id) and
- * Type (@type) attributes and the required children <dsig:DigestMethod/> and
- * <dsig:DigestValue/> to the <dsig:SignedInfo/> child of @signNode.
- *
- * Returns: the pointer to newly created <dsig:Reference/> node or NULL
+ * @return the pointer to newly created &lt;dsig:Reference/&gt; node or NULL
  * if an error occurs.
  */
 xmlNodePtr
@@ -304,15 +297,14 @@ xmlSecTmplAddReference(xmlNodePtr parentNode, xmlSecTransformId digestMethodId,
 }
 
 /**
- * xmlSecTmplSignatureAddObject:
- * @signNode:           the pointer to <dsig:Signature/> node.
- * @id:                 the node id (may be NULL).
- * @mimeType:           the object mime type (may be NULL).
- * @encoding:           the object encoding (may be NULL).
+ * @brief Adds a &lt;dsig:Object/&gt; node to the &lt;dsig:Signature/&gt; node.
+ * @details Adds &lt;dsig:Object/&gt; node to the &lt;dsig:Signature/&gt; node @p signNode.
+ * @param signNode the pointer to &lt;dsig:Signature/&gt; node.
+ * @param id the node id (may be NULL).
+ * @param mimeType the object mime type (may be NULL).
+ * @param encoding the object encoding (may be NULL).
  *
- * Adds <dsig:Object/> node to the <dsig:Signature/> node @signNode.
- *
- * Returns: the pointer to newly created <dsig:Object/> node or NULL
+ * @return the pointer to newly created &lt;dsig:Object/&gt; node or NULL
  * if an error occurs.
  */
 xmlNodePtr
@@ -340,12 +332,11 @@ xmlSecTmplSignatureAddObject(xmlNodePtr signNode, const xmlChar *id,
 }
 
 /**
- * xmlSecTmplSignatureGetSignMethodNode:
- * @signNode:           the pointer to <dsig:Signature /> node.
+ * @brief Gets the &lt;dsig:SignatureMethod/&gt; child of &lt;dsig:KeyInfo/&gt; node.
+ * @details Gets pointer to &lt;dsig:SignatureMethod/&gt; child of &lt;dsig:KeyInfo/&gt; node.
+ * @param signNode the pointer to <dsig:Signature /> node.
  *
- * Gets pointer to <dsig:SignatureMethod/> child of <dsig:KeyInfo/> node.
- *
- * Returns: pointer to <dsig:SignatureMethod /> node or NULL if an error occurs.
+ * @return pointer to <dsig:SignatureMethod /> node or NULL if an error occurs.
  */
 xmlNodePtr
 xmlSecTmplSignatureGetSignMethodNode(xmlNodePtr signNode) {
@@ -363,12 +354,11 @@ xmlSecTmplSignatureGetSignMethodNode(xmlNodePtr signNode) {
 }
 
 /**
- * xmlSecTmplSignatureGetC14NMethodNode:
- * @signNode:           the pointer to <dsig:Signature /> node.
+ * @brief Gets the &lt;dsig:CanonicalizationMethod/&gt; child of &lt;dsig:KeyInfo/&gt; node.
+ * @details Gets pointer to &lt;dsig:CanonicalizationMethod/&gt; child of &lt;dsig:KeyInfo/&gt; node.
+ * @param signNode the pointer to <dsig:Signature /> node.
  *
- * Gets pointer to <dsig:CanonicalizationMethod/> child of <dsig:KeyInfo/> node.
- *
- * Returns: pointer to <dsig:CanonicalizationMethod /> node or NULL if an error occurs.
+ * @return pointer to <dsig:CanonicalizationMethod /> node or NULL if an error occurs.
  */
 xmlNodePtr
 xmlSecTmplSignatureGetC14NMethodNode(xmlNodePtr signNode) {
@@ -386,13 +376,12 @@ xmlSecTmplSignatureGetC14NMethodNode(xmlNodePtr signNode) {
 }
 
 /**
- * xmlSecTmplReferenceAddTransform:
- * @referenceNode:              the pointer to <dsig:Reference/> node.
- * @transformId:                the transform method id.
+ * @brief Adds a &lt;dsig:Transform/&gt; node to the &lt;dsig:Reference/&gt; node.
+ * @details Adds &lt;dsig:Transform/&gt; node to the &lt;dsig:Reference/&gt; node @p referenceNode.
+ * @param referenceNode the pointer to &lt;dsig:Reference/&gt; node.
+ * @param transformId the transform method id.
  *
- * Adds <dsig:Transform/> node to the <dsig:Reference/> node @referenceNode.
- *
- * Returns: the pointer to newly created <dsig:Transform/> node or NULL if an
+ * @return the pointer to newly created &lt;dsig:Transform/&gt; node or NULL if an
  * error occurs.
  */
 xmlNodePtr
@@ -443,14 +432,13 @@ xmlSecTmplReferenceAddTransform(xmlNodePtr referenceNode, xmlSecTransformId tran
 }
 
 /**
- * xmlSecTmplObjectAddSignProperties:
- * @objectNode:         the  pointer to <dsig:Object/> node.
- * @id:                 the node id (may be NULL).
- * @target:             the Target  (may be NULL).
+ * @brief Adds a &lt;dsig:SignatureProperties/&gt; node to the &lt;dsig:Object/&gt; node.
+ * @details Adds &lt;dsig:SignatureProperties/&gt; node to the &lt;dsig:Object/&gt; node @p objectNode.
+ * @param objectNode the  pointer to &lt;dsig:Object/&gt; node.
+ * @param id the node id (may be NULL).
+ * @param target the Target  (may be NULL).
  *
- * Adds <dsig:SignatureProperties/> node to the <dsig:Object/> node @objectNode.
- *
- * Returns: the pointer to newly created <dsig:SignatureProperties/> node or NULL
+ * @return the pointer to newly created &lt;dsig:SignatureProperties/&gt; node or NULL
  * if an error occurs.
  */
 xmlNodePtr
@@ -474,13 +462,12 @@ xmlSecTmplObjectAddSignProperties(xmlNodePtr objectNode, const xmlChar *id, cons
 }
 
 /**
- * xmlSecTmplObjectAddManifest:
- * @objectNode:         the  pointer to <dsig:Object/> node.
- * @id:                 the node id (may be NULL).
+ * @brief Adds a &lt;dsig:Manifest/&gt; node to the &lt;dsig:Object/&gt; node.
+ * @details Adds &lt;dsig:Manifest/&gt; node to the &lt;dsig:Object/&gt; node @p objectNode.
+ * @param objectNode the  pointer to &lt;dsig:Object/&gt; node.
+ * @param id the node id (may be NULL).
  *
- * Adds <dsig:Manifest/> node to the <dsig:Object/> node @objectNode.
- *
- * Returns: the pointer to newly created <dsig:Manifest/> node or NULL
+ * @return the pointer to newly created &lt;dsig:Manifest/&gt; node or NULL
  * if an error occurs.
  */
 xmlNodePtr
@@ -501,18 +488,17 @@ xmlSecTmplObjectAddManifest(xmlNodePtr objectNode,  const xmlChar *id) {
 }
 
 /**
- * xmlSecTmplManifestAddReference:
- * @manifestNode:       the pointer to <dsig:Manifest/> node.
- * @digestMethodId:     the reference digest method.
- * @id:                 the node id (may be NULL).
- * @uri:                the reference node uri (may be NULL).
- * @type:               the reference node type (may be NULL).
+ * @brief Adds a &lt;dsig:Reference/&gt; node to the &lt;dsig:Manifest/&gt; node.
+ * @details Adds &lt;dsig:Reference/&gt; node with specified URI (@p uri), Id (@p id) and
+ * Type (@p type) attributes and the required children &lt;dsig:DigestMethod/&gt; and
+ * &lt;dsig:DigestValue/&gt; to the &lt;dsig:Manifest/&gt; node @p manifestNode.
+ * @param manifestNode the pointer to &lt;dsig:Manifest/&gt; node.
+ * @param digestMethodId the reference digest method.
+ * @param id the node id (may be NULL).
+ * @param uri the reference node uri (may be NULL).
+ * @param type the reference node type (may be NULL).
  *
- * Adds <dsig:Reference/> node with specified URI (@uri), Id (@id) and
- * Type (@type) attributes and the required children <dsig:DigestMethod/> and
- * <dsig:DigestValue/> to the <dsig:Manifest/> node @manifestNode.
- *
- * Returns: the pointer to newly created <dsig:Reference/> node or NULL
+ * @return the pointer to newly created &lt;dsig:Reference/&gt; node or NULL
  * if an error occurs.
  */
 xmlNodePtr
@@ -521,25 +507,24 @@ xmlSecTmplManifestAddReference(xmlNodePtr manifestNode, xmlSecTransformId digest
     return(xmlSecTmplAddReference(manifestNode, digestMethodId, id, uri, type));
 }
 
-/**************************************************************************
+/******************************************************************************
  *
- * <enc:EncryptedData/> node
+ * &lt;enc:EncryptedData/&gt; node
  *
- **************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecTmplEncDataCreate:
- * @doc:                the pointer to signature document or NULL; in the later
- *                      case, application must later call @xmlSetTreeDoc to ensure
+ * @brief Creates a new &lt;enc:EncryptedData/&gt; node for encryption template.
+ * @details Creates new <enc:EncryptedData /> node for encryption template.
+ * @param doc the pointer to signature document or NULL; in the later
+ *                      case, application must later call xmlSetTreeDoc to ensure
  *                      that all the children nodes have correct pointer to XML document.
- * @encMethodId:        the encryption method (may be NULL).
- * @id:                 the Id attribute (optional).
- * @type:               the Type attribute (optional)
- * @mimeType:           the MimeType attribute (optional)
- * @encoding:           the Encoding attribute (optional)
+ * @param encMethodId the encryption method (may be NULL).
+ * @param id the Id attribute (optional).
+ * @param type the Type attribute (optional)
+ * @param mimeType the MimeType attribute (optional)
+ * @param encoding the Encoding attribute (optional)
  *
- * Creates new <enc:EncryptedData /> node for encryption template.
- *
- * Returns: the pointer newly created  <enc:EncryptedData/> node or NULL
+ * @return the pointer newly created  &lt;enc:EncryptedData/&gt; node or NULL
  * if an error occurs.
  */
 xmlNodePtr
@@ -617,13 +602,12 @@ xmlSecTmplPrepareEncData(xmlNodePtr parentNode, xmlSecTransformId encMethodId) {
 
 
 /**
- * xmlSecTmplEncDataEnsureKeyInfo:
- * @encNode:            the pointer to <enc:EncryptedData/> node.
- * @id:                 the Id attrbibute (optional).
+ * @brief Ensures a &lt;dsig:KeyInfo/&gt; child in the &lt;enc:EncryptedData/&gt; node.
+ * @details Adds &lt;dsig:KeyInfo/&gt; to the  &lt;enc:EncryptedData/&gt; node @p encNode.
+ * @param encNode the pointer to &lt;enc:EncryptedData/&gt; node.
+ * @param id the Id attrbibute (optional).
  *
- * Adds <dsig:KeyInfo/> to the  <enc:EncryptedData/> node @encNode.
- *
- * Returns: the pointer to newly created <dsig:KeyInfo/> node or
+ * @return the pointer to newly created &lt;dsig:KeyInfo/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -656,14 +640,13 @@ xmlSecTmplEncDataEnsureKeyInfo(xmlNodePtr encNode, const xmlChar* id) {
 }
 
 /**
- * xmlSecTmplEncDataEnsureEncProperties:
- * @encNode:            the pointer to <enc:EncryptedData/> node.
- * @id:                 the Id attribute (optional).
+ * @brief Ensures a &lt;enc:EncryptionProperties/&gt; child in the &lt;enc:EncryptedData/&gt; node.
+ * @details Adds &lt;enc:EncryptionProperties/&gt; node to the &lt;enc:EncryptedData/&gt;
+ * node @p encNode.
+ * @param encNode the pointer to &lt;enc:EncryptedData/&gt; node.
+ * @param id the Id attribute (optional).
  *
- * Adds <enc:EncryptionProperties/> node to the <enc:EncryptedData/>
- * node @encNode.
- *
- * Returns: the pointer to newly created <enc:EncryptionProperties/> node or
+ * @return the pointer to newly created &lt;enc:EncryptionProperties/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -689,16 +672,15 @@ xmlSecTmplEncDataEnsureEncProperties(xmlNodePtr encNode, const xmlChar *id) {
 }
 
 /**
- * xmlSecTmplEncDataAddEncProperty:
- * @encNode:            the pointer to <enc:EncryptedData/> node.
- * @id:                 the Id attribute (optional).
- * @target:             the Target attribute (optional).
+ * @brief Adds a &lt;enc:EncryptionProperty/&gt; node to the &lt;enc:EncryptedData/&gt; node.
+ * @details Adds &lt;enc:EncryptionProperty/&gt; node (and the parent
+ * &lt;enc:EncryptionProperties/&gt; node if required) to the
+ * &lt;enc:EncryptedData/&gt; node @p encNode.
+ * @param encNode the pointer to &lt;enc:EncryptedData/&gt; node.
+ * @param id the Id attribute (optional).
+ * @param target the Target attribute (optional).
  *
- * Adds <enc:EncryptionProperty/> node (and the parent
- * <enc:EncryptionProperties/> node if required) to the
- * <enc:EncryptedData/> node @encNode.
- *
- * Returns: the pointer to newly created <enc:EncryptionProperty/> node or
+ * @return the pointer to newly created &lt;enc:EncryptionProperty/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -730,12 +712,11 @@ xmlSecTmplEncDataAddEncProperty(xmlNodePtr encNode, const xmlChar *id, const xml
 }
 
 /**
- * xmlSecTmplEncDataEnsureCipherValue:
- * @encNode:            the pointer to <enc:EncryptedData/> node.
+ * @brief Ensures a &lt;enc:CipherValue/&gt; child in the &lt;enc:EncryptedData/&gt; node.
+ * @details Adds &lt;enc:CipherValue/&gt; to the &lt;enc:EncryptedData/&gt; node @p encNode.
+ * @param encNode the pointer to &lt;enc:EncryptedData/&gt; node.
  *
- * Adds <enc:CipherValue/> to the <enc:EncryptedData/> node @encNode.
- *
- * Returns: the pointer to newly created <enc:CipherValue/> node or
+ * @return the pointer to newly created &lt;enc:CipherValue/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -772,14 +753,13 @@ xmlSecTmplEncDataEnsureCipherValue(xmlNodePtr encNode) {
 }
 
 /**
- * xmlSecTmplEncDataEnsureCipherReference:
- * @encNode:            the pointer to <enc:EncryptedData/> node.
- * @uri:                the URI attribute (may be NULL).
+ * @brief Ensures a &lt;enc:CipherReference/&gt; child in the &lt;enc:EncryptedData/&gt; node.
+ * @details Adds &lt;enc:CipherReference/&gt; node with specified URI attribute @p uri
+ * to the &lt;enc:EncryptedData/&gt; node @p encNode.
+ * @param encNode the pointer to &lt;enc:EncryptedData/&gt; node.
+ * @param uri the URI attribute (may be NULL).
  *
- * Adds <enc:CipherReference/> node with specified URI attribute @uri
- * to the <enc:EncryptedData/> node @encNode.
- *
- * Returns: the pointer to newly created <enc:CipherReference/> node or
+ * @return the pointer to newly created &lt;enc:CipherReference/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -820,12 +800,10 @@ xmlSecTmplEncDataEnsureCipherReference(xmlNodePtr encNode, const xmlChar *uri) {
 }
 
 /**
- * xmlSecTmplEncDataGetEncMethodNode:
- * @encNode:            the pointer to <enc:EcnryptedData /> node.
+ * @brief Gets pointer to &lt;enc:EncryptionMethod/&gt; node.
+ * @param encNode the pointer to <enc:EcnryptedData /> node.
  *
- * Gets pointer to <enc:EncryptionMethod/> node.
- *
- * Returns: pointer to <enc:EncryptionMethod /> node or NULL if an error occurs.
+ * @return pointer to <enc:EncryptionMethod /> node or NULL if an error occurs.
  */
 xmlNodePtr
 xmlSecTmplEncDataGetEncMethodNode(xmlNodePtr encNode) {
@@ -835,15 +813,14 @@ xmlSecTmplEncDataGetEncMethodNode(xmlNodePtr encNode) {
 }
 
 /**
- * xmlSecTmplCipherReferenceAddTransform:
- * @cipherReferenceNode:        the pointer to <enc:CipherReference/> node.
- * @transformId:                the transform id.
+ * @brief Adds a &lt;dsig:Transform/&gt; node to the &lt;enc:CipherReference/&gt; node.
+ * @details Adds &lt;dsig:Transform/&gt; node (and the parent &lt;dsig:Transforms/&gt; node)
+ * with specified transform methods @p transform to the &lt;enc:CipherReference/&gt;
+ * child node of the &lt;enc:EncryptedData/&gt; node @p encNode.
+ * @param cipherReferenceNode the pointer to &lt;enc:CipherReference/&gt; node.
+ * @param transformId the transform id.
  *
- * Adds <dsig:Transform/> node (and the parent <dsig:Transforms/> node)
- * with specified transform methods @transform to the <enc:CipherReference/>
- * child node of the <enc:EncryptedData/> node @encNode.
- *
- * Returns: the pointer to newly created <dsig:Transform/> node or
+ * @return the pointer to newly created &lt;dsig:Transform/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -883,20 +860,19 @@ xmlSecTmplCipherReferenceAddTransform(xmlNodePtr cipherReferenceNode,
 }
 
 
-/***********************************************************************
+/******************************************************************************
  *
- * <enc:EncryptedKey> node
+ * &lt;enc:EncryptedKey/&gt; node
  *
- **********************************************************************/
+  *****************************************************************************/
 
 /**
- * xmlSecTmplReferenceListAddDataReference:
- * @encNode:                    the pointer to <enc:EncryptedKey/> node.
- * @uri:                        uri to reference (optional)
+ * @brief Adds a &lt;enc:DataReference/&gt; node to the &lt;enc:EncryptedKey/&gt; node.
+ * @details Adds &lt;enc:DataReference/&gt; and the parent &lt;enc:ReferenceList/&gt; node (if needed).
+ * @param encNode the pointer to &lt;enc:EncryptedKey/&gt; node.
+ * @param uri uri to reference (optional)
  *
- * Adds <enc:DataReference/> and the parent <enc:ReferenceList/> node (if needed).
- *
- * Returns: the pointer to newly created <enc:DataReference/> node or
+ * @return the pointer to newly created &lt;enc:DataReference/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -934,13 +910,12 @@ xmlSecTmplReferenceListAddDataReference(xmlNodePtr encNode, const xmlChar *uri) 
 }
 
 /**
- * xmlSecTmplReferenceListAddKeyReference:
- * @encNode:                    the pointer to <enc:EncryptedKey/> node.
- * @uri:                        uri to reference (optional)
+ * @brief Adds a &lt;enc:KeyReference/&gt; node to the &lt;enc:EncryptedKey/&gt; node.
+ * @details Adds &lt;enc:KeyReference/&gt; and the parent &lt;enc:ReferenceList/&gt; node (if needed).
+ * @param encNode the pointer to &lt;enc:EncryptedKey/&gt; node.
+ * @param uri uri to reference (optional)
  *
- * Adds <enc:KeyReference/> and the parent <enc:ReferenceList/> node (if needed).
- *
- * Returns: the pointer to newly created <enc:KeyReference/> node or
+ * @return the pointer to newly created &lt;enc:KeyReference/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -978,20 +953,19 @@ xmlSecTmplReferenceListAddKeyReference(xmlNodePtr encNode, const xmlChar *uri) {
 }
 
 
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:KeyInfo/> node
+ * &lt;dsig:KeyInfo/&gt; node
  *
- **************************************************************************/
+  *****************************************************************************/
 
 /**
- * xmlSecTmplKeyInfoAddKeyName:
- * @keyInfoNode:        the pointer to <dsig:KeyInfo/> node.
- * @name:               the key name (optional).
+ * @brief Adds a &lt;dsig:KeyName/&gt; node to the &lt;dsig:KeyInfo/&gt; node.
+ * @details Adds &lt;dsig:KeyName/&gt; node to the &lt;dsig:KeyInfo/&gt; node @p keyInfoNode.
+ * @param keyInfoNode the pointer to &lt;dsig:KeyInfo/&gt; node.
+ * @param name the key name (optional).
  *
- * Adds <dsig:KeyName/> node to the <dsig:KeyInfo/> node @keyInfoNode.
- *
- * Returns: the pointer to the newly created <dsig:KeyName/> node or
+ * @return the pointer to the newly created &lt;dsig:KeyName/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -1017,12 +991,11 @@ xmlSecTmplKeyInfoAddKeyName(xmlNodePtr keyInfoNode, const xmlChar* name) {
 }
 
 /**
- * xmlSecTmplKeyInfoAddKeyValue:
- * @keyInfoNode:        the pointer to <dsig:KeyInfo/> node.
+ * @brief Adds a &lt;dsig:KeyValue/&gt; node to the &lt;dsig:KeyInfo/&gt; node.
+ * @details Adds &lt;dsig:KeyValue/&gt; node to the &lt;dsig:KeyInfo/&gt; node @p keyInfoNode.
+ * @param keyInfoNode the pointer to &lt;dsig:KeyInfo/&gt; node.
  *
- * Adds <dsig:KeyValue/> node to the <dsig:KeyInfo/> node @keyInfoNode.
- *
- * Returns: the pointer to the newly created <dsig:KeyValue/> node or
+ * @return the pointer to the newly created &lt;dsig:KeyValue/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -1041,12 +1014,11 @@ xmlSecTmplKeyInfoAddKeyValue(xmlNodePtr keyInfoNode) {
 }
 
 /**
- * xmlSecTmplKeyInfoAddX509Data:
- * @keyInfoNode:        the pointer to <dsig:KeyInfo/> node.
+ * @brief Adds a &lt;dsig:X509Data/&gt; node to the &lt;dsig:KeyInfo/&gt; node.
+ * @details Adds &lt;dsig:X509Data/&gt; node to the &lt;dsig:KeyInfo/&gt; node @p keyInfoNode.
+ * @param keyInfoNode the pointer to &lt;dsig:KeyInfo/&gt; node.
  *
- * Adds <dsig:X509Data/> node to the <dsig:KeyInfo/> node @keyInfoNode.
- *
- * Returns: the pointer to the newly created <dsig:X509Data/> node or
+ * @return the pointer to the newly created &lt;dsig:X509Data/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -1065,14 +1037,13 @@ xmlSecTmplKeyInfoAddX509Data(xmlNodePtr keyInfoNode) {
 }
 
 /**
- * xmlSecTmplKeyInfoAddRetrievalMethod:
- * @keyInfoNode:        the pointer to <dsig:KeyInfo/> node.
- * @uri:                the URI attribute (optional).
- * @type:               the Type attribute(optional).
+ * @brief Adds a &lt;dsig:RetrievalMethod/&gt; node to the &lt;dsig:KeyInfo/&gt; node.
+ * @details Adds &lt;dsig:RetrievalMethod/&gt; node to the &lt;dsig:KeyInfo/&gt; node @p keyInfoNode.
+ * @param keyInfoNode the pointer to &lt;dsig:KeyInfo/&gt; node.
+ * @param uri the URI attribute (optional).
+ * @param type the Type attribute(optional).
  *
- * Adds <dsig:RetrievalMethod/> node to the <dsig:KeyInfo/> node @keyInfoNode.
- *
- * Returns: the pointer to the newly created <dsig:RetrievalMethod/> node or
+ * @return the pointer to the newly created &lt;dsig:RetrievalMethod/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -1098,14 +1069,13 @@ xmlSecTmplKeyInfoAddRetrievalMethod(xmlNodePtr keyInfoNode, const xmlChar *uri,
 }
 
 /**
- * xmlSecTmplRetrievalMethodAddTransform:
- * @retrMethodNode:     the pointer to <dsig:RetrievalMethod/> node.
- * @transformId:        the transform id.
+ * @brief Adds a &lt;dsig:Transform/&gt; node to the &lt;dsig:RetrievalMethod/&gt; node.
+ * @details Adds &lt;dsig:Transform/&gt; node (and the parent &lt;dsig:Transforms/&gt; node
+ * if required) to the &lt;dsig:RetrievalMethod/&gt; node @p retrMethod.
+ * @param retrMethodNode the pointer to &lt;dsig:RetrievalMethod/&gt; node.
+ * @param transformId the transform id.
  *
- * Adds <dsig:Transform/> node (and the parent <dsig:Transforms/> node
- * if required) to the <dsig:RetrievalMethod/> node @retrMethod.
- *
- * Returns: the pointer to the newly created <dsig:Transforms/> node or
+ * @return the pointer to the newly created &lt;dsig:Transforms/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -1145,17 +1115,16 @@ xmlSecTmplRetrievalMethodAddTransform(xmlNodePtr retrMethodNode, xmlSecTransform
 
 
 /**
- * xmlSecTmplKeyInfoAddEncryptedKey:
- * @keyInfoNode:        the pointer to <dsig:KeyInfo/> node.
- * @encMethodId:        the encryption method (optional).
- * @id:                 the Id attribute (optional).
- * @type:               the Type attribute (optional).
- * @recipient:          the Recipient attribute (optional).
+ * @brief Adds a &lt;enc:EncryptedKey/&gt; node to the &lt;dsig:KeyInfo/&gt; node.
+ * @details Adds &lt;enc:EncryptedKey/&gt; node with given attributes to
+ * the &lt;dsig:KeyInfo/&gt; node @p keyInfoNode.
+ * @param keyInfoNode the pointer to &lt;dsig:KeyInfo/&gt; node.
+ * @param encMethodId the encryption method (optional).
+ * @param id the Id attribute (optional).
+ * @param type the Type attribute (optional).
+ * @param recipient the Recipient attribute (optional).
  *
- * Adds <enc:EncryptedKey/> node with given attributes to
- * the <dsig:KeyInfo/> node @keyInfoNode.
- *
- * Returns: the pointer to the newly created <enc:EncryptedKey/> node or
+ * @return the pointer to the newly created &lt;enc:EncryptedKey/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -1190,18 +1159,17 @@ xmlSecTmplKeyInfoAddEncryptedKey(xmlNodePtr keyInfoNode, xmlSecTransformId encMe
     return(encKeyNode);
 }
 
-/***********************************************************************
+/******************************************************************************
  *
- * <dsig:X509Data> node
+ * &lt;dsig:X509Data/&gt; node
  *
- **********************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecTmplX509DataAddIssuerSerial:
- * @x509DataNode:       the pointer to <dsig:X509Data/> node.
+ * @brief Adds a &lt;dsig:X509IssuerSerial/&gt; node to the &lt;dsig:X509Data/&gt; node.
+ * @details Adds &lt;dsig:X509IssuerSerial/&gt; node to the given &lt;dsig:X509Data/&gt; node.
+ * @param x509DataNode the pointer to &lt;dsig:X509Data/&gt; node.
  *
- * Adds <dsig:X509IssuerSerial/> node to the given <dsig:X509Data/> node.
- *
- * Returns: the pointer to the newly created <dsig:X509IssuerSerial/> node or
+ * @return the pointer to the newly created &lt;dsig:X509IssuerSerial/&gt; node or
  * NULL if an error occurs.
  */
 
@@ -1227,13 +1195,12 @@ xmlSecTmplX509DataAddIssuerSerial(xmlNodePtr x509DataNode) {
 }
 
 /**
- * xmlSecTmplX509IssuerSerialAddIssuerName:
- * @x509IssuerSerialNode:       the pointer to <dsig:X509IssuerSerial/> node.
- * @issuerName:         the issuer name (optional).
+ * @brief Adds a &lt;dsig:X509IssuerName/&gt; node to the &lt;dsig:X509IssuerSerial/&gt; node.
+ * @details Adds &lt;dsig:X509IssuerName/&gt; node to the &lt;dsig:X509IssuerSerial/&gt; node @p x509IssuerSerialNode.
+ * @param x509IssuerSerialNode the pointer to &lt;dsig:X509IssuerSerial/&gt; node.
+ * @param issuerName the issuer name (optional).
  *
- * Adds <dsig:X509IssuerName/> node to the <dsig:X509IssuerSerial/> node @x509IssuerSerialNode.
- *
- * Returns: the pointer to the newly created <dsig:X509IssuerName/> node or
+ * @return the pointer to the newly created &lt;dsig:X509IssuerName/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -1264,13 +1231,12 @@ xmlSecTmplX509IssuerSerialAddIssuerName(xmlNodePtr x509IssuerSerialNode, const x
 }
 
 /**
- * xmlSecTmplX509IssuerSerialAddSerialNumber:
- * @x509IssuerSerialNode:       the pointer to <dsig:X509IssuerSerial/> node.
- * @serial:             the serial number (optional).
+ * @brief Adds a &lt;dsig:X509SerialNumber/&gt; node to the &lt;dsig:X509IssuerSerial/&gt; node.
+ * @details Adds &lt;dsig:X509SerialNumber/&gt; node to the &lt;dsig:X509IssuerSerial/&gt; node @p x509IssuerSerialNode.
+ * @param x509IssuerSerialNode the pointer to &lt;dsig:X509IssuerSerial/&gt; node.
+ * @param serial the serial number (optional).
  *
- * Adds <dsig:X509SerialNumber/> node to the <dsig:X509IssuerSerial/> node @x509IssuerSerialNode.
- *
- * Returns: the pointer to the newly created <dsig:X509SerialNumber/> node or
+ * @return the pointer to the newly created &lt;dsig:X509SerialNumber/&gt; node or
  * NULL if an error occurs.
  */
 xmlNodePtr
@@ -1302,12 +1268,11 @@ xmlSecTmplX509IssuerSerialAddSerialNumber(xmlNodePtr x509IssuerSerialNode, const
 }
 
 /**
- * xmlSecTmplX509DataAddSubjectName:
- * @x509DataNode:       the pointer to <dsig:X509Data/> node.
+ * @brief Adds a &lt;dsig:X509SubjectName/&gt; node to the &lt;dsig:X509Data/&gt; node.
+ * @details Adds &lt;dsig:X509SubjectName/&gt; node to the given &lt;dsig:X509Data/&gt; node.
+ * @param x509DataNode the pointer to &lt;dsig:X509Data/&gt; node.
  *
- * Adds <dsig:X509SubjectName/> node to the given <dsig:X509Data/> node.
- *
- * Returns: the pointer to the newly created <dsig:X509SubjectName/> node or
+ * @return the pointer to the newly created &lt;dsig:X509SubjectName/&gt; node or
  * NULL if an error occurs.
  */
 
@@ -1333,12 +1298,11 @@ xmlSecTmplX509DataAddSubjectName(xmlNodePtr x509DataNode) {
 }
 
 /**
- * xmlSecTmplX509DataAddSKI:
- * @x509DataNode:       the pointer to <dsig:X509Data/> node.
+ * @brief Adds a &lt;dsig:X509SKI/&gt; node to the &lt;dsig:X509Data/&gt; node.
+ * @details Adds &lt;dsig:X509SKI/&gt; node to the given &lt;dsig:X509Data/&gt; node.
+ * @param x509DataNode the pointer to &lt;dsig:X509Data/&gt; node.
  *
- * Adds <dsig:X509SKI/> node to the given <dsig:X509Data/> node.
- *
- * Returns: the pointer to the newly created <dsig:X509SKI/> node or
+ * @return the pointer to the newly created &lt;dsig:X509SKI/&gt; node or
  * NULL if an error occurs.
  */
 
@@ -1363,14 +1327,52 @@ xmlSecTmplX509DataAddSKI(xmlNodePtr x509DataNode) {
     return (cur);
 }
 
+/**
+ * @brief Adds a &lt;dsig11:X509Digest/&gt; node to the &lt;dsig:X509Data/&gt; node.
+ * @details Adds &lt;dsig11:X509Digest/&gt; node to the given &lt;dsig:X509Data/&gt; node.
+ * @param x509DataNode the pointer to &lt;dsig:X509Data/&gt; node.
+ * @param digestAlgorithm the digest algorithm URL.
+ *
+ * @return the pointer to the newly created &lt;dsig11:X509Digest/&gt; node or
+ * NULL if an error occurs.
+ */
+
+xmlNodePtr
+xmlSecTmplX509DataAddDigest(xmlNodePtr x509DataNode, const xmlChar* digestAlgorithm) {
+    xmlNodePtr cur;
+
+    xmlSecAssert2(x509DataNode != NULL, NULL);
+    xmlSecAssert2(digestAlgorithm != NULL, NULL);
+
+    cur = xmlSecFindChild(x509DataNode, xmlSecNodeX509Digest, xmlSecDSig11Ns);
+    if(cur != NULL) {
+        xmlSecNodeAlreadyPresentError(x509DataNode, xmlSecNodeX509Digest, NULL);
+        return(NULL);
+    }
+
+    cur = xmlSecAddChild(x509DataNode, xmlSecNodeX509Digest, xmlSecDSig11Ns);
+    if(cur == NULL) {
+        xmlSecInternalError("xmlSecAddChild(xmlSecNodeX509Digest)", NULL);
+        return(NULL);
+    }
+
+    if(xmlSetProp(cur, xmlSecAttrAlgorithm, digestAlgorithm) == NULL) {
+        xmlSecXmlError2("xmlSetProp", NULL, "name=%s", xmlSecErrorsSafeString(xmlSecAttrAlgorithm));
+        xmlUnlinkNode(cur);
+        xmlFreeNode(cur);
+        return(NULL);
+    }
+
+    return (cur);
+}
+
 
 /**
- * xmlSecTmplX509DataAddCertificate:
- * @x509DataNode:       the pointer to <dsig:X509Data/> node.
+ * @brief Adds a &lt;dsig:X509Certificate/&gt; node to the &lt;dsig:X509Data/&gt; node.
+ * @details Adds &lt;dsig:X509Certificate/&gt; node to the given &lt;dsig:X509Data/&gt; node.
+ * @param x509DataNode the pointer to &lt;dsig:X509Data/&gt; node.
  *
- * Adds <dsig:X509Certificate/> node to the given <dsig:X509Data/> node.
- *
- * Returns: the pointer to the newly created <dsig:X509Certificate/> node or
+ * @return the pointer to the newly created &lt;dsig:X509Certificate/&gt; node or
  * NULL if an error occurs.
  */
 
@@ -1396,12 +1398,11 @@ xmlSecTmplX509DataAddCertificate(xmlNodePtr x509DataNode) {
 }
 
 /**
- * xmlSecTmplX509DataAddCRL:
- * @x509DataNode:       the pointer to <dsig:X509Data/> node.
+ * @brief Adds a &lt;dsig:X509CRL/&gt; node to the &lt;dsig:X509Data/&gt; node.
+ * @details Adds &lt;dsig:X509CRL/&gt; node to the given &lt;dsig:X509Data/&gt; node.
+ * @param x509DataNode the pointer to &lt;dsig:X509Data/&gt; node.
  *
- * Adds <dsig:X509CRL/> node to the given <dsig:X509Data/> node.
- *
- * Returns: the pointer to the newly created <dsig:X509CRL/> node or
+ * @return the pointer to the newly created &lt;dsig:X509CRL/&gt; node or
  * NULL if an error occurs.
  */
 
@@ -1426,21 +1427,20 @@ xmlSecTmplX509DataAddCRL(xmlNodePtr x509DataNode) {
     return (cur);
 }
 
-/*************************************************************************
+/******************************************************************************
  *
- * <dsig:Transform/> node
+ * &lt;dsig:Transform/&gt; node
  *
- ************************************************************************/
+  *****************************************************************************/
 
 /**
- * xmlSecTmplTransformAddHmacOutputLength:
- * @transformNode:      the pointer to <dsig:Transform/> node
- * @bitsLen:            the required length in bits
+ * @brief Creates a &lt;dsig:HMACOutputLength/&gt; child for the HMAC transform node.
+ * @details Creates &lt;dsig:HMACOutputLength/&gt; child for the HMAC transform
+ * node @p node.
+ * @param transformNode the pointer to &lt;dsig:Transform/&gt; node
+ * @param bitsLen the required length in bits
  *
- * Creates <dsig:HMACOutputLength/> child for the HMAC transform
- * node @node.
- *
- * Returns: 0 on success and a negative value otherwise.
+ * @return 0 on success and a negative value otherwise.
  */
 int
 xmlSecTmplTransformAddHmacOutputLength(xmlNodePtr transformNode, xmlSecSize bitsLen) {
@@ -1473,18 +1473,16 @@ xmlSecTmplTransformAddHmacOutputLength(xmlNodePtr transformNode, xmlSecSize bits
 }
 
 /**
- * xmlSecTmplTransformAddRsaOaepParam:
- * @transformNode:      the pointer to <dsig:Transform/> node.
- * @buf:                the OAEP param buffer.
- * @size:               the OAEP param buffer size.
+ * @brief Creates a &lt;enc:OAEPParam/&gt; child node in the @p node.
+ * @details Creates &lt;enc:OAEPParam/&gt; child node in the @p node.
+ * @param transformNode the pointer to &lt;dsig:Transform/&gt; node.
+ * @param buf the OAEP param buffer.
+ * @param size the OAEP param buffer size.
  *
- * Creates <enc:OAEPParam/> child node in the @node.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
-xmlSecTmplTransformAddRsaOaepParam(xmlNodePtr transformNode,
-                        const xmlSecByte *buf, xmlSecSize size) {
+xmlSecTmplTransformAddRsaOaepParam(xmlNodePtr transformNode, const xmlSecByte *buf, xmlSecSize size) {
     xmlNodePtr oaepParamNode;
     xmlChar *base64;
 
@@ -1516,13 +1514,87 @@ xmlSecTmplTransformAddRsaOaepParam(xmlNodePtr transformNode,
 }
 
 /**
- * xmlSecTmplTransformAddXsltStylesheet:
- * @transformNode:      the pointer to <dsig:Transform/> node.
- * @xslt:               the XSLT transform expression.
+ * @brief Creates &lt;enc:MGF/&gt; child node in the @p node.
+ * @param transformNode the pointer to &lt;dsig:Transform/&gt; node.
+ * @param algorithm MGF1 algorithm href.
  *
- * Writes the XSLT transform expression to the @node.
+ * @return 0 on success or a negative value if an error occurs.
+ */
+int
+xmlSecTmplTransformAddRsaMgf(xmlNodePtr transformNode,
+                        const xmlChar *algorithm) {
+    xmlNodePtr mgfNode;
+
+    xmlSecAssert2(transformNode != NULL, -1);
+
+    mgfNode = xmlSecFindChild(transformNode, xmlSecNodeRsaMGF, xmlSecEnc11Ns);
+    if(mgfNode != NULL) {
+        xmlSecNodeAlreadyPresentError(transformNode, xmlSecNodeRsaMGF, NULL);
+        return(-1);
+    }
+
+    mgfNode = xmlSecAddChild(transformNode, xmlSecNodeRsaMGF, xmlSecEnc11Ns);
+    if(mgfNode == NULL) {
+        xmlSecInternalError("xmlSecAddChild(xmlSecNodeRsaMgf)", NULL);
+        return(-1);
+    }
+
+    if(xmlSetProp(mgfNode, xmlSecAttrAlgorithm, algorithm) == NULL) {
+        xmlSecXmlError2("xmlSetProp", NULL,
+                        "name=%s", xmlSecErrorsSafeString(xmlSecAttrAlgorithm));
+        xmlUnlinkNode(mgfNode);
+        xmlFreeNode(mgfNode);
+        return(-1);
+    }
+
+    return(0);
+}
+
+/**
+ * @brief Creates a &lt;dsig:DigestMethod/&gt; child node in the @p node.
+ * @details Creates &lt;dsig:DigestMethod/&gt; child node in the @p node.
+ * @param transformNode the pointer to &lt;dsig:Transform/&gt; node.
+ * @param algorithm digest algorithm href.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value if an error occurs.
+ */
+int
+xmlSecTmplTransformAddRsaDigest(xmlNodePtr transformNode,
+                        const xmlChar *algorithm) {
+    xmlNodePtr digestNode;
+
+    xmlSecAssert2(transformNode != NULL, -1);
+
+    digestNode = xmlSecFindChild(transformNode, xmlSecNodeDigestMethod, xmlSecDSigNs);
+    if(digestNode != NULL) {
+        xmlSecNodeAlreadyPresentError(transformNode, xmlSecNodeDigestMethod, NULL);
+        return(-1);
+    }
+
+    digestNode = xmlSecAddChild(transformNode, xmlSecNodeDigestMethod, xmlSecDSigNs);
+    if(digestNode == NULL) {
+        xmlSecInternalError("xmlSecAddChild(xmlSecNodeDigestMethod)", NULL);
+        return(-1);
+    }
+
+    if(xmlSetProp(digestNode, xmlSecAttrAlgorithm, algorithm) == NULL) {
+        xmlSecXmlError2("xmlSetProp", NULL,
+                        "name=%s", xmlSecErrorsSafeString(xmlSecAttrAlgorithm));
+        xmlUnlinkNode(digestNode);
+        xmlFreeNode(digestNode);
+        return(-1);
+    }
+
+    return(0);
+}
+
+/**
+ * @brief Writes an XSLT transform expression to the &lt;dsig:Transform/&gt; node.
+ * @details Writes the XSLT transform expression to the @p node.
+ * @param transformNode the pointer to &lt;dsig:Transform/&gt; node.
+ * @param xslt the XSLT transform expression.
+ *
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecTmplTransformAddXsltStylesheet(xmlNodePtr transformNode, const xmlChar *xslt) {
@@ -1532,9 +1604,9 @@ xmlSecTmplTransformAddXsltStylesheet(xmlNodePtr transformNode, const xmlChar *xs
     xmlSecAssert2(transformNode != NULL, -1);
     xmlSecAssert2(xslt != NULL, -1);
 
-    xsltDoc = xmlParseMemory((const char*)xslt, xmlStrlen(xslt));
+    xsltDoc = xmlReadMemory((const char*)xslt, xmlStrlen(xslt), NULL, NULL, xmlSecParserGetDefaultOptions() | XML_PARSE_PEDANTIC);
     if(xsltDoc == NULL) {
-        xmlSecXmlError("xmlParseMemory", NULL);
+        xmlSecXmlError("xmlReadMemory", NULL);
         return(-1);
     }
 
@@ -1550,15 +1622,14 @@ xmlSecTmplTransformAddXsltStylesheet(xmlNodePtr transformNode, const xmlChar *xs
 }
 
 /**
- * xmlSecTmplTransformAddC14NInclNamespaces:
- * @transformNode:      the pointer to <dsig:Transform/> node.
- * @prefixList:         the white space delimited  list of namespace prefixes,
+ * @brief Adds inclusive namespaces to the ExcC14N transform node.
+ * @details Adds "inclusive" namespaces to the ExcC14N transform node @p node.
+ * @param transformNode the pointer to &lt;dsig:Transform/&gt; node.
+ * @param prefixList the white space delimited  list of namespace prefixes,
  *                      where "#default" indicates the default namespace
  *                      (optional).
  *
- * Adds "inclusive" namespaces to the ExcC14N transform node @node.
- *
- * Returns: 0 if success or a negative value otherwise.
+ * @return 0 if success or a negative value otherwise.
  */
 int
 xmlSecTmplTransformAddC14NInclNamespaces(xmlNodePtr transformNode,
@@ -1586,16 +1657,15 @@ xmlSecTmplTransformAddC14NInclNamespaces(xmlNodePtr transformNode,
 }
 
 /**
- * xmlSecTmplTransformAddXPath:
- * @transformNode:      the pointer to the <dsig:Transform/> node.
- * @expression:         the XPath expression.
- * @nsList:             the NULL terminated list of namespace prefix/href pairs
+ * @brief Writes XPath transform information to the &lt;dsig:Transform/&gt; node.
+ * @details Writes XPath transform information to the &lt;dsig:Transform/&gt; node
+ * @p node.
+ * @param transformNode the pointer to the &lt;dsig:Transform/&gt; node.
+ * @param expression the XPath expression.
+ * @param nsList the NULL terminated list of namespace prefix/href pairs
  *                      (optional).
  *
- * Writes XPath transform information to the <dsig:Transform/> node
- * @node.
- *
- * Returns: 0 for success or a negative value otherwise.
+ * @return 0 for success or a negative value otherwise.
  */
 int
 xmlSecTmplTransformAddXPath(xmlNodePtr transformNode, const xmlChar *expression,
@@ -1628,17 +1698,16 @@ xmlSecTmplTransformAddXPath(xmlNodePtr transformNode, const xmlChar *expression,
 }
 
 /**
- * xmlSecTmplTransformAddXPath2:
- * @transformNode:      the pointer to the <dsig:Transform/> node.
- * @type:               the XPath2 transform type ("union", "intersect" or "subtract").
- * @expression:         the XPath expression.
- * @nsList:             the NULL terminated list of namespace prefix/href pairs.
+ * @brief Writes XPath2 transform information to the &lt;dsig:Transform/&gt; node.
+ * @details Writes XPath2 transform information to the &lt;dsig:Transform/&gt; node
+ * @p node.
+ * @param transformNode the pointer to the &lt;dsig:Transform/&gt; node.
+ * @param type the XPath2 transform type ("union", "intersect" or "subtract").
+ * @param expression the XPath expression.
+ * @param nsList the NULL terminated list of namespace prefix/href pairs.
  *                      (optional).
  *
- * Writes XPath2 transform information to the <dsig:Transform/> node
- * @node.
- *
- * Returns: 0 for success or a negative value otherwise.
+ * @return 0 for success or a negative value otherwise.
  */
 int
 xmlSecTmplTransformAddXPath2(xmlNodePtr transformNode, const xmlChar* type,
@@ -1667,16 +1736,15 @@ xmlSecTmplTransformAddXPath2(xmlNodePtr transformNode, const xmlChar* type,
 }
 
 /**
- * xmlSecTmplTransformAddXPointer:
- * @transformNode:      the pointer to the <dsig:Transform/> node.
- * @expression:         the XPath expression.
- * @nsList:             the NULL terminated list of namespace prefix/href pairs.
+ * @brief Writes XPointer transform information to the &lt;dsig:Transform/&gt; node.
+ * @details Writes XPointer transform information to the &lt;dsig:Transform/&gt; node
+ * @p node.
+ * @param transformNode the pointer to the &lt;dsig:Transform/&gt; node.
+ * @param expression the XPath expression.
+ * @param nsList the NULL terminated list of namespace prefix/href pairs.
  *                      (optional).
  *
- * Writes XPointer transform information to the <dsig:Transform/> node
- * @node.
- *
- * Returns: 0 for success or a negative value otherwise.
+ * @return 0 for success or a negative value otherwise.
  */
 int
 xmlSecTmplTransformAddXPointer(xmlNodePtr transformNode, const xmlChar *expression,

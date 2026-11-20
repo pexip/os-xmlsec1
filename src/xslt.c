@@ -1,20 +1,14 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:xslt
- * @Short_description: XSLT transform implementation.
- * @Stability: Private
- *
- * [XSLT Transform](http://www.w3.org/TR/xmldsig-core/#sec-XSLT) implementation.
+ * @addtogroup xmlsec_core_transforms
+ * @brief [XSLT transform](https://www.w3.org/TR/xmldsig-core1/#sec-XSLT) implementation.
  */
-
 #include "globals.h"
 
 #ifndef XMLSEC_NO_XSLT
@@ -39,24 +33,24 @@
 
 #include "cast_helpers.h"
 
-/**************************************************************************
+/******************************************************************************
  *
  * Internal xslt ctx
  *
- *****************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecXsltCtx                   xmlSecXsltCtx, *xmlSecXsltCtxPtr;
 struct _xmlSecXsltCtx {
     xsltStylesheetPtr   xslt;
     xmlParserCtxtPtr    parserCtx;
 };
 
-/****************************************************************************
+/******************************************************************************
  *
  * XSLT transform
  *
  * xmlSecTransform + xmlSecXsltCtx
  *
- ***************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(Xslt, xmlSecXsltCtx)
 #define xmlSecXsltSize XMLSEC_TRANSFORM_SIZE(Xslt)
 
@@ -132,11 +126,10 @@ void xmlSecTransformXsltShutdown(void) {
 }
 
 /**
- * xmlSecTransformXsltSetDefaultSecurityPrefs:
- * @sec: the new security preferences
- *
- * Sets the new default security preferences. The xmlsec default security policy is
+ * @brief Sets the default XSLT security preferences.
+ * @details Sets the new default security preferences. The xmlsec default security policy is
  * to disable everything.
+ * @param sec the new security preferences
  */
 void
 xmlSecTransformXsltSetDefaultSecurityPrefs(xsltSecurityPrefsPtr sec) {
@@ -152,9 +145,8 @@ xmlSecTransformXsltSetDefaultSecurityPrefs(xsltSecurityPrefsPtr sec) {
 }
 
 /**
- * xmlSecTransformXsltGetKlass:
- *
- * XSLT transform klass (http://www.w3.org/TR/xmldsig-core/#sec-XSLT):
+ * @brief Gets the XSLT transform klass.
+ * @details XSLT transform klass (http://www.w3.org/TR/xmldsig-core/#sec-XSLT):
  *
  * The normative specification for XSL Transformations is [XSLT].
  * Specification of a namespace-qualified stylesheet element, which MUST be
@@ -180,8 +172,7 @@ xmlSecTransformXsltSetDefaultSecurityPrefs(xsltSecurityPrefsPtr sec) {
  * to ensure interoperability of the resulting signatures among applications
  * that support the XSLT transform. Note that if the output is actually HTML,
  * then the result of these steps is logically equivalent [XHTML].
- *
- * Returns: pointer to XSLT transform klass.
+ * @return pointer to XSLT transform klass.
  */
 xmlSecTransformId
 xmlSecTransformXsltGetKlass(void) {
@@ -499,7 +490,7 @@ xmlSecXslProcess(xmlSecXsltCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) 
     output = NULL;
     if(ret < 0) {
         xmlSecXmlError("xmlOutputBufferClose", NULL);
-        return(-1);
+        goto done;
     }
 
     res = 0;
@@ -556,4 +547,3 @@ done:
 
 
 #endif /* XMLSEC_NO_XSLT */
-

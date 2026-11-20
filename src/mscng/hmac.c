@@ -1,37 +1,26 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
 /**
- * SECTION:hmac
- * @Short_description: HMAC transforms implementation for Microsoft Cryptography API: Next Generation (CNG).
- * @Stability: Private
- *
+ * @addtogroup xmlsec_mscng_crypto
+ * @brief HMAC transforms implementation for MSCng.
  */
-
 #ifndef XMLSEC_NO_HMAC
 #include "globals.h"
 
 #include <string.h>
 
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-#include <ncrypt.h>
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keyinfo.h>
-#include <xmlsec/private.h>
 #include <xmlsec/transforms.h>
+#include <xmlsec/private.h>
 
 #include <xmlsec/mscng/crypto.h>
 
@@ -47,13 +36,39 @@ struct _xmlSecMSCngHmacCtx {
     BCRYPT_ALG_HANDLE hAlg;
     PBYTE hash;
     DWORD hashLength;
-    /* truncation length in bits */
-    xmlSecSize dgstSize;
+    xmlSecSize dgstSizeInBits; /* truncation length in bits */
     BCRYPT_HASH_HANDLE hHash;
 };
 
 XMLSEC_TRANSFORM_DECLARE(MSCngHmac, xmlSecMSCngHmacCtx)
 #define xmlSecMSCngHmacSize XMLSEC_TRANSFORM_SIZE(MSCngHmac)
+
+#define XMLSEC_MSCNG_HMAC_KLASS_EX(name, readNode)                                                  \
+static xmlSecTransformKlass xmlSecMSCng ## name ## Klass = {                                        \
+    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */                          \
+    xmlSecMSCngHmacSize,                        /* xmlSecSize objSize */                            \
+                                                                                                    \
+    xmlSecName ## name,                         /* const xmlChar* name; */                          \
+    xmlSecHref ## name,                         /* const xmlChar* href; */                          \
+    xmlSecTransformUsageSignatureMethod,        /* xmlSecTransformUsage usage; */                   \
+                                                                                                    \
+    xmlSecMSCngHmacInitialize,                  /* xmlSecTransformInitializeMethod initialize; */   \
+    xmlSecMSCngHmacFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */       \
+    readNode,                                   /* xmlSecTransformNodeReadMethod readNode; */       \
+    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */     \
+    xmlSecMSCngHmacSetKeyReq,                   /* xmlSecTransformSetKeyReqMethod setKeyReq; */     \
+    xmlSecMSCngHmacSetKey,                      /* xmlSecTransformSetKeyMethod setKey; */           \
+    xmlSecMSCngHmacVerify,                      /* xmlSecTransformValidateMethod validate; */       \
+    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */ \
+    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */         \
+    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */           \
+    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */         \
+    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */           \
+    xmlSecMSCngHmacExecute,                     /* xmlSecTransformExecuteMethod execute; */         \
+                                                                                                    \
+    NULL,                                       /* void* reserved0; */                              \
+    NULL,                                       /* void* reserved1; */                              \
+};
 
 /* 80 is a minimum value from: https://www.w3.org/TR/xmldsig-core1/#sec-SignatureMethod */
 #define XMLSEC_MSCNG_HMAC_MIN_LENGTH                     80
@@ -175,7 +190,7 @@ xmlSecMSCngHmacFinalize(xmlSecTransformPtr transform) {
 
 static int
 xmlSecMSCngHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
-                        xmlSecTransformCtxPtr transformCtx ATTRIBUTE_UNUSED) {
+                        xmlSecTransformCtxPtr transformCtx XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecMSCngHmacCtxPtr ctx;
     int ret;
 
@@ -187,7 +202,7 @@ xmlSecMSCngHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     ctx = xmlSecMSCngHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
 
-    ret = xmlSecTransformHmacReadOutputBitsSize(node, ctx->dgstSize, &ctx->dgstSize);
+    ret = xmlSecTransformHmacReadOutputBitsSize(node, ctx->dgstSizeInBits, &ctx->dgstSizeInBits);
     if (ret < 0) {
         xmlSecInternalError("xmlSecTransformHmacReadOutputBitsSize()",
             xmlSecTransformGetName(transform));
@@ -289,9 +304,9 @@ xmlSecMSCngHmacSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
         return(-1);
     }
 
-    if (ctx->dgstSize == 0) {
+    if (ctx->dgstSizeInBits == 0) {
         /* no custom value is requested, then default to the full length */
-        ctx->dgstSize = ctx->hashLength * 8;
+        ctx->dgstSizeInBits = ctx->hashLength * 8;
     }
 
     ctx->initialized = 1;
@@ -300,12 +315,9 @@ xmlSecMSCngHmacSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 
 static int
 xmlSecMSCngHmacVerify(xmlSecTransformPtr transform, const xmlSecByte* data,
-        xmlSecSize dataSize, xmlSecTransformCtxPtr transformCtx ATTRIBUTE_UNUSED) {
+        xmlSecSize dataSize, xmlSecTransformCtxPtr transformCtx XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecMSCngHmacCtxPtr ctx;
-    xmlSecSize truncationBytes;
-    static xmlSecByte lastByteMasks[] = { 0xFF, 0x80, 0xC0, 0xE0, 0xF0, 0xF8,
-        0xFC, 0xFE };
-    xmlSecByte mask;
+    int ret;
 
     xmlSecAssert2(xmlSecTransformIsValid(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngHmacSize), -1);
@@ -317,41 +329,20 @@ xmlSecMSCngHmacVerify(xmlSecTransformPtr transform, const xmlSecByte* data,
 
     ctx = xmlSecMSCngHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
-    xmlSecAssert2(ctx->dgstSize > 0, -1);
+    xmlSecAssert2(ctx->dgstSizeInBits > 0, -1);
 
-    /* round up */
-    truncationBytes = (ctx->dgstSize + 7) / 8;
-
-    /* compare the digest size in bytes */
-    if(dataSize != truncationBytes) {
-        xmlSecInvalidSizeError("HMAC digest",
-                               dataSize, truncationBytes,
-                               xmlSecTransformGetName(transform));
-        transform->status = xmlSecTransformStatusFail;
-        return(0);
+    /* Returns 1 for match, 0 for no match, <0 for errors. */
+    ret = xmlSecTransformHmacVerify(data, dataSize, ctx->hash, ctx->dgstSizeInBits, ctx->hashLength);
+    if (ret < 0) {
+        xmlSecInternalError("xmlSecTransformHmacVerify", xmlSecTransformGetName(transform));
+        return(-1);
     }
-
-    /* we check the last byte separately as possibly not all bits should be
-     * compared */
-    mask = lastByteMasks[ctx->dgstSize % 8];
-    if((ctx->hash[dataSize - 1] & mask) != (data[dataSize - 1]  & mask)) {
-        xmlSecOtherError(XMLSEC_ERRORS_R_DATA_NOT_MATCH,
-            xmlSecTransformGetName(transform),
-            "data and digest do not match (last byte)");
-        transform->status = xmlSecTransformStatusFail;
-        return(0);
+    if (ret == 1) {
+        transform->status = xmlSecTransformStatusOk;
     }
-
-    /* now check the rest of the digest */
-    if((dataSize > 1) && (memcmp(ctx->hash, data, dataSize - 1) != 0)) {
-        xmlSecOtherError(XMLSEC_ERRORS_R_DATA_NOT_MATCH,
-                         xmlSecTransformGetName(transform),
-                         "data and digest do not match");
+    else {
         transform->status = xmlSecTransformStatusFail;
-        return(0);
     }
-
-    transform->status = xmlSecTransformStatusOk;
     return(0);
 }
 
@@ -414,15 +405,11 @@ xmlSecMSCngHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
                 return(-1);
             }
 
-            /* copy result to output */
-            if(transform->operation == xmlSecTransformOperationSign) {
-                /* round up */
-                xmlSecSize truncationBytes = (ctx->dgstSize + 7) / 8;
-
-                ret = xmlSecBufferAppend(out, ctx->hash, truncationBytes);
-                if(ret < 0) {
-                    xmlSecInternalError2("xmlSecBufferAppend", xmlSecTransformGetName(transform),
-                        "size=" XMLSEC_SIZE_FMT, truncationBytes);
+            /* write results if needed */
+            if (transform->operation == xmlSecTransformOperationSign) {
+                ret = xmlSecTransformHmacWriteOutput(ctx->hash, ctx->dgstSizeInBits, ctx->hashLength, out);
+                if (ret < 0) {
+                    xmlSecInternalError("xmlSecTransformHmacWriteOutput", xmlSecTransformGetName(transform));
                     return(-1);
                 }
             }
@@ -444,40 +431,12 @@ xmlSecMSCngHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
  *
  * HMAC MD5
  *
- ******************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngHmacMd5Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecMSCngHmacSize,                        /* xmlSecSize objSize */
-
-    xmlSecNameHmacMd5,                          /* const xmlChar* name; */
-    xmlSecHrefHmacMd5,                          /* const xmlChar* href; */
-    xmlSecTransformUsageSignatureMethod,        /* xmlSecTransformUsage usage; */
-
-    xmlSecMSCngHmacInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngHmacFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    xmlSecMSCngHmacNodeRead,                    /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    xmlSecMSCngHmacSetKeyReq,                   /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    xmlSecMSCngHmacSetKey,                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngHmacVerify,                      /* xmlSecTransformValidateMethod validate; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngHmacExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_HMAC_KLASS_EX(HmacMd5, xmlSecMSCngHmacNodeRead)
 
 /**
- * xmlSecMSCngTransformHmacMd5GetKlass:
- *
- * The HMAC-MD5 transform klass.
- *
- * Returns: the HMAC-MD5 transform klass.
+ * @brief The HMAC-MD5 transform klass.
+ * @return the HMAC-MD5 transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformHmacMd5GetKlass(void) {
@@ -491,40 +450,12 @@ xmlSecMSCngTransformHmacMd5GetKlass(void) {
  *
  * HMAC SHA1
  *
- ******************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngHmacSha1Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecMSCngHmacSize,                        /* xmlSecSize objSize */
-
-    xmlSecNameHmacSha1,                         /* const xmlChar* name; */
-    xmlSecHrefHmacSha1,                         /* const xmlChar* href; */
-    xmlSecTransformUsageSignatureMethod,        /* xmlSecTransformUsage usage; */
-
-    xmlSecMSCngHmacInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngHmacFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    xmlSecMSCngHmacNodeRead,                    /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    xmlSecMSCngHmacSetKeyReq,                   /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    xmlSecMSCngHmacSetKey,                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngHmacVerify,                      /* xmlSecTransformValidateMethod validate; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngHmacExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_HMAC_KLASS_EX(HmacSha1, xmlSecMSCngHmacNodeRead)
 
 /**
- * xmlSecMSCngTransformHmacSha1GetKlass:
- *
- * The HMAC-SHA1 transform klass.
- *
- * Returns: the HMAC-SHA1 transform klass.
+ * @brief The HMAC-SHA1 transform klass.
+ * @return the HMAC-SHA1 transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformHmacSha1GetKlass(void) {
@@ -538,40 +469,12 @@ xmlSecMSCngTransformHmacSha1GetKlass(void) {
  *
  * HMAC SHA256
  *
- ******************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngHmacSha256Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecMSCngHmacSize,                        /* xmlSecSize objSize */
-
-    xmlSecNameHmacSha256,                       /* const xmlChar* name; */
-    xmlSecHrefHmacSha256,                       /* const xmlChar* href; */
-    xmlSecTransformUsageSignatureMethod,        /* xmlSecTransformUsage usage; */
-
-    xmlSecMSCngHmacInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngHmacFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    xmlSecMSCngHmacNodeRead,                    /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    xmlSecMSCngHmacSetKeyReq,                   /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    xmlSecMSCngHmacSetKey,                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngHmacVerify,                      /* xmlSecTransformValidateMethod validate; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngHmacExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_HMAC_KLASS_EX(HmacSha256, xmlSecMSCngHmacNodeRead)
 
 /**
- * xmlSecMSCngTransformHmacSha256GetKlass:
- *
- * The HMAC-SHA256 transform klass.
- *
- * Returns: the HMAC-SHA256 transform klass.
+ * @brief The HMAC-SHA256 transform klass.
+ * @return the HMAC-SHA256 transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformHmacSha256GetKlass(void) {
@@ -585,40 +488,12 @@ xmlSecMSCngTransformHmacSha256GetKlass(void) {
  *
  * HMAC SHA384
  *
- ******************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngHmacSha384Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecMSCngHmacSize,                        /* xmlSecSize objSize */
-
-    xmlSecNameHmacSha384,                       /* const xmlChar* name; */
-    xmlSecHrefHmacSha384,                       /* const xmlChar* href; */
-    xmlSecTransformUsageSignatureMethod,        /* xmlSecTransformUsage usage; */
-
-    xmlSecMSCngHmacInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngHmacFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    xmlSecMSCngHmacNodeRead,                    /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    xmlSecMSCngHmacSetKeyReq,                   /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    xmlSecMSCngHmacSetKey,                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngHmacVerify,                      /* xmlSecTransformValidateMethod validate; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngHmacExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_HMAC_KLASS_EX(HmacSha384, xmlSecMSCngHmacNodeRead)
 
 /**
- * xmlSecMSCngTransformHmacSha384GetKlass:
- *
- * The HMAC-SHA384 transform klass.
- *
- * Returns: the HMAC-SHA384 transform klass.
+ * @brief The HMAC-SHA384 transform klass.
+ * @return the HMAC-SHA384 transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformHmacSha384GetKlass(void) {
@@ -632,40 +507,12 @@ xmlSecMSCngTransformHmacSha384GetKlass(void) {
  *
  * HMAC SHA512
  *
- ******************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngHmacSha512Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecMSCngHmacSize,                        /* xmlSecSize objSize */
-
-    xmlSecNameHmacSha512,                       /* const xmlChar* name; */
-    xmlSecHrefHmacSha512,                       /* const xmlChar* href; */
-    xmlSecTransformUsageSignatureMethod,        /* xmlSecTransformUsage usage; */
-
-    xmlSecMSCngHmacInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngHmacFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    xmlSecMSCngHmacNodeRead,                    /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    xmlSecMSCngHmacSetKeyReq,                   /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    xmlSecMSCngHmacSetKey,                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngHmacVerify,                      /* xmlSecTransformValidateMethod validate; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngHmacExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_HMAC_KLASS_EX(HmacSha512, xmlSecMSCngHmacNodeRead)
 
 /**
- * xmlSecMSCngTransformHmacSha512GetKlass:
- *
- * The HMAC-SHA512 transform klass.
- *
- * Returns: the HMAC-SHA512 transform klass.
+ * @brief The HMAC-SHA512 transform klass.
+ * @return the HMAC-SHA512 transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformHmacSha512GetKlass(void) {

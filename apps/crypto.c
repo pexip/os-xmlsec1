@@ -1,18 +1,19 @@
 /**
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * XMLSec library
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- *
- * See Copyright for the status of this software.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library command line utility tools.
  */
 #if defined(_MSC_VER) && _MSC_VER < 1900
 #define snprintf _snprintf
 #endif
 
-#include <stdlib.h>
 #include <string.h>
+#include <stdlib.h>
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
@@ -20,6 +21,10 @@
 #include <xmlsec/errors.h>
 
 #include "crypto.h"
+
+#ifndef UNREFERENCED_PARAMETER
+#define UNREFERENCED_PARAMETER(param)   ((void)(param))
+#endif /* UNREFERENCED_PARAMETER */
 
 int
 xmlSecAppCryptoInit(const char* config) {
@@ -79,28 +84,76 @@ xmlSecAppCryptoSimpleKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filena
     xmlSecAssert2(filename != NULL, -1);
 
 #ifndef XMLSEC_NO_X509
+
     return(xmlSecCryptoAppKeysMngrCertLoad(mngr, filename, format, type));
+
 #else /* XMLSEC_NO_X509 */
+
+    UNREFERENCED_PARAMETER(format);
+    UNREFERENCED_PARAMETER(type);
+
+    fprintf(stderr, "Error: X509 support is disabled\n");
     return(-1);
+#endif /* XMLSEC_NO_X509 */
+}
+
+
+int
+xmlSecAppCryptoSimpleKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSecKeyDataFormat format) {
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(filename != NULL, -1);
+
+#ifndef XMLSEC_NO_X509
+
+    return(xmlSecCryptoAppKeysMngrCrlLoad(mngr, filename, format));
+
+#else /* XMLSEC_NO_X509 */
+
+    UNREFERENCED_PARAMETER(format);
+    fprintf(stderr, "Error: X509 support is disabled\n");
+    return(-1);
+
+#endif /* XMLSEC_NO_X509 */
+}
+
+int
+xmlSecAppCryptoSimpleKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *filename, xmlSecKeyDataFormat format,
+    xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(filename != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+#ifndef XMLSEC_NO_X509
+
+    return(xmlSecCryptoAppKeysMngrCrlLoadAndVerify(mngr, filename, format, keyInfoCtx));
+
+#else /* XMLSEC_NO_X509 */
+
+    UNREFERENCED_PARAMETER(format);
+    fprintf(stderr, "Error: X509 support is disabled\n");
+    return(-1);
+
 #endif /* XMLSEC_NO_X509 */
 }
 
 int
 xmlSecAppCryptoSimpleKeysMngrKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
-                                             const char* files, const char* pwd,
-                                             const char* name,
-                                             xmlSecKeyDataFormat format) {
+    const char* files, const char* pwd, const char* name,
+    xmlSecKeyDataType type, xmlSecKeyDataFormat format,
+    xmlSecKeyInfoCtxPtr keyInfoCtx, int verifyKey
+) {
+    const char* cert_file;
     xmlSecKeyPtr key;
     int ret;
 
     xmlSecAssert2(mngr != NULL, -1);
     xmlSecAssert2(files != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
 
     /* first is the key file */
-    key = xmlSecCryptoAppKeyLoad(files, format, pwd,
-                xmlSecCryptoAppGetDefaultPwdCallback(), (void*)files);
+    key = xmlSecCryptoAppKeyLoadEx(files, type, format, pwd, xmlSecCryptoAppGetDefaultPwdCallback(), (void*)files);
     if(key == NULL) {
-        fprintf(stderr, "Error: xmlSecCryptoAppKeyLoad failed: file=%s\n",
+        fprintf(stderr, "Error: xmlSecCryptoAppKeyLoadEx failed: file=%s\n",
                 xmlSecErrorsSafeString(files));
         return(-1);
     }
@@ -116,22 +169,39 @@ xmlSecAppCryptoSimpleKeysMngrKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
     }
 
 #ifndef XMLSEC_NO_X509
-    for(files += strlen(files) + 1; (files[0] != '\0'); files += strlen(files) + 1) {
-        ret = xmlSecCryptoAppKeyCertLoad(key, files, format);
+    for(cert_file = files + strlen(files) + 1; (cert_file[0] != '\0'); cert_file += strlen(cert_file) + 1) {
+        ret = xmlSecCryptoAppKeyCertLoad(key, cert_file, format);
         if(ret < 0) {
             fprintf(stderr, "Error: xmlSecCryptoAppKeyCertLoad failed: file=%s\n",
-                    xmlSecErrorsSafeString(files));
+                    xmlSecErrorsSafeString(cert_file));
             xmlSecKeyDestroy(key);
             return(-1);
         }
     }
 #else /* XMLSEC_NO_X509 */
-    files += strlen(files) + 1;
-    if(files[0] != '\0') {
+    cert_file = files + strlen(files) + 1;
+    if(cert_file[0] != '\0') {
         fprintf(stderr, "Error: X509 support is disabled\n");
+        xmlSecKeyDestroy(key);
         return(-1);
     }
 #endif /* XMLSEC_NO_X509 */
+
+
+    if(verifyKey != 0) {
+        ret = xmlSecCryptoAppDefaultKeysMngrVerifyKey(mngr, key, keyInfoCtx);
+        if(ret < 0) {
+            fprintf(stderr, "Error: xmlSecCryptoAppDefaultKeysMngrVerifyKey failed: filename='%s'\n",
+            xmlSecErrorsSafeString(files));
+            xmlSecKeyDestroy(key);
+            return(-1);
+        } else if(ret != 1) {
+            fprintf(stderr, "Error: key cannot be verified: filename='%s'\n",
+            xmlSecErrorsSafeString(files));
+            xmlSecKeyDestroy(key);
+            return(-1);
+        }
+    }
 
     ret = xmlSecCryptoAppDefaultKeysMngrAdoptKey(mngr, key);
     if(ret < 0) {
@@ -145,24 +215,24 @@ xmlSecAppCryptoSimpleKeysMngrKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
 
 int
 xmlSecAppCryptoSimpleKeysMngrEngineKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
-                                             const char* engineAndKeyId,
-                                             const char* certFiles,
-                                             const char* pwd,
-                                             const char* name,
-                                             xmlSecKeyDataFormat keyFormat,
-                                             xmlSecKeyDataFormat certFormat) {
+    const char* engineAndKeyId, const char* certFiles,
+    const char* pwd, const char* name,
+    xmlSecKeyDataType type, xmlSecKeyDataFormat keyFormat, xmlSecKeyDataFormat certFormat,
+    xmlSecKeyInfoCtxPtr keyInfoCtx, int verifyKey
+) {
     xmlSecKeyPtr key;
     int ret;
 
     xmlSecAssert2(mngr != NULL, -1);
     xmlSecAssert2(engineAndKeyId != NULL, -1);
     xmlSecAssert2(certFiles != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
 
     /* load key */
-    key = xmlSecCryptoAppKeyLoad(engineAndKeyId, keyFormat, pwd,
-                xmlSecCryptoAppGetDefaultPwdCallback(), (void*)engineAndKeyId);
+    key = xmlSecCryptoAppKeyLoadEx(engineAndKeyId, type, keyFormat, pwd,
+        xmlSecCryptoAppGetDefaultPwdCallback(), (void*)engineAndKeyId);
     if(key == NULL) {
-        fprintf(stderr, "Error: xmlSecCryptoAppKeyLoad failed: file=%s\n",
+        fprintf(stderr, "Error: xmlSecCryptoAppKeyLoadEx failed: engineAndKeyId=%s\n",
                 xmlSecErrorsSafeString(engineAndKeyId));
         return(-1);
     }
@@ -189,12 +259,29 @@ xmlSecAppCryptoSimpleKeysMngrEngineKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
         }
     }
 #else /* XMLSEC_NO_X509 */
+    UNREFERENCED_PARAMETER(certFormat);
+
     if(certFiles[0] != '\0') {
         fprintf(stderr, "Error: X509 support is disabled\n");
         xmlSecKeyDestroy(key);
         return(-1);
     }
 #endif /* XMLSEC_NO_X509 */
+
+    if(verifyKey != 0) {
+        ret = xmlSecCryptoAppDefaultKeysMngrVerifyKey(mngr, key, keyInfoCtx);
+        if(ret < 0) {
+            fprintf(stderr, "Error: xmlSecCryptoAppDefaultKeysMngrVerifyKey failed: engineAndKeyId='%s'\n",
+            xmlSecErrorsSafeString(engineAndKeyId));
+            xmlSecKeyDestroy(key);
+            return(-1);
+        } else if(ret != 1) {
+            fprintf(stderr, "Error: key cannot be verified: engineAndKeyId='%s'\n",
+            xmlSecErrorsSafeString(engineAndKeyId));
+            xmlSecKeyDestroy(key);
+            return(-1);
+        }
+    }
 
     /* add key to KM */
     ret = xmlSecCryptoAppDefaultKeysMngrAdoptKey(mngr, key);
@@ -208,18 +295,21 @@ xmlSecAppCryptoSimpleKeysMngrEngineKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
 }
 
 int
-xmlSecAppCryptoSimpleKeysMngrPkcs12KeyLoad(xmlSecKeysMngrPtr mngr, const char *filename, const char* pwd, const char *name) {
+xmlSecAppCryptoSimpleKeysMngrPkcs12KeyLoad(xmlSecKeysMngrPtr mngr, const char *filename, const char* pwd,
+    const char *name, xmlSecKeyInfoCtxPtr keyInfoCtx, int verifyKey
+) {
+#ifndef XMLSEC_NO_X509
     xmlSecKeyPtr key;
     int ret;
 
     xmlSecAssert2(mngr != NULL, -1);
     xmlSecAssert2(filename != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
 
-#ifndef XMLSEC_NO_X509
-    key = xmlSecCryptoAppKeyLoad(filename, xmlSecKeyDataFormatPkcs12, pwd,
+    key = xmlSecCryptoAppKeyLoadEx(filename, xmlSecKeyDataTypePrivate, xmlSecKeyDataFormatPkcs12, pwd,
                     xmlSecCryptoAppGetDefaultPwdCallback(), (void*)filename);
     if(key == NULL) {
-        fprintf(stderr, "Error: xmlSecCryptoAppKeyLoad failed: filename=%s\n",
+        fprintf(stderr, "Error: xmlSecCryptoAppKeyLoadEx failed: filename='%s'\n",
                 xmlSecErrorsSafeString(filename));
         return(-1);
     }
@@ -227,8 +317,23 @@ xmlSecAppCryptoSimpleKeysMngrPkcs12KeyLoad(xmlSecKeysMngrPtr mngr, const char *f
     if(name != NULL) {
         ret = xmlSecKeySetName(key, BAD_CAST name);
         if(ret < 0) {
-            fprintf(stderr, "Error: xmlSecKeySetName failed: name=%s\n",
+            fprintf(stderr, "Error: xmlSecKeySetName failed: name='%s'\n",
                     xmlSecErrorsSafeString(name));
+            xmlSecKeyDestroy(key);
+            return(-1);
+        }
+    }
+
+    if(verifyKey != 0) {
+        ret = xmlSecCryptoAppDefaultKeysMngrVerifyKey(mngr, key, keyInfoCtx);
+        if(ret < 0) {
+            fprintf(stderr, "Error: xmlSecCryptoAppDefaultKeysMngrVerifyKey failed: filename='%s'\n",
+            xmlSecErrorsSafeString(filename));
+            xmlSecKeyDestroy(key);
+            return(-1);
+        } else if(ret != 1) {
+            fprintf(stderr, "Error: key cannot be verified: filename='%s'\n",
+            xmlSecErrorsSafeString(filename));
             xmlSecKeyDestroy(key);
             return(-1);
         }
@@ -243,6 +348,14 @@ xmlSecAppCryptoSimpleKeysMngrPkcs12KeyLoad(xmlSecKeysMngrPtr mngr, const char *f
 
     return(0);
 #else /* XMLSEC_NO_X509 */
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(filename != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    UNREFERENCED_PARAMETER(pwd);
+    UNREFERENCED_PARAMETER(name);
+    UNREFERENCED_PARAMETER(verifyKey);
+
     fprintf(stderr, "Error: X509 support is disabled\n");
     return(-1);
 #endif /* XMLSEC_NO_X509 */
@@ -259,8 +372,7 @@ xmlSecAppCryptoSimpleKeysMngrBinaryKeyLoad(xmlSecKeysMngrPtr mngr, const char* k
     xmlSecAssert2(filename != NULL, -1);
 
     /* find requested data */
-    dataId = xmlSecKeyDataIdListFindByName(xmlSecKeyDataIdsGet(), BAD_CAST keyKlass,
-                                           xmlSecKeyDataUsageAny);
+    dataId = xmlSecKeyDataIdListFindByName(xmlSecKeyDataIdsGet(), BAD_CAST keyKlass, xmlSecKeyDataUsageReadFromFile);
     if(dataId == xmlSecKeyDataIdUnknown) {
         fprintf(stderr, "Error: xmlSecKeyDataIdListFindByName failed keyKlass=%s\n",
                 xmlSecErrorsSafeString(keyKlass));

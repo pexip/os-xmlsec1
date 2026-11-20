@@ -1,21 +1,16 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2005-2006 Cryptocom LTD (http://www.cryptocom.ru).
  */
 /**
- * SECTION:crypto
- * @Short_description: Crypto transforms implementation for Microsoft Crypto API.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_mscrypto_crypto
+ * @brief Crypto transforms implementation for Microsoft Crypto API.
  */
-
 #include "globals.h"
 
 #include <string.h>
@@ -47,11 +42,8 @@
 static xmlSecCryptoDLFunctionsPtr gXmlSecMSCryptoFunctions = NULL;
 
 /**
- * xmlSecCryptoGetFunctions_mscrypto:
- *
- * Gets MSCrypto specific functions table.
- *
- * Returns: xmlsec-mscrypto functions table.
+ * @brief Gets MSCrypto specific functions table.
+ * @return xmlsec-mscrypto functions table.
  */
 xmlSecCryptoDLFunctionsPtr
 xmlSecCryptoGetFunctions_mscrypto(void) {
@@ -64,20 +56,20 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
     memset(&functions, 0, sizeof(functions));
     gXmlSecMSCryptoFunctions = &functions;
 
-    /********************************************************************
+    /******************************************************************************
      *
      * Crypto Init/shutdown
      *
-     ********************************************************************/
+      *****************************************************************************/
     gXmlSecMSCryptoFunctions->cryptoInit                        = xmlSecMSCryptoInit;
     gXmlSecMSCryptoFunctions->cryptoShutdown                    = xmlSecMSCryptoShutdown;
     gXmlSecMSCryptoFunctions->cryptoKeysMngrInit                = xmlSecMSCryptoKeysMngrInit;
 
-    /********************************************************************
+    /******************************************************************************
      *
      * Key data ids
      *
-     ********************************************************************/
+      *****************************************************************************/
 #ifndef XMLSEC_NO_DES
     gXmlSecMSCryptoFunctions->keyDataDesGetKlass                = xmlSecMSCryptoKeyDataDesGetKlass;
 #endif /* XMLSEC_NO_DES */
@@ -112,22 +104,22 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
     gXmlSecMSCryptoFunctions->keyDataRawX509CertGetKlass        = xmlSecMSCryptoKeyDataRawX509CertGetKlass;
 #endif /* XMLSEC_NO_X509 */
 
-    /********************************************************************
+    /******************************************************************************
      *
      * Key data store ids
      *
-     ********************************************************************/
+      *****************************************************************************/
 #ifndef XMLSEC_NO_X509
     gXmlSecMSCryptoFunctions->x509StoreGetKlass                 = xmlSecMSCryptoX509StoreGetKlass;
 #endif /* XMLSEC_NO_X509 */
 
-    /********************************************************************
+    /******************************************************************************
      *
      * Crypto transforms ids
      *
-     ********************************************************************/
+      *****************************************************************************/
 
-    /******************************* AES ********************************/
+    /* AES */
 #ifndef XMLSEC_NO_AES
     gXmlSecMSCryptoFunctions->transformAes128CbcGetKlass        = xmlSecMSCryptoTransformAes128CbcGetKlass;
     gXmlSecMSCryptoFunctions->transformAes192CbcGetKlass        = xmlSecMSCryptoTransformAes192CbcGetKlass;
@@ -137,18 +129,18 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
     gXmlSecMSCryptoFunctions->transformKWAes256GetKlass         = xmlSecMSCryptoTransformKWAes256GetKlass;
 #endif /* XMLSEC_NO_AES */
 
-    /******************************* DES ********************************/
+    /* DES */
 #ifndef XMLSEC_NO_DES
     gXmlSecMSCryptoFunctions->transformDes3CbcGetKlass          = xmlSecMSCryptoTransformDes3CbcGetKlass;
     gXmlSecMSCryptoFunctions->transformKWDes3GetKlass           = xmlSecMSCryptoTransformKWDes3GetKlass;
 #endif /* XMLSEC_NO_DES */
 
-    /******************************* DSA ********************************/
+    /* DSA */
 #ifndef XMLSEC_NO_DSA
     gXmlSecMSCryptoFunctions->transformDsaSha1GetKlass          = xmlSecMSCryptoTransformDsaSha1GetKlass;
 #endif /* XMLSEC_NO_DSA */
 
-    /******************************* GOST ********************************/
+    /* GOST */
 #ifndef XMLSEC_NO_GOST
     gXmlSecMSCryptoFunctions->transformGost2001GostR3411_94GetKlass             = xmlSecMSCryptoTransformGost2001GostR3411_94GetKlass;
 #endif /* XMLSEC_NO_GOST */
@@ -165,7 +157,7 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
     gXmlSecMSCryptoFunctions->transformGostR3411_94GetKlass             = xmlSecMSCryptoTransformGostR3411_94GetKlass;
 #endif /* XMLSEC_NO_GOST */
 
-    /******************************* HMAC ********************************/
+    /* HMAC */
 #ifndef XMLSEC_NO_HMAC
 
 #ifndef XMLSEC_NO_MD5
@@ -190,12 +182,12 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
 
 #endif /* XMLSEC_NO_HMAC */
 
-    /******************************* MD5 ********************************/
+    /* MD5 */
 #ifndef XMLSEC_NO_MD5
     gXmlSecMSCryptoFunctions->transformMd5GetKlass             = xmlSecMSCryptoTransformMd5GetKlass;
 #endif /* XMLSEC_NO_MD5 */
 
-    /******************************* RSA ********************************/
+    /* RSA */
 #ifndef XMLSEC_NO_RSA
 
 #ifndef XMLSEC_NO_MD5
@@ -218,11 +210,17 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
     gXmlSecMSCryptoFunctions->transformRsaSha512GetKlass       = xmlSecMSCryptoTransformRsaSha512GetKlass;
 #endif /* XMLSEC_NO_SHA512 */
 
+#ifndef XMLSEC_NO_RSA_PKCS15
     gXmlSecMSCryptoFunctions->transformRsaPkcs1GetKlass         = xmlSecMSCryptoTransformRsaPkcs1GetKlass;
+#endif /* XMLSEC_NO_RSA_PKCS15 */
+
+#ifndef XMLSEC_NO_RSA_OAEP
     gXmlSecMSCryptoFunctions->transformRsaOaepGetKlass          = xmlSecMSCryptoTransformRsaOaepGetKlass;
+#endif /* XMLSEC_NO_RSA_OAEP */
+
 #endif /* XMLSEC_NO_RSA */
 
-    /******************************* SHA ********************************/
+    /* SHA */
 #ifndef XMLSEC_NO_SHA1
     gXmlSecMSCryptoFunctions->transformSha1GetKlass             = xmlSecMSCryptoTransformSha1GetKlass;
 #endif /* XMLSEC_NO_SHA1 */
@@ -236,26 +234,30 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
     gXmlSecMSCryptoFunctions->transformSha512GetKlass          = xmlSecMSCryptoTransformSha512GetKlass;
 #endif /* XMLSEC_NO_SHA512 */
 
-    /********************************************************************
+    /******************************************************************************
      *
-     * High level routines form xmlsec command line utility
+     * High-level routines for the xmlsec command-line utility
      *
-     ********************************************************************/
+      *****************************************************************************/
     gXmlSecMSCryptoFunctions->cryptoAppInit                     = xmlSecMSCryptoAppInit;
     gXmlSecMSCryptoFunctions->cryptoAppShutdown                 = xmlSecMSCryptoAppShutdown;
     gXmlSecMSCryptoFunctions->cryptoAppDefaultKeysMngrInit      = xmlSecMSCryptoAppDefaultKeysMngrInit;
     gXmlSecMSCryptoFunctions->cryptoAppDefaultKeysMngrAdoptKey  = xmlSecMSCryptoAppDefaultKeysMngrAdoptKey;
+    gXmlSecMSCryptoFunctions->cryptoAppDefaultKeysMngrVerifyKey = xmlSecMSCryptoAppDefaultKeysMngrVerifyKey;
     gXmlSecMSCryptoFunctions->cryptoAppDefaultKeysMngrLoad      = xmlSecMSCryptoAppDefaultKeysMngrLoad;
     gXmlSecMSCryptoFunctions->cryptoAppDefaultKeysMngrSave      = xmlSecMSCryptoAppDefaultKeysMngrSave;
 #ifndef XMLSEC_NO_X509
     gXmlSecMSCryptoFunctions->cryptoAppKeysMngrCertLoad         = xmlSecMSCryptoAppKeysMngrCertLoad;
     gXmlSecMSCryptoFunctions->cryptoAppKeysMngrCertLoadMemory   = xmlSecMSCryptoAppKeysMngrCertLoadMemory;
+    gXmlSecMSCryptoFunctions->cryptoAppKeysMngrCrlLoad          = xmlSecMSCryptoAppKeysMngrCrlLoad;
+    gXmlSecMSCryptoFunctions->cryptoAppKeysMngrCrlLoadAndVerify = xmlSecMSCryptoAppKeysMngrCrlLoadAndVerify;
+    gXmlSecMSCryptoFunctions->cryptoAppKeysMngrCrlLoadMemory    = xmlSecMSCryptoAppKeysMngrCrlLoadMemory;
     gXmlSecMSCryptoFunctions->cryptoAppPkcs12Load               = xmlSecMSCryptoAppPkcs12Load;
     gXmlSecMSCryptoFunctions->cryptoAppPkcs12LoadMemory         = xmlSecMSCryptoAppPkcs12LoadMemory;
     gXmlSecMSCryptoFunctions->cryptoAppKeyCertLoad              = xmlSecMSCryptoAppKeyCertLoad;
     gXmlSecMSCryptoFunctions->cryptoAppKeyCertLoadMemory        = xmlSecMSCryptoAppKeyCertLoadMemory;
 #endif /* XMLSEC_NO_X509 */
-    gXmlSecMSCryptoFunctions->cryptoAppKeyLoad                  = xmlSecMSCryptoAppKeyLoad;
+    gXmlSecMSCryptoFunctions->cryptoAppKeyLoadEx                = xmlSecMSCryptoAppKeyLoadEx;
     gXmlSecMSCryptoFunctions->cryptoAppKeyLoadMemory            = xmlSecMSCryptoAppKeyLoadMemory;
     gXmlSecMSCryptoFunctions->cryptoAppDefaultPwdCallback       = (void*)xmlSecMSCryptoAppGetDefaultPwdCallback();
 
@@ -263,11 +265,9 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
 }
 
 /**
- * xmlSecMSCryptoInit:
- *
- * XMLSec library specific crypto engine initialization.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Initializes the MSCrypto crypto engine.
+ * @details XMLSec library specific crypto engine initialization.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoInit (void)  {
@@ -278,7 +278,7 @@ xmlSecMSCryptoInit (void)  {
     }
 
     /* set default errors callback for xmlsec to us */
-    xmlSecErrorsSetCallback(xmlSecMSCryptoErrorsDefaultCallback);
+    xmlSecErrorsSetSystemCallback(xmlSecMSCryptoErrorsDefaultCallback);
 
     /* register our klasses */
     if(xmlSecCryptoDLFunctionsRegisterKeyDataAndTransforms(xmlSecCryptoGetFunctions_mscrypto()) < 0) {
@@ -289,25 +289,23 @@ xmlSecMSCryptoInit (void)  {
 }
 
 /**
- * xmlSecMSCryptoShutdown:
- *
- * XMLSec library specific crypto engine shutdown.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief XMLSec library specific crypto engine shutdown.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoShutdown(void) {
-    /* TODO: if necessary, do additional shutdown here */
+    /* remove callback */
+    xmlSecErrorsSetSystemCallback(xmlSecErrorsDefaultCallback);
+
+    /* if necessary, do additional shutdown here */
     return(0);
 }
 
 /**
- * xmlSecMSCryptoKeysMngrInit:
- * @mngr:               the pointer to keys manager.
- *
- * Adds MSCrypto specific key data stores in keys manager.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Adds MSCrypto specific key data stores.
+ * @details Adds MSCrypto specific key data stores in keys manager.
+ * @param mngr the pointer to keys manager.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoKeysMngrInit(xmlSecKeysMngrPtr mngr) {
@@ -345,14 +343,11 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Random[] = {
 };
 
 /**
- * xmlSecMSCryptoGenerateRandom:
- * @buffer:             the destination buffer.
- * @size:               the numer of bytes to generate.
- *
- * Generates @size random bytes and puts result in @buffer
- * (not implemented yet).
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Generates @p size random bytes into @p buffer.
+ * @details Generates @p size random bytes and puts result in @p buffer.
+ * @param buffer the destination buffer.
+ * @param size the numer of bytes to generate.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoGenerateRandom(xmlSecBufferPtr buffer, xmlSecSize size) {
@@ -393,12 +388,11 @@ done:
 }
 
 /**
- * xmlSecMSCryptoGetErrorMessage:
- * @dwError:            the error code.
- * @out:                the output buffer.
- * $outSize:            the output buffer size.
+ * @brief Returns the system error message for the give error code.
+ * @param dwError the error code.
+ * @param out the output buffer.
+ * @param outLen the output buffer size.
  *
- * Returns the system error message for the give error code.
  */
 void
 xmlSecMSCryptoGetErrorMessage(DWORD dwError, xmlChar * out, int outLen) {
@@ -453,16 +447,15 @@ done:
 
 
 /**
- * xmlSecMSCryptoErrorsDefaultCallback:
- * @file:               the error location file name (__FILE__ macro).
- * @line:               the error location line number (__LINE__ macro).
- * @func:               the error location function name (__FUNCTION__ macro).
- * @errorObject:        the error specific error object
- * @errorSubject:       the error specific error subject.
- * @reason:             the error code.
- * @msg:                the additional error message.
+ * @brief The default errors reporting callback function. Just a pass through to the default callback.
+ * @param file the error location file name (__FILE__ macro).
+ * @param line the error location line number (__LINE__ macro).
+ * @param func the error location function name (__FUNCTION__ macro).
+ * @param errorObject the error specific error object
+ * @param errorSubject the error specific error subject.
+ * @param reason the error code.
+ * @param msg the additional error message.
  *
- * The default errors reporting callback function. Just a pass through to the default callback.
  */
 void
 xmlSecMSCryptoErrorsDefaultCallback(const char* file, int line, const char* func,
@@ -471,112 +464,18 @@ xmlSecMSCryptoErrorsDefaultCallback(const char* file, int line, const char* func
     xmlSecErrorsDefaultCallback(file, line, func, errorObject, errorSubject, reason, msg);
 }
 
-/**
- * xmlSecMSCryptoConvertUtf8ToUnicode:
- * @str:         the string to convert.
- *
- * Converts input string from UTF8 to Unicode.
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-LPWSTR
-xmlSecMSCryptoConvertUtf8ToUnicode(const xmlChar* str) {
-    return(xmlSecWin32ConvertUtf8ToUnicode(str));
-}
-
-/**
- * xmlSecMSCryptoConvertUnicodeToUtf8:
- * @str:         the string to convert.
- *
- * Converts input string from Unicode to UTF8.
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-xmlChar*
-xmlSecMSCryptoConvertUnicodeToUtf8(LPCWSTR str) {
-    return(xmlSecWin32ConvertUnicodeToUtf8(str));
-}
-
-/**
- * xmlSecMSCryptoConvertLocaleToUnicode:
- * @str:         the string to convert.
- *
- * Converts input string from current system locale to Unicode.
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-LPWSTR
-xmlSecMSCryptoConvertLocaleToUnicode(const char* str) {
-    return(xmlSecWin32ConvertLocaleToUnicode(str));
-}
-
-/**
- * xmlSecMSCryptoConvertLocaleToUtf8:
- * @str:         the string to convert.
- *
- * Converts input string from locale to UTF8.
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-xmlChar*
-xmlSecMSCryptoConvertLocaleToUtf8(const char * str) {
-    return(xmlSecWin32ConvertLocaleToUtf8(str));
-}
-
-/**
- * xmlSecMSCryptoConvertUtf8ToLocale:
- * @str:         the string to convert.
- *
- * Converts input string from UTF8 to locale.
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-char *
-xmlSecMSCryptoConvertUtf8ToLocale(const xmlChar* str) {
-    return(xmlSecWin32ConvertUtf8ToLocale(str));
-}
-
-/**
- * xmlSecMSCryptoConvertTstrToUtf8:
- * @str:         the string to convert.
- *
- * Converts input string from TSTR (locale or Unicode) to UTF8.
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-xmlChar*
-xmlSecMSCryptoConvertTstrToUtf8(LPCTSTR str) {
-    return(xmlSecWin32ConvertTstrToUtf8(str));
-}
-
-/**
- * xmlSecMSCryptoConvertUtf8ToTstr:
- * @str:         the string to convert.
- *
- * Converts input string from UTF8 to TSTR (locale or Unicode).
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-LPTSTR
-xmlSecMSCryptoConvertUtf8ToTstr(const xmlChar*  str) {
-    return(xmlSecWin32ConvertUtf8ToTstr(str));
-}
-
-/********************************************************************
+/******************************************************************************
  *
  * Crypto Providers
  *
- ********************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecMSCryptoFindProvider:
- * @providers:           the pointer to list of providers, last provider should have NULL for name.
- * @pszContainer:        the container name for CryptAcquireContext call
- * @dwFlags:             the flags for CryptAcquireContext call
- * @bUseXmlSecContainer: the flag to indicate whether we should try to use XmlSec container if default fails
- *
- * Finds the first provider from the list
- *
- * Returns: provider handle on success or NULL for error.
+ * @brief Finds the first provider from the list
+ * @param providers the pointer to list of providers, last provider should have NULL for name.
+ * @param pszContainer the container name for CryptAcquireContext call
+ * @param dwFlags the flags for CryptAcquireContext call
+ * @param bUseXmlSecContainer the flag to indicate whether we should try to use XmlSec container if default fails
+ * @return provider handle on success or NULL for error.
  */
 HCRYPTPROV
 xmlSecMSCryptoFindProvider(const xmlSecMSCryptoProviderInfo * providers,
@@ -631,7 +530,7 @@ xmlSecMSCryptoFindProvider(const xmlSecMSCryptoProviderInfo * providers,
                             providers[ii].providerType,
                             CRYPT_NEWKEYSET | dwFlags);
                 if((ret == TRUE) && (res != 0)) {
-                    /* ALEKSEY TODO - NEED TO DELETE ALL THE TEMP CONTEXTS ON SHUTDOWN
+                    /* TODO - NEED TO DELETE ALL THE TEMP CONTEXTS ON SHUTDOWN
 
                         CryptAcquireContext(&tmp, XMLSEC_CONTAINER_NAME,
                             providers[ii].providerName,
@@ -654,11 +553,11 @@ xmlSecMSCryptoFindProvider(const xmlSecMSCryptoProviderInfo * providers,
 }
 
 
-/********************************************************************
+/******************************************************************************
  *
  * Utils
  *
- ********************************************************************/
+  *****************************************************************************/
 int
 ConvertEndian(const xmlSecByte * src, xmlSecByte * dst, xmlSecSize size) {
     xmlSecByte * p;
@@ -689,5 +588,3 @@ ConvertEndianInPlace(xmlSecByte * buf, xmlSecSize size) {
     }
     return (0);
 }
-
-

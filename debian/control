@@ -7,20 +7,20 @@ Uploaders:
  Rene Engelhard <rene@debian.org>,
 Build-Depends:
  dpkg-dev (>= 1.22.5),
- debhelper (>= 11),
+ debhelper-compat (= 11),
  help2man,
- libgcrypt20-dev,
- libgnutls28-dev,
- libnss3-dev (>= 2:3.72-2),
+ libgnutls28-dev (>= 3.8.3),
+ libnss3-dev (>= 2:3.91),
  libssl-dev,
  libxml2-dev,
  libxslt1-dev,
  pkg-config,
 Build-Depends-Indep:
- gtk-doc-tools,
+ doxygen,
+ pandoc,
+ python3,
  man2html-base,
  xsltproc,
-Build-Conflicts: libnspr4-dev (<< 2:4.32-3)
 Standards-Version: 4.1.4
 Homepage: https://www.aleksey.com/xmlsec/
 Vcs-Browser: https://salsa.debian.org/xml-sgml-team/xmlsec1
@@ -31,16 +31,14 @@ Section: libdevel
 Architecture: any
 Depends:
  libc6-dev,
- libgcrypt20-dev,
- libgnutls28-dev,
- libnss3-dev,
+ libgnutls28-dev (>= 3.8.3),
+ libnss3-dev (>= 2:3.91),
  libssl-dev,
  libxml2-dev,
- libxmlsec1t64 (= ${binary:Version}),
- libxmlsec1t64-gcrypt (= ${binary:Version}),
- libxmlsec1t64-gnutls (= ${binary:Version}),
- libxmlsec1t64-nss (= ${binary:Version}),
- libxmlsec1t64-openssl (= ${binary:Version}),
+ libxmlsec1-10312 (= ${binary:Version}),
+ libxmlsec1-gnutls10312 (= ${binary:Version}),
+ libxmlsec1-nss10312 (= ${binary:Version}),
+ libxmlsec1-openssl10312 (= ${binary:Version}),
  libxslt1-dev,
  ${misc:Depends},
 Description: Development files for the XML security library
@@ -52,16 +50,16 @@ Description: Development files for the XML security library
  This package provides development files including documentation, examples,
  headers, static libraries, and configuration support.
 
-Package: libxmlsec1t64
+Package: libxmlsec1-10312
 Section: libs
 Architecture: any
 Depends:
  ${misc:Depends},
  ${shlibs:Depends},
 Multi-Arch: same
-Replaces: libxmlsec1
-Breaks: libxmlsec1 (<< ${source:Version})
-Provides: ${t64:Provides}
+Conflicts: libxmlsec1, libxmlsec1t64
+Replaces: libxmlsec1, libxmlsec1t64
+Breaks: libxmlsec1 (<< ${source:Version}), libxmlsec1t64 (<< ${source:Version})
 Description: XML security library
  The XML Security Library implements standards related to secure handling
  of XML data.
@@ -70,17 +68,16 @@ Description: XML security library
  Specifically, it provides all XML security library functionality
  except for the cryptography engine.
 
-Package: libxmlsec1t64-openssl
+Package: libxmlsec1-openssl10312
 Section: libs
 Architecture: any
 Depends:
  ${misc:Depends},
  ${shlibs:Depends},
 Multi-Arch: same
-Replaces: libxmlsec1-openssl
-Breaks: libxmlsec1-openssl (<< ${source:Version})
-Provides: ${t64:Provides}
-X-Time64-Compat: libxmlsec1-openssl
+Conflicts: libxmlsec1-openssl, libxmlsec1t64-openssl
+Replaces: libxmlsec1-openssl, libxmlsec1t64-openssl
+Breaks: libxmlsec1-openssl (<< ${source:Version}), libxmlsec1t64-openssl (<< ${source:Version})
 Description: Openssl engine for the XML security library
  The XML Security Library implements standards related to secure handling
  of XML data.
@@ -89,17 +86,16 @@ Description: Openssl engine for the XML security library
  Specifically, it provides the openssl implementation of the XML security
  library cryptography functions.
 
-Package: libxmlsec1t64-gnutls
+Package: libxmlsec1-gnutls10312
 Section: libs
 Architecture: any
 Depends:
  ${misc:Depends},
  ${shlibs:Depends},
 Multi-Arch: same
-Replaces: libxmlsec1-gnutls
-Breaks: libxmlsec1-gnutls (<< ${source:Version})
-Provides: ${t64:Provides}
-X-Time64-Compat: libxmlsec1-gnutls
+Conflicts: libxmlsec1-gnutls, libxmlsec1t64-gnutls
+Replaces: libxmlsec1-gnutls, libxmlsec1t64-gnutls
+Breaks: libxmlsec1-gnutls (<< ${source:Version}), libxmlsec1t64-gnutls (<< ${source:Version}),
 Description: Gnutls engine for the XML security library
  The XML Security Library implements standards related to secure handling
  of XML data.
@@ -108,42 +104,22 @@ Description: Gnutls engine for the XML security library
  Specifically, it provides the gnutls implementation of the XML security
  library cryptography functions.
 
-Package: libxmlsec1t64-nss
+Package: libxmlsec1-nss10312
 Section: libs
 Architecture: any
 Depends:
  ${misc:Depends},
  ${shlibs:Depends},
 Multi-Arch: same
-Replaces: libxmlsec1-nss
-Breaks: libxmlsec1-nss (<< ${source:Version})
-Provides: ${t64:Provides}
-X-Time64-Compat: libxmlsec1-nss
+Conflicts: libxmlsec1-nss, libxmlsec1t64-nss
+Replaces: libxmlsec1-nss, libxmlsec1t64-nss
+Breaks: libxmlsec1-nss (<< ${source:Version}), libxmlsec1t64-nss (<< ${source:Version})
 Description: Nss engine for the XML security library
  The XML Security Library implements standards related to secure handling
  of XML data.
  .
  This package provides dynamic libraries for use by applications.
  Specifically, it provides the nss implementation of the XML security
- library cryptography functions.
-
-Package: libxmlsec1t64-gcrypt
-Section: libs
-Architecture: any
-Depends:
- ${misc:Depends},
- ${shlibs:Depends},
-Multi-Arch: same
-Replaces: libxmlsec1-gcrypt
-Breaks: libxmlsec1-gcrypt (<< ${source:Version})
-Provides: ${t64:Provides}
-X-Time64-Compat: libxmlsec1-gcrypt
-Description: Gcrypt engine for the XML security library
- The XML Security Library implements standards related to secure handling
- of XML data.
- .
- This package provides dynamic libraries for use by applications.
- Specifically, it provides the gcrypt implementation of the XML security
  library cryptography functions.
 
 Package: xmlsec1

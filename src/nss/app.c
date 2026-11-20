@@ -1,29 +1,26 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2003 America Online, Inc.  All rights reserved.
  */
 /**
- * SECTION:app
- * @Short_description: Application support functions for NSS.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_nss_app
+ * @brief Application support functions for NSS.
+ * @details Common functions for the xmlsec1 command-line utility for NSS.
  */
-
 #include "globals.h"
 
 #include <string.h>
 
 #include <nspr.h>
 #include <nss.h>
-#include <pk11pub.h>
 #include <cert.h>
+#include <certdb.h>
 #include <keyhi.h>
+#include <pk11pub.h>
 #include <pkcs12.h>
 #include <p12plcy.h>
 /*
@@ -34,6 +31,7 @@
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
+#include <xmlsec/private.h>
 
 #include <xmlsec/nss/app.h>
 #include <xmlsec/nss/crypto.h>
@@ -42,13 +40,8 @@
 #include <xmlsec/nss/keysstore.h>
 
 #include "../cast_helpers.h"
+#include "private.h"
 
-/* workaround - NSS exports this but doesn't declare it */
-extern CERTCertificate * __CERT_NewTempCertificate              (CERTCertDBHandle *handle,
-                                                                 SECItem *derCert,
-                                                                 char *nickname,
-                                                                 PRBool isperm,
-                                                                 PRBool copyDER);
 static int xmlSecNssAppCreateSECItem                            (SECItem *contents,
                                                                  const xmlSecByte* data,
                                                                  xmlSecSize dataSize);
@@ -61,20 +54,23 @@ static PRBool xmlSecNssAppAscii2UCS2Conv                        (PRBool toUnicod
                                                                  unsigned int   maxOutBufLen,
                                                                  unsigned int  *outBufLen,
                                                                  PRBool         swapBytes);
+static xmlSecKeyPtr     xmlSecNssAppDerKeyLoadSECItem           (SECItem* secItem);
+
+
+#ifndef XMLSEC_NO_X509
 static SECItem *xmlSecNssAppNicknameCollisionCallback           (SECItem *old_nick,
                                                                  PRBool *cancel,
                                                                  void *wincx);
-static xmlSecKeyPtr     xmlSecNssAppDerKeyLoadSECItem           (SECItem* secItem);
+#endif /* XMLSEC_NO_X509 */
 
 /**
- * xmlSecNssAppInit:
- * @config:             the path to NSS database files.
+ * @brief Initializes the NSS crypto engine.
+ * @details General crypto engine initialization. This function is used
+ * by the XMLSec command-line utility and is called before the
+ * #xmlSecInit function.
  *
- * General crypto engine initialization. This function is used
- * by XMLSec command line utility and called before
- * @xmlSecInit function.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param config the path to NSS database files.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppInit(const char* config) {
@@ -117,13 +113,12 @@ xmlSecNssAppInit(const char* config) {
 }
 
 /**
- * xmlSecNssAppShutdown:
+ * @brief Shuts down the NSS crypto engine.
+ * @details General crypto engine shutdown. This function is used
+ * by the XMLSec command-line utility and is called after the
+ * #xmlSecShutdown function.
  *
- * General crypto engine shutdown. This function is used
- * by XMLSec command line utility and called after
- * @xmlSecShutdown function.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppShutdown(void) {
@@ -218,9 +213,9 @@ xmlSecNssAppAscii2UCS2Conv(PRBool toUnicode,
                            unsigned char *outBuf,
                            unsigned int   maxOutBufLen,
                            unsigned int  *outBufLen,
-                           PRBool         swapBytes ATTRIBUTE_UNUSED)
+                           PRBool         swapBytes XMLSEC_ATTRIBUTE_UNUSED)
 {
-    SECItem it;
+    SECItem it = { siBuffer, NULL, 0 };
 
     if (toUnicode == PR_FALSE) {
         return (PR_FALSE);
@@ -234,41 +229,62 @@ xmlSecNssAppAscii2UCS2Conv(PRBool toUnicode,
                                     outBuf, maxOutBufLen, outBufLen));
 }
 
+#ifndef XMLSEC_NO_X509
+/* rename certificate if needed */
 static SECItem *
-xmlSecNssAppNicknameCollisionCallback(SECItem *old_nick ATTRIBUTE_UNUSED,
-                                      PRBool *cancel,
-                                      void *wincx ATTRIBUTE_UNUSED)
-{
-    if (cancel == NULL) {
-        return (NULL);
+xmlSecNssAppNicknameCollisionCallback(SECItem *old_nick XMLSEC_ATTRIBUTE_UNUSED,
+    PRBool *cancel, void *wincx
+) {
+    CERTCertificate *cert = (CERTCertificate *)wincx;
+    char *nick = NULL;
+    SECItem *ret_nick = NULL;
+
+    if((cancel  == NULL) || (cert == NULL)) {
+        xmlSecNssError("cert is missing", NULL);
+        return(NULL);
     }
 
-    /* XXX not handled yet  */
-    *cancel = PR_TRUE;
-    return (NULL);
+    nick = CERT_MakeCANickname(cert);
+    if (!nick) {
+        xmlSecNssError("CERT_MakeCANickname", NULL);
+        return(NULL);
+    }
+
+    ret_nick = PORT_ZNew(SECItem);
+    if (ret_nick == NULL) {
+        xmlSecNssError("PORT_ZNew", NULL);
+        PORT_Free(nick);
+        return NULL;
+    }
+
+    /* done */
+    ret_nick->data = (unsigned char *)nick;
+    ret_nick->len = (unsigned int)PORT_Strlen(nick);
+    return ret_nick;
 }
+#endif /* XMLSEC_NO_X509 */
 
 /**
- * xmlSecNssAppKeyLoad:
- * @filename:           the key filename.
- * @format:             the key file format.
- * @pwd:                the key file password.
- * @pwdCallback:        the key password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key from a file
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @brief Reads a key from a file.
+ * @param filename the key filename.
+ * @param type the key type (public / private).
+ * @param format the key file format.
+ * @param pwd the key file password.
+ * @param pwdCallback the key password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
-xmlSecNssAppKeyLoad(const char *filename, xmlSecKeyDataFormat format,
-                    const char *pwd, void* pwdCallback, void* pwdCallbackCtx) {
-    SECItem secItem;
+xmlSecNssAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED, xmlSecKeyDataFormat format,
+    const char *pwd, void* pwdCallback, void* pwdCallbackCtx
+) {
+    SECItem secItem = { siBuffer, NULL, 0 };
     xmlSecKeyPtr res;
     int ret;
 
     xmlSecAssert2(filename != NULL, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
+    UNREFERENCED_PARAMETER(type);
 
     /* read the file contents */
     memset(&secItem, 0, sizeof(secItem));
@@ -290,22 +306,19 @@ xmlSecNssAppKeyLoad(const char *filename, xmlSecKeyDataFormat format,
 }
 
 /**
- * xmlSecNssAppKeyLoadMemory:
- * @data:               the key binary data.
- * @dataSize:           the key binary data size.
- * @format:             the key data format.
- * @pwd:                the key data2 password.
- * @pwdCallback:        the key password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key from a binary @data.
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @brief Reads a key from the binary @p data.
+ * @param data the key binary data.
+ * @param dataSize the key binary data size.
+ * @param format the key data format.
+ * @param pwd the key data password.
+ * @param pwdCallback the key password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecNssAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format,
                     const char *pwd, void* pwdCallback, void* pwdCallbackCtx) {
-    SECItem secItem;
+    SECItem secItem = { siBuffer, NULL, 0 };
     xmlSecKeyPtr res;
     int ret;
 
@@ -331,22 +344,18 @@ xmlSecNssAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecKey
 }
 
 /**
- * xmlSecNssAppKeyLoadSECItem:
- * @secItem:            the pointer to sec item.
- * @format:             the key format.
- * @pwd:                the key password.
- * @pwdCallback:        the key password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key from a file
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @brief Reads a key from a SECItem.
+ * @param secItem the pointer to sec item.
+ * @param format the key format.
+ * @param pwd the key password.
+ * @param pwdCallback the key password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecNssAppKeyLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format,
-                    const char *pwd,
-                    void* pwdCallback,
-                    void* pwdCallbackCtx) {
+    const char *pwd, void* pwdCallback, void* pwdCallbackCtx
+) {
     xmlSecKeyPtr key = NULL;
 
     xmlSecAssert2(secItem != NULL, NULL);
@@ -362,6 +371,7 @@ xmlSecNssAppKeyLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format,
         }
         break;
     case xmlSecKeyDataFormatCertDer:
+    case xmlSecKeyDataFormatCertPem:
         key = xmlSecNssAppKeyFromCertLoadSECItem(secItem, format);
         if(key == NULL) {
             xmlSecInternalError("xmlSecNssAppKeyFromCertLoadSECItem", NULL);
@@ -394,7 +404,7 @@ xmlSecNssAppDerKeyLoadSECItem(SECItem* secItem) {
     SECKEYPublicKey *pubkey = NULL;
     SECKEYPrivateKey *privkey = NULL;
     CERTSubjectPublicKeyInfo *spki = NULL;
-    SECItem nickname;
+    SECItem nickname = { siBuffer, NULL, 0 };
     PK11SlotInfo *slot = NULL;
     SECStatus status;
 
@@ -415,7 +425,7 @@ xmlSecNssAppDerKeyLoadSECItem(SECItem* secItem) {
 
     /* TRY PRIVATE KEY FIRST
      * Note: This expects the key to be in PrivateKeyInfo format. The
-     * DER files created from PEM via openssl utilities aren't in that
+     * DER files created from PEM via nss utilities aren't in that
      * format
      */
     status = PK11_ImportDERPrivateKeyInfoAndReturnKey(slot, secItem,
@@ -426,6 +436,7 @@ xmlSecNssAppDerKeyLoadSECItem(SECItem* secItem) {
         spki = SECKEY_DecodeDERSubjectPublicKeyInfo(secItem);
         if (spki == NULL) {
             xmlSecNssError("SECKEY_DecodeDERSubjectPublicKeyInfo", NULL);
+            goto done;
         }
 
         pubkey = SECKEY_ExtractPublicKey(spki);
@@ -482,20 +493,86 @@ done:
     return (retval);
 }
 
+/* returns 1 if matches, 0 if not, or a negative value on error */
+static int
+xmlSecNssAppCheckCertMatchesKey(xmlSecKeyPtr key,  CERTCertificate * cert) {
+    xmlSecKeyDataPtr keyData = NULL;
+    SECKEYPublicKey* pubkey = NULL;
+    SECKEYPublicKey* cert_pubkey = NULL;
+    SECItem * der_pubkey = NULL;
+    SECItem * der_cert_pubkey = NULL;
+    int res = -1;
+
+    xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(cert != NULL, -1);
+
+    /* get key's pubkey and its der encoding */
+    keyData = xmlSecKeyGetValue(key);
+    if(keyData == NULL) {
+        res = 0; /* no key -> no match */
+        goto done;
+    }
+    pubkey = xmlSecNssPKIKeyDataGetPubKey(keyData);
+    if(pubkey == NULL) {
+        xmlSecInternalError("xmlSecNssPKIKeyDataGetPubKey", NULL);
+        goto done;
+    }
+    der_pubkey = SECKEY_EncodeDERSubjectPublicKeyInfo(pubkey);
+    if (der_pubkey == NULL) {
+        xmlSecNssError("SECKEY_EncodeDERSubjectPublicKeyInfo", NULL);
+        goto done;
+    }
+
+    /* get certs's pubkey and its der encoding */
+    cert_pubkey = CERT_ExtractPublicKey(cert);
+    if (cert_pubkey == NULL) {
+        xmlSecNssError("CERT_ExtractPublicKey", NULL);
+        goto done;
+    }
+    der_cert_pubkey = SECKEY_EncodeDERSubjectPublicKeyInfo(cert_pubkey);
+    if (der_cert_pubkey == NULL) {
+        xmlSecNssError("SECKEY_EncodeDERSubjectPublicKeyInfo", NULL);
+        goto done;
+    }
+
+    /* compare */
+    if(SECEqual == SECITEM_CompareItem(der_pubkey, der_cert_pubkey)) {
+        /* match */
+        res = 1;
+    } else {
+        /* no match */
+        res = 0;
+    }
+
+done:
+    if(pubkey != NULL) {
+        SECKEY_DestroyPublicKey(pubkey);
+    }
+    if (cert_pubkey) {
+        SECKEY_DestroyPublicKey(cert_pubkey);
+    }
+    if(der_pubkey != NULL) {
+        SECITEM_FreeItem(der_pubkey, PR_TRUE);
+    }
+    if(der_cert_pubkey != NULL) {
+        SECITEM_FreeItem(der_cert_pubkey, PR_TRUE);
+    }
+    return(res);
+}
+
 #ifndef XMLSEC_NO_X509
 /**
- * xmlSecNssAppKeyCertLoad:
- * @key:                the pointer to key.
- * @filename:           the certificate filename.
- * @format:             the certificate file format.
+ * @brief Reads the certificate from a file and adds to key.
+ * @details Reads the certificate from @p filename and adds it to key.
  *
- * Reads the certificate from $@filename and adds it to key
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param key the pointer to key.
+ * @param filename the certificate filename.
+ * @param format the certificate file format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppKeyCertLoad(xmlSecKeyPtr key, const char* filename, xmlSecKeyDataFormat format) {
-    SECItem secItem;
+    SECItem secItem = { siBuffer, NULL, 0 };
     int ret;
 
     xmlSecAssert2(key != NULL, -1);
@@ -522,19 +599,18 @@ xmlSecNssAppKeyCertLoad(xmlSecKeyPtr key, const char* filename, xmlSecKeyDataFor
 }
 
 /**
- * xmlSecNssAppKeyCertLoadMemory:
- * @key:                the pointer to key.
- * @data:               the key binary data.
- * @dataSize:           the key binary data size.
- * @format:             the certificate format.
+ * @brief Reads the certificate from memory and adds to key.
+ * @details Reads the certificate from @p data and adds it to key.
  *
- * Reads the certificate from @data and adds it to key
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param key the pointer to key.
+ * @param data the key binary data.
+ * @param dataSize the key binary data size.
+ * @param format the certificate format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format) {
-    SECItem secItem;
+    SECItem secItem = { siBuffer, NULL, 0 };
     int ret;
 
     xmlSecAssert2(key != NULL, -1);
@@ -561,73 +637,87 @@ xmlSecNssAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSecSi
 }
 
 /**
- * xmlSecNssAppKeyCertLoadSECItem:
- * @key:                the pointer to key.
- * @secItem:            the pointer to SECItem.
- * @format:             the certificate format.
+ * @brief Reads a certificate from SECItem and adds to key.
+ * @details Reads the certificate from @p secItem and adds it to key.
  *
- * Reads the certificate from @secItem and adds it to key
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param key the pointer to key.
+ * @param secItem the pointer to SECItem.
+ * @param format the certificate format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppKeyCertLoadSECItem(xmlSecKeyPtr key, SECItem* secItem, xmlSecKeyDataFormat format) {
     CERTCertificate *cert = NULL;
-    CERTCertificate *keyCert = NULL;
-    xmlSecKeyDataPtr data;
+    xmlSecKeyDataPtr x509Data;
+    int isKeyCert = 0;
     int ret;
     int res = -1;
 
     xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(secItem != NULL, -1);
+    xmlSecAssert2(secItem->type == siBuffer, -1);
+    xmlSecAssert2(secItem->data != NULL, -1);
+    xmlSecAssert2(secItem->len > 0, -1);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
-
-    data = xmlSecKeyEnsureData(key, xmlSecNssKeyDataX509Id);
-    if(data == NULL) {
-        xmlSecInternalError("xmlSecKeyEnsureData(xmlSecNssKeyDataX509Id)", NULL);
-        goto done;
-    }
 
     /* read cert */
     switch(format) {
     case xmlSecKeyDataFormatPkcs8Der:
     case xmlSecKeyDataFormatDer:
-        cert = __CERT_NewTempCertificate(CERT_GetDefaultCertDB(),
-                                         secItem, NULL, PR_FALSE, PR_TRUE);
+        cert = xmlSecNssX509CertDerRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
         if(cert == NULL) {
-            xmlSecNssError2("__CERT_NewTempCertificate", xmlSecKeyDataGetName(data),
+            xmlSecInternalError2("xmlSecNssX509CertDerRead", NULL,
+                "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+            goto done;
+        }
+        break;
+    case xmlSecKeyDataFormatCertPem:
+        cert = xmlSecNssX509CertPemRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
+        if(cert == NULL) {
+            xmlSecInternalError2("xmlSecNssX509CertPemRead", NULL,
                 "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
             goto done;
         }
         break;
     default:
-        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, xmlSecKeyDataGetName(data),
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
             "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
         goto done;
     }
     xmlSecAssert2(cert != NULL, -1);
 
-    /* make a copy for key cert */
-    keyCert = CERT_DupCertificate(cert);
-    if(keyCert == NULL) {
-        xmlSecNssError("CERT_DupCertificate", xmlSecKeyDataGetName(data));
+    /* add cert to the key */
+    x509Data = xmlSecKeyEnsureData(key, xmlSecNssKeyDataX509Id);
+    if(x509Data == NULL) {
+        xmlSecInternalError("xmlSecKeyEnsureData(xmlSecNssKeyDataX509Id)", NULL);
         goto done;
     }
 
-    /* add both cert and key cert in the data */
-    ret = xmlSecNssKeyDataX509AdoptCert(data, cert);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecNssKeyDataX509AdoptCert", xmlSecKeyDataGetName(data));
-        goto done;
+    /* do we want to add this cert as a key cert? */
+    if(xmlSecNssKeyDataX509GetKeyCert(x509Data) == NULL) {
+        ret = xmlSecNssAppCheckCertMatchesKey(key, cert);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssAppCheckCertMatchesKey", NULL);
+            goto done;
+        }
+        if(ret == 1) {
+            isKeyCert = 1;
+        }
     }
-    cert = NULL; /* owned by data now */
-
-    ret = xmlSecNssKeyDataX509AdoptKeyCert(data, keyCert);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecNssKeyDataX509AdoptKeyCert", xmlSecKeyDataGetName(data));
-        goto done;
+    if(isKeyCert != 0) {
+        ret = xmlSecNssKeyDataX509AdoptKeyCert(x509Data, cert);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssKeyDataX509AdoptKeyCert", NULL);
+            goto done;
+        }
+    } else {
+        ret = xmlSecNssKeyDataX509AdoptCert(x509Data, cert);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssKeyDataX509AdoptCert", NULL);
+            goto done;
+        }
     }
-    keyCert = NULL; /* owned by data now */
+    cert = NULL; /* owned by x509Data now */
 
     /* success */
     res = 0;
@@ -636,30 +726,26 @@ done:
     if(cert != NULL) {
         CERT_DestroyCertificate(cert);
     }
-    if(keyCert != NULL) {
-        CERT_DestroyCertificate(keyCert);
-    }
     return(res);
 }
 
 /**
- * xmlSecNssAppPkcs12Load:
- * @filename:           the PKCS12 key filename.
- * @pwd:                the PKCS12 file password.
- * @pwdCallback:        the password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key and all associated certificates from the PKCS12 file.
- * For uniformity, call xmlSecNssAppKeyLoad instead of this function. Pass
+ * @brief Reads key and certificates from PKCS12 file.
+ * @details Reads a key and all associated certificates from the PKCS12 file.
+ * For uniformity, call #xmlSecNssAppKeyLoadEx instead of this function. Pass
  * in format=xmlSecKeyDataFormatPkcs12.
  *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @param filename the PKCS12 key filename.
+ * @param pwd the PKCS12 file password.
+ * @param pwdCallback the password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecNssAppPkcs12Load(const char *filename, const char *pwd,
-                       void *pwdCallback ATTRIBUTE_UNUSED,
-                       void* pwdCallbackCtx ATTRIBUTE_UNUSED) {
-    SECItem secItem;
+                       void *pwdCallback XMLSEC_ATTRIBUTE_UNUSED,
+                       void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED) {
+    SECItem secItem = { siBuffer, NULL, 0 };
     xmlSecKeyPtr res;
     int ret;
 
@@ -685,24 +771,23 @@ xmlSecNssAppPkcs12Load(const char *filename, const char *pwd,
 }
 
 /**
- * xmlSecNssAppPkcs12LoadMemory:
- * @data:               the key binary data.
- * @dataSize:           the key binary data size.
- * @pwd:                the PKCS12 password.
- * @pwdCallback:        the password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key and all associated certificates from the PKCS12 binary data.
- * For uniformity, call xmlSecNssAppKeyLoad instead of this function. Pass
+ * @brief Reads key and certs from PKCS12 binary data.
+ * @details Reads a key and all associated certificates from the PKCS12 binary data.
+ * For uniformity, call #xmlSecNssAppKeyLoadEx instead of this function. Pass
  * in format=xmlSecKeyDataFormatPkcs12.
  *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @param data the key binary data.
+ * @param dataSize the key binary data size.
+ * @param pwd the PKCS12 password.
+ * @param pwdCallback the password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecNssAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const char *pwd,
-                       void *pwdCallback ATTRIBUTE_UNUSED,
-                       void* pwdCallbackCtx ATTRIBUTE_UNUSED) {
-    SECItem secItem;
+                       void *pwdCallback XMLSEC_ATTRIBUTE_UNUSED,
+                       void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED) {
+    SECItem secItem = { siBuffer, NULL, 0 };
     xmlSecKeyPtr res;
     int ret;
 
@@ -728,38 +813,39 @@ xmlSecNssAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
 
 
 /**
- * xmlSecNssAppPkcs12LoadSECItem:
- * @secItem:            the @SECItem object.
- * @pwd:                the PKCS12 file password.
- * @pwdCallback:        the password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key and all associated certificates from the PKCS12 SECItem.
- * For uniformity, call xmlSecNssAppKeyLoad instead of this function. Pass
+ * @brief Reads key and certs from PKCS12 SECItem.
+ * @details Reads a key and all associated certificates from the PKCS12 SECItem.
+ * For uniformity, call #xmlSecNssAppKeyLoadEx instead of this function. Pass
  * in format=xmlSecKeyDataFormatPkcs12.
  *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @param secItem the SECItem object.
+ * @param pwd the PKCS12 file password.
+ * @param pwdCallback the password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
-                       void *pwdCallback ATTRIBUTE_UNUSED,
-                       void* pwdCallbackCtx ATTRIBUTE_UNUSED) {
+                       void *pwdCallback XMLSEC_ATTRIBUTE_UNUSED,
+                       void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecKeyPtr key = NULL;
-    xmlSecKeyDataPtr data = NULL;
+    xmlSecKeyDataPtr keyValueData = NULL;
     xmlSecKeyDataPtr x509Data = NULL;
     int ret;
     PK11SlotInfo *slot = NULL;
-    SECItem pwditem;
-    SECItem uc2_pwditem;
+    SECItem pwditem = { siBuffer, NULL, 0 };
+    SECItem uc2_pwditem = { siBuffer, NULL, 0 };
     SECStatus rv;
     SECKEYPrivateKey *privkey = NULL;
     SECKEYPublicKey *pubkey = NULL;
     CERTCertList *certlist = NULL;
-    CERTCertListNode    *head = NULL;
-    CERTCertificate     *cert = NULL;
-    CERTCertificate     *tmpcert = NULL;
+    CERTCertListNode *head = NULL;
+    CERTCertificate *cert = NULL;
+    CERTCertificate *tmpcert = NULL;
     SEC_PKCS12DecoderContext *p12ctx = NULL;
+    const SEC_PKCS12DecoderItem *dip;
     size_t pwdSize;
+    xmlSecKeyPtr res = NULL;
 
     xmlSecAssert2((secItem != NULL), NULL);
 
@@ -832,8 +918,7 @@ xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
 
     x509Data = xmlSecKeyDataCreate(xmlSecNssKeyDataX509Id);
     if(x509Data == NULL) {
-        xmlSecInternalError("xmlSecKeyDataCreate",
-                            xmlSecTransformKlassGetName(xmlSecNssKeyDataX509Id));
+        xmlSecInternalError("xmlSecKeyDataCreate(xmlSecNssKeyDataX509Id)", NULL);
         goto done;
     }
 
@@ -842,96 +927,113 @@ xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
         privkey = PK11_FindKeyByAnyCert(cert, NULL);
 
         if (privkey != NULL) {
-            if (data != NULL) {
+            if (keyValueData != NULL) {
                 /* we already found a private key.
                  * assume the first private key we find is THE ONE
                  */
                 SECKEY_DestroyPrivateKey(privkey);
                 privkey = NULL;
-            } else {
-                pubkey = CERT_ExtractPublicKey(cert);
-                if (pubkey == NULL) {
-                    xmlSecNssError("CERT_ExtractPublicKey",
-                                   xmlSecKeyDataGetName(x509Data));
-                    goto done;
-                }
-                data = xmlSecNssPKIAdoptKey(privkey, pubkey);
-                if(data == NULL) {
-                    xmlSecInternalError("xmlSecNssPKIAdoptKey",
-                                        xmlSecKeyDataGetName(x509Data));
-                    goto done;
-                }
-
-                pubkey = NULL;
-                privkey = NULL;
-
-                tmpcert = CERT_DupCertificate(cert);
-                if(tmpcert == NULL) {
-                    xmlSecNssError("CERT_DupCertificate",
-                                   xmlSecKeyDataGetName(x509Data));
-                    goto done;
-                }
-
-                ret = xmlSecNssKeyDataX509AdoptKeyCert(x509Data, tmpcert);
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecNssKeyDataX509AdoptKeyCert",
-                                        xmlSecKeyDataGetName(x509Data));
-                    CERT_DestroyCertificate(tmpcert);
-                    goto done;
-                }
-
+                continue;
             }
-        }
 
-        tmpcert = CERT_DupCertificate(cert);
-        if(tmpcert == NULL) {
-            xmlSecNssError("CERT_DupCertificate",
-                           xmlSecKeyDataGetName(x509Data));
-            goto done;
-        }
-        ret = xmlSecNssKeyDataX509AdoptCert(x509Data, tmpcert);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecNssKeyDataX509AdoptCert",
-                                xmlSecKeyDataGetName(x509Data));
-            CERT_DestroyCertificate(tmpcert);
-            goto done;
-        }
+            pubkey = CERT_ExtractPublicKey(cert);
+            if (pubkey == NULL) {
+                xmlSecNssError("CERT_ExtractPublicKey", NULL);
+                goto done;
+            }
+            keyValueData = xmlSecNssPKIAdoptKey(privkey, pubkey);
+            if(keyValueData == NULL) {
+                xmlSecInternalError("xmlSecNssPKIAdoptKey", NULL);
+                goto done;
+            }
 
+            pubkey = NULL;
+            privkey = NULL;
+
+            tmpcert = CERT_DupCertificate(cert);
+            if(tmpcert == NULL) {
+                xmlSecNssError("CERT_DupCertificate", NULL);
+                goto done;
+            }
+
+            ret = xmlSecNssKeyDataX509AdoptKeyCert(x509Data, tmpcert);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecNssKeyDataX509AdoptKeyCert", NULL);
+                goto done;
+            }
+            tmpcert = NULL; /* owned by x509Data now */
+        } else {
+            tmpcert = CERT_DupCertificate(cert);
+            if(tmpcert == NULL) {
+                xmlSecNssError("CERT_DupCertificate", NULL);
+                goto done;
+            }
+            ret = xmlSecNssKeyDataX509AdoptCert(x509Data, tmpcert);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecNssKeyDataX509AdoptCert", NULL);
+                goto done;
+            }
+            tmpcert = NULL; /* owned by x509Data now */
+        }
     } /* end for loop */
 
-    if (data == NULL) {
+    if (keyValueData == NULL) {
         /* private key not found in PKCS12 file */
         xmlSecInternalError("xmlSecNssAppPkcs12Load(private key)", NULL);
         goto done;
      }
 
+    /* create key and set key value and x509 data into it */
     key = xmlSecKeyCreate();
     if(key == NULL) {
         xmlSecInternalError("xmlSecKeyCreate", NULL);
         goto done;
     }
-
-    ret = xmlSecKeySetValue(key, data);
+    ret = xmlSecKeySetValue(key, keyValueData);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeySetValue",
-                            xmlSecKeyDataGetName(x509Data));
-        xmlSecKeyDestroy(key);
-        key = NULL;
+        xmlSecInternalError("xmlSecKeySetValue", NULL);
         goto done;
     }
-    data = NULL;
+    keyValueData = NULL; /* owned by key now */
 
     ret = xmlSecKeyAdoptData(key, x509Data);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeyAdoptData",
-                            xmlSecKeyDataGetName(x509Data));
-        xmlSecKeyDestroy(key);
-        key = NULL;
+        xmlSecInternalError("xmlSecKeyAdoptData", NULL);
         goto done;
     }
-    x509Data = NULL;
+    x509Data = NULL; /* owned by key now */
+
+    /* try to find key name */
+    rv = SEC_PKCS12DecoderIterateInit(p12ctx);
+    if (rv != SECSuccess) {
+        xmlSecNssError("SEC_PKCS12DecoderIterateInit", NULL);
+        goto done;
+    }
+    /* read pkcs12 bags */
+    while (SEC_PKCS12DecoderIterateNext(p12ctx, &dip) == SECSuccess) {
+         if((dip->friendlyName != NULL) && (dip->friendlyName->data != NULL) && (dip->friendlyName->len > 0) ) {
+            ret = xmlSecKeySetNameEx(key, dip->friendlyName->data, dip->friendlyName->len);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecKeySetNameEx", NULL);
+                goto done;
+            }
+            /* use the first one */
+            break;
+         }
+    }
+
+
+    /* success */
+    res = key;
+    key = NULL;
 
 done:
+    if(tmpcert != NULL) {
+        CERT_DestroyCertificate(tmpcert);
+    }
+    if(key != NULL) {
+        xmlSecKeyDestroy(key);
+    }
     if (p12ctx) {
         SEC_PKCS12DecoderFinish(p12ctx);
     }
@@ -945,8 +1047,8 @@ done:
     if(x509Data != NULL) {
         xmlSecKeyDataDestroy(x509Data);
     }
-    if(data != NULL) {
-        xmlSecKeyDataDestroy(data);
+    if(keyValueData != NULL) {
+        xmlSecKeyDataDestroy(keyValueData);
     }
     if (privkey) {
         SECKEY_DestroyPrivateKey(privkey);
@@ -955,17 +1057,14 @@ done:
         SECKEY_DestroyPublicKey(pubkey);
     }
 
-    return(key);
+    return(res);
 }
 
 /**
- * xmlSecNssAppKeyFromCertLoadSECItem:
- * @secItem:            the @SECItem object.
- * @format:             the cert format.
- *
- * Loads public key from cert.
- *
- * Returns: pointer to key or NULL if an error occurs.
+ * @brief Loads public key from cert.
+ * @param secItem the SECItem object.
+ * @param format the cert format.
+ * @return pointer to key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecNssAppKeyFromCertLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format) {
@@ -973,20 +1072,29 @@ xmlSecNssAppKeyFromCertLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format)
     xmlSecKeyDataPtr keyData = NULL;
     xmlSecKeyDataPtr certData;
     CERTCertificate *cert = NULL;
-    CERTCertificate *keyCert = NULL;
     int ret;
     xmlSecKeyPtr res = NULL;
 
     xmlSecAssert2(secItem != NULL, NULL);
+    xmlSecAssert2(secItem->type == siBuffer, NULL);
+    xmlSecAssert2(secItem->data != NULL, NULL);
+    xmlSecAssert2(secItem->len > 0, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
 
     /* load cert */
     switch(format) {
     case xmlSecKeyDataFormatCertDer:
-        cert = __CERT_NewTempCertificate(CERT_GetDefaultCertDB(),
-                    secItem, NULL, PR_FALSE, PR_TRUE);
+        cert = xmlSecNssX509CertDerRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
         if(cert == NULL) {
-            xmlSecNssError2("__CERT_NewTempCertificate", NULL,
+            xmlSecInternalError2("xmlSecNssX509CertDerRead", NULL,
+                "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+            goto done;
+        }
+        break;
+    case xmlSecKeyDataFormatCertPem:
+        cert = xmlSecNssX509CertPemRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
+        if(cert == NULL) {
+            xmlSecInternalError2("xmlSecNssX509CertPemRead", NULL,
                 "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
             goto done;
         }
@@ -1004,21 +1112,12 @@ xmlSecNssAppKeyFromCertLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format)
         goto done;
     }
 
-    /* create key */
+    /* create key set key value */
     key = xmlSecKeyCreate();
     if(key == NULL) {
         xmlSecInternalError("xmlSecKeyCreate", NULL);
         goto done;
     }
-
-    /* make a copy for key cert */
-    keyCert = CERT_DupCertificate(cert);
-    if(keyCert == NULL) {
-        xmlSecNssError("CERT_DupCertificate", NULL);
-        goto done;
-    }
-
-    /* set key value */
     ret = xmlSecKeySetValue(key, keyData);
     if(ret < 0) {
         xmlSecInternalError("xmlSecKeySetValue", NULL);
@@ -1026,32 +1125,22 @@ xmlSecNssAppKeyFromCertLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format)
     }
     keyData = NULL; /* owned by key now */
 
-    /* create cert data */
+    /* create cert data put key's cert into it */
     certData = xmlSecKeyEnsureData(key, xmlSecNssKeyDataX509Id);
     if(certData == NULL) {
         xmlSecInternalError("xmlSecKeyEnsureData", NULL);
         goto done;
     }
-
-    /* put cert and key cert in the cert data */
-    ret = xmlSecNssKeyDataX509AdoptCert(certData, cert);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecNssKeyDataX509AdoptCert", NULL);
-        goto done;
-    }
-    cert = NULL; /* owned by data now */
-
-    ret = xmlSecNssKeyDataX509AdoptKeyCert(certData, keyCert);
+    ret = xmlSecNssKeyDataX509AdoptKeyCert(certData, cert);
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssKeyDataX509AdoptKeyCert", NULL);
         goto done;
     }
-    keyCert = NULL; /* owned by data now */
+    cert = NULL; /* owned by data now */
 
     /* success */
     res = key;
     key = NULL;
-
 
 done:
     if(key != NULL) {
@@ -1063,31 +1152,25 @@ done:
     if(cert != NULL) {
         CERT_DestroyCertificate(cert);
     }
-    if(keyCert != NULL) {
-        CERT_DestroyCertificate(keyCert);
-    }
-
     return(res);
 }
 
-
 /**
- * xmlSecNssAppKeysMngrCertLoad:
- * @mngr:               the pointer to keys manager.
- * @filename:           the certificate file.
- * @format:             the certificate file format (PEM or DER).
- * @type:               the certificate type (trusted/untrusted).
+ * @brief Reads a cert from a file and adds to the key store.
+ * @details Reads cert from @p filename and adds to the list of trusted or known
+ * untrusted certs in @p store.
  *
- * Reads cert from @filename and adds to the list of trusted or known
- * untrusted certs in @store
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param filename the certificate file.
+ * @param format the certificate file format (PEM or DER).
+ * @param type the certificate type (trusted/untrusted).
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
                              xmlSecKeyDataFormat format,
                              xmlSecKeyDataType type) {
-    SECItem secItem;
+    SECItem secItem = { siBuffer, NULL, 0 };
     int ret;
 
     xmlSecAssert2(mngr != NULL, -1);
@@ -1114,23 +1197,22 @@ xmlSecNssAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
 }
 
 /**
- * xmlSecNssAppKeysMngrCertLoadMemory:
- * @mngr:               the pointer to keys manager.
- * @data:               the key binary data.
- * @dataSize:           the key binary data size.
- * @format:             the certificate format (PEM or DER).
- * @type:               the certificate type (trusted/untrusted).
+ * @brief Reads cert from buffer and adds to the key store.
+ * @details Reads cert from @p data and adds to the list of trusted or known
+ * untrusted certs in @p store.
  *
- * Reads cert from @data and adds to the list of trusted or known
- * untrusted certs in @store
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param data the certificatedata.
+ * @param dataSize the certificate data size.
+ * @param format the certificate format (PEM or DER).
+ * @param type the certificate type (trusted/untrusted).
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* data,
                              xmlSecSize dataSize, xmlSecKeyDataFormat format,
                              xmlSecKeyDataType type) {
-    SECItem secItem;
+    SECItem secItem = { siBuffer, NULL, 0 };
     int ret;
 
     xmlSecAssert2(mngr != NULL, -1);
@@ -1156,16 +1238,15 @@ xmlSecNssAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* dat
 }
 
 /**
- * xmlSecNssAppKeysMngrCertLoadSECItem:
- * @mngr:               the pointer to keys manager.
- * @secItem:            the pointer to SECItem.
- * @format:             the certificate format (PEM or DER).
- * @type:               the certificate type (trusted/untrusted).
+ * @brief Reads cert from SECItem and adds to the key store.
+ * @details Reads cert from @p secItem and adds to the list of trusted or known
+ * untrusted certs in @p store.
  *
- * Reads cert from @secItem and adds to the list of trusted or known
- * untrusted certs in @store
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param secItem the pointer to SECItem.
+ * @param format the certificate format (PEM or DER).
+ * @param type the certificate type (trusted/untrusted).
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppKeysMngrCertLoadSECItem(xmlSecKeysMngrPtr mngr, SECItem* secItem,
@@ -1177,6 +1258,9 @@ xmlSecNssAppKeysMngrCertLoadSECItem(xmlSecKeysMngrPtr mngr, SECItem* secItem,
 
     xmlSecAssert2(mngr != NULL, -1);
     xmlSecAssert2(secItem != NULL, -1);
+    xmlSecAssert2(secItem->type == siBuffer, -1);
+    xmlSecAssert2(secItem->data != NULL, -1);
+    xmlSecAssert2(secItem->len > 0, -1);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
     x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecNssX509StoreId);
@@ -1187,10 +1271,17 @@ xmlSecNssAppKeysMngrCertLoadSECItem(xmlSecKeysMngrPtr mngr, SECItem* secItem,
 
     switch(format) {
     case xmlSecKeyDataFormatDer:
-        cert = __CERT_NewTempCertificate(CERT_GetDefaultCertDB(),
-                                         secItem, NULL, PR_FALSE, PR_TRUE);
+        cert = xmlSecNssX509CertDerRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
         if(cert == NULL) {
-            xmlSecNssError2("__CERT_NewTempCertificate", NULL,
+            xmlSecInternalError2("xmlSecNssX509CertDerRead", NULL,
+                "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+            return(-1);
+        }
+        break;
+    case xmlSecKeyDataFormatCertPem:
+        cert = xmlSecNssX509CertPemRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
+        if(cert == NULL) {
+            xmlSecInternalError2("xmlSecNssX509CertPemRead", NULL,
                 "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
             return(-1);
         }
@@ -1211,16 +1302,237 @@ xmlSecNssAppKeysMngrCertLoadSECItem(xmlSecKeysMngrPtr mngr, SECItem* secItem,
     return(0);
 }
 
+/**
+ * @brief Reads CRLs from a file and adds to the store.
+ * @details Reads crl from @p filename and adds to the list of crls in @p store.
+ *
+ * @param mngr the pointer to keys manager.
+ * @param filename the CRL file.
+ * @param format the CRL file format (PEM or DER).
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecNssAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSecKeyDataFormat format) {
+    xmlSecKeyDataStorePtr x509Store;
+    CERTSignedCrl* crl;
+    SECItem secItem = { siBuffer, NULL, 0 };
+    int ret;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(filename != NULL, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
+
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecNssX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore(xmlSecNssX509StoreId)", NULL);
+        return(-1);
+    }
+
+    /* read the file contents */
+    memset(&secItem, 0, sizeof(secItem));
+    ret = xmlSecNssAppReadSECItem(&secItem, filename);
+    if((ret < 0) || (secItem.type != siBuffer) ||(secItem.data == NULL) || (secItem.len <= 0)) {
+        xmlSecInternalError("xmlSecNssAppReadSECItem", NULL);
+        return(-1);
+    }
+
+    /* read CRL */
+    switch(format) {
+    case xmlSecKeyDataFormatDer:
+        crl = xmlSecNssX509CrlDerRead(secItem.data, secItem.len, XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_STRICT_CHECKS);
+        if(crl == NULL) {
+            xmlSecInternalError2("xmlSecNssX509CrlDerRead", NULL,
+                "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+            SECITEM_FreeItem(&secItem, PR_FALSE);
+            return(-1);
+        }
+        break;
+    default:
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        SECITEM_FreeItem(&secItem, PR_FALSE);
+        return(-1);
+    }
+    SECITEM_FreeItem(&secItem, PR_FALSE);
+
+    /* Add CRL to the store */
+    ret = xmlSecNssX509StoreAdoptCrl(x509Store, crl);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509StoreAdoptCrl", NULL);
+        SEC_DestroyCrl(crl);
+        return(-1);
+    }
+    crl = NULL; /* owned by x509data now */
+
+    /* done */
+    return(0);
+}
+
+/**
+ * @brief Loads and verifies a CRL from a file.
+ * @details Atomically loads and verifies a CRL from @p filename.
+ *
+ * @param mngr the keys manager.
+ * @param filename the CRL filename.
+ * @param format the CRL format (PEM or DER).
+ * @param keyInfoCtx the key info context for verification parameters.
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecNssAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *filename,
+    xmlSecKeyDataFormat format, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    xmlSecKeyDataStorePtr x509Store;
+    CERTSignedCrl* crl = NULL;
+    SECItem secItem = { siBuffer, NULL, 0 };
+    int ret;
+    int res = -1;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(filename != NULL, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    /* Get X509 store from keys manager */
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecNssX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore(xmlSecNssX509StoreId)", NULL);
+        return(-1);
+    }
+
+    /* Load CRL from file ONCE */
+    memset(&secItem, 0, sizeof(secItem));
+    ret = xmlSecNssAppReadSECItem(&secItem, filename);
+    if((ret < 0) || (secItem.type != siBuffer) ||(secItem.data == NULL) || (secItem.len <= 0)) {
+        xmlSecInternalError2("xmlSecNssAppReadSECItem", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        goto done;
+    }
+
+    /* Read CRL from memory - do NOT skip verification checks */
+    switch(format) {
+    case xmlSecKeyDataFormatDer:
+        crl = xmlSecNssX509CrlDerRead(secItem.data, secItem.len, XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_STRICT_CHECKS);
+        if(crl == NULL) {
+            xmlSecInternalError2("xmlSecNssX509CrlDerRead", NULL,
+                "filename=%s", xmlSecErrorsSafeString(filename));
+            goto done;
+        }
+        break;
+    default:
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        goto done;
+    }
+
+    /* Verify the in-memory CRL */
+    ret = xmlSecNssX509StoreVerifyCrl(x509Store, crl, keyInfoCtx);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecNssX509StoreVerifyCrl", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        goto done;
+    } else if(ret != 1) {
+        /* Verification failed - treat as error */
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        goto done;
+    }
+
+    /* Adopt the verified in-memory CRL */
+    ret = xmlSecNssX509StoreAdoptCrl(x509Store, crl);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecNssX509StoreAdoptCrl", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        goto done;
+    }
+
+    /* Success - CRL is now owned by store, don't free it */
+    crl = NULL;
+    res = 0;
+
+done:
+    SECITEM_FreeItem(&secItem, PR_FALSE);
+    if(crl != NULL) {
+        SEC_DestroyCrl(crl);
+    }
+    return(res);
+}
+
+/**
+ * @brief Reads CRLs from memory and adds to the store.
+ * @details Reads crl from @p data and adds to the list of crls in @p store.
+ *
+ * @param mngr the pointer to keys manager.
+ * @param data the CRL data.
+ * @param dataSize the CRL data size.
+ * @param format the CRL format (PEM or DER).
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecNssAppKeysMngrCrlLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format) {
+    xmlSecKeyDataStorePtr x509Store;
+    CERTSignedCrl* crl;
+    SECItem secItem = { siBuffer, NULL, 0 };
+    int ret;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
+
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecNssX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore(xmlSecNssX509StoreId)", NULL);
+        return(-1);
+    }
+
+    memset(&secItem, 0, sizeof(secItem));
+    ret = xmlSecNssAppCreateSECItem(&secItem, data, dataSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssAppCreateSECItem", NULL);
+        return(-1);
+    }
+
+    /* read CRL */
+    switch(format) {
+    case xmlSecKeyDataFormatDer:
+        crl = xmlSecNssX509CrlDerRead(secItem.data, secItem.len, XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_STRICT_CHECKS);
+        if(crl == NULL) {
+            xmlSecInternalError2("xmlSecNssX509CrlDerRead", NULL,
+                "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+            SECITEM_FreeItem(&secItem, PR_FALSE);
+            return(-1);
+        }
+        break;
+    default:
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        SECITEM_FreeItem(&secItem, PR_FALSE);
+        return(-1);
+    }
+    SECITEM_FreeItem(&secItem, PR_FALSE);
+
+    /* Add CRL to the store */
+    ret = xmlSecNssX509StoreAdoptCrl(x509Store, crl);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509StoreAdoptCrl", NULL);
+        SEC_DestroyCrl(crl);
+        return(-1);
+    }
+    crl = NULL; /* owned by x509data now */
+
+    /* done */
+    return(0);
+}
+
+
 #endif /* XMLSEC_NO_X509 */
 
 /**
- * xmlSecNssAppDefaultKeysMngrInit:
- * @mngr:               the pointer to keys manager.
- *
- * Initializes @mngr with NSS keys store #xmlSecNssKeysStoreId
+ * @brief Initializes the default key manager for NSS.
+ * @details Initializes @p mngr with NSS keys store #xmlSecNssKeysStoreId
  * and a default NSS crypto key data stores.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
@@ -1257,14 +1569,13 @@ xmlSecNssAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
 }
 
 /**
- * xmlSecNssAppDefaultKeysMngrAdoptKey:
- * @mngr:               the pointer to keys manager.
- * @key:                the pointer to key.
- *
- * Adds @key to the keys manager @mngr created with #xmlSecNssAppDefaultKeysMngrInit
+ * @brief Adds @p key to the keys manager.
+ * @details Adds @p key to the keys manager @p mngr created with #xmlSecNssAppDefaultKeysMngrInit
  * function.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param key the pointer to key.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key) {
@@ -1290,14 +1601,57 @@ xmlSecNssAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key) {
 }
 
 /**
- * xmlSecNssAppDefaultKeysMngrLoad:
- * @mngr:               the pointer to keys manager.
- * @uri:                the uri.
+ * @brief Verifies @p key using the keys manager.
+ * @details Verifies @p key with the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * function:
+ * - Checks that key certificate is present
+ * - Checks that key certificate is valid
  *
- * Loads XML keys file from @uri to the keys manager @mngr created
+ * Adds @p key to the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * function.
+ *
+ * @param mngr the pointer to keys manager.
+ * @param key the pointer to key.
+ * @param keyInfoCtx the key info context for verification.
+ * @return 1 if key is verified, 0 otherwise, or a negative value if an error occurs.
+ */
+int
+xmlSecNssAppDefaultKeysMngrVerifyKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+#ifndef XMLSEC_NO_X509
+    xmlSecKeyDataStorePtr x509Store;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecNssX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore(xmlSecNssX509StoreId)", NULL);
+        return(-1);
+    }
+
+    return(xmlSecNssX509StoreVerifyKey(x509Store, key, keyInfoCtx));
+
+#else  /* XMLSEC_NO_X509 */
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    xmlSecNotImplementedError("X509 support is disabled during compilation");
+    return(-1);
+
+#endif /* XMLSEC_NO_X509 */
+}
+
+/**
+ * @brief Loads the XML keys file into the keys manager.
+ * @details Loads XML keys file from @p uri to the keys manager @p mngr created
  * with #xmlSecNssAppDefaultKeysMngrInit function.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param uri the uri.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
@@ -1324,14 +1678,11 @@ xmlSecNssAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
 }
 
 /**
- * xmlSecNssAppDefaultKeysMngrSave:
- * @mngr:               the pointer to keys manager.
- * @filename:           the destination filename.
- * @type:               the type of keys to save (public/private/symmetric).
- *
- * Saves keys from @mngr to  XML keys file.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Saves keys from @p mngr to XML keys file.
+ * @param mngr the pointer to keys manager.
+ * @param filename the destination filename.
+ * @param type the type of keys to save (public/private/symmetric).
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecNssAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename, xmlSecKeyDataType type) {
@@ -1350,7 +1701,7 @@ xmlSecNssAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename, xm
     ret = xmlSecNssKeysStoreSave(store, filename, type);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecNssKeysStoreSave", NULL,
-                             "filename%s", xmlSecErrorsSafeString(filename));
+                             "filename=%s", xmlSecErrorsSafeString(filename));
         return(-1);
     }
 
@@ -1358,14 +1709,12 @@ xmlSecNssAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename, xm
 }
 
 /**
- * xmlSecNssAppGetDefaultPwdCallback:
+ * @brief Gets default password callback.
  *
- * Gets default password callback.
- *
- * Returns: default password callback.
+ * @return default password callback.
  */
 void*
 xmlSecNssAppGetDefaultPwdCallback(void) {
+    /* TODO: NSS doesn't support password callback */
     return(NULL);
 }
-

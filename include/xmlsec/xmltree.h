@@ -1,15 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Common XML utility functions
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 #ifndef __XMLSEC_TREE_H__
 #define __XMLSEC_TREE_H__
+
+/**
+ * @defgroup xmlsec_core_xmltree XML Tree Utilities
+ * @ingroup xmlsec_core
+ * @brief XML-tree navigation and manipulation helper functions.
+ * @{
+ */
 
 #include <stdio.h>
 
@@ -18,6 +22,7 @@
 
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
+#include <xmlsec/buffer.h>
 
 
 #if defined(XMLSEC_WINDOWS)
@@ -29,10 +34,8 @@ extern "C" {
 #endif /* __cplusplus */
 
 /**
- * xmlSecNodeGetName:
- * @node:               the pointer to node.
- *
- * Macro. Returns node's name.
+ * @brief Macro. Returns node's name.
+ * @param node the pointer to node.
  */
 #define xmlSecNodeGetName(node) \
     (((node)) ? ((const char*)((node)->name)) : NULL)
@@ -41,9 +44,15 @@ XMLSEC_EXPORT const xmlChar*    xmlSecGetDefaultLineFeed(void);
 XMLSEC_EXPORT void        xmlSecSetDefaultLineFeed(const xmlChar *linefeed);
 
 XMLSEC_EXPORT const xmlChar*    xmlSecGetNodeNsHref     (const xmlNodePtr cur);
+XMLSEC_EXPORT xmlChar*          xmlSecGetNodeContentAndTrim(const xmlNodePtr cur);
 XMLSEC_EXPORT int               xmlSecGetNodeContentAsSize(const xmlNodePtr cur,
                                                          xmlSecSize defValue,
                                                          xmlSecSize* res);
+XMLSEC_EXPORT int               xmlSecGetNodeContentAsHex (const xmlNodePtr cur,
+                                                         xmlSecBufferPtr res);
+XMLSEC_EXPORT int               xmlSecSetNodeContentAsHex (xmlNodePtr node,
+                                                         const xmlSecByte* data,
+                                                         xmlSecSize size);
 XMLSEC_EXPORT int               xmlSecCheckNodeName     (const xmlNodePtr cur,
                                                          const xmlChar *name,
                                                          const xmlChar *ns);
@@ -99,7 +108,7 @@ XMLSEC_EXPORT int               xmlSecNodeEncodeAndSetContent
                                                         (xmlNodePtr node,
                                                          const xmlChar *buffer);
 XMLSEC_EXPORT void              xmlSecAddIDs            (xmlDocPtr doc,
-                                                         xmlNodePtr cur,
+                                                         xmlNodePtr node,
                                                          const xmlChar** ids);
 XMLSEC_EXPORT xmlDocPtr         xmlSecCreateTree        (const xmlChar* rootNodeName,
                                                          const xmlChar* rootNodeNs);
@@ -109,15 +118,25 @@ XMLSEC_EXPORT xmlChar*          xmlSecGetQName          (xmlNodePtr node,
                                                          const xmlChar* href,
                                                          const xmlChar* local);
 
+/**
+ * @brief for XML tree walk.
+ * @param cur the current XML node.
+ * @param data the user data passed to the callback.
+ * @return 1 to continue the walk, 0 to stop the walk, or a negative value to stop the walk with an error.
+ */
+typedef int (*xmlSecTreeWalkCallback)                   (xmlNodePtr cur,
+                                                         void* data);
+XMLSEC_EXPORT int               xmlSecDepthFirstTreeWalk(xmlNodePtr node,
+                                                         xmlSecTreeWalkCallback callback,
+                                                         void* data);
 
 XMLSEC_EXPORT int               xmlSecPrintXmlString    (FILE * fd,
                                                          const xmlChar * str);
 
 /**
- * xmlSecIsHex:
- * @c:                  the character.
- *
- * Macro. Returns 1 if @c is a hex digit or 0 other wise.
+ * @brief Returns 1 if the character is a hex digit.
+ * @details Macro. Returns 1 if @c is a hex digit or 0 other wise.
+ * @param c the character.
  */
 #define xmlSecIsHex(c) \
     (( (('0' <= (c)) && ((c) <= '9')) || \
@@ -125,41 +144,68 @@ XMLSEC_EXPORT int               xmlSecPrintXmlString    (FILE * fd,
        (('A' <= (c)) && ((c) <= 'F')) ) ? 1 : 0)
 
 /**
- * xmlSecGetHex:
- * @c:                  the character,
- *
- * Macro. Returns the hex value of the @c.
+ * @brief Deprecated. Returns the hex value of a character.
+ * @details Deprecated. Macro. Returns the hex value of the @p ch.
+ * @param ch the character,
  */
-#define xmlSecGetHex(c) \
-        ( (('0' <= (c)) && ((c) <= '9')) ? (c) - '0' : \
-        ( (('a' <= (c)) && ((c) <= 'f')) ? (c) - 'a' + 10 :  \
-        ( (('A' <= (c)) && ((c) <= 'F')) ? (c) - 'A' + 10 : 0 )))
+#define xmlSecGetHex(ch)         xmlSecFromHex(ch)
 
-/*************************************************************************
+/**
+ * @brief Macro. Returns the hex value of the @p ch.
+ * @param ch the character,
+ */
+#define xmlSecFromHex(ch)                                                       \
+        ((xmlSecByte)(                                                          \
+            (('0' <= (ch)) && ((ch) <= '9')) ? (ch) - '0' :                     \
+                (                                                               \
+                    (('a' <= (ch)) && ((ch) <= 'f')) ? (ch) - 'a' + 10 :        \
+                    (                                                           \
+                        (('A' <= (ch)) && ((ch) <= 'F')) ? (ch) - 'A' + 10 : 0  \
+                    )                                                           \
+                )                                                               \
+        ))
+
+/**
+ * @brief Returns the hex value of a two-character pair.
+ * @details Macro. Returns the hex value of the pair (@p c1 @p c2).
+ * @param ch1 the first character,
+ * @param ch2 the second character,
+ */
+#define xmlSecFromHex2(ch1, ch2)   ((xmlSecByte)((xmlSecFromHex(ch1) << 4) | (xmlSecFromHex(ch2))))
+
+/**
+ * @brief Macro. Returns the hex character of the @p vv.
+ * @param vv the value,
+ */
+#define xmlSecToHex(vv)                                                 \
+        ((xmlChar)(                                                     \
+            ((0 <= (vv)) && ((vv) <= 9)) ? (vv) + '0' :                 \
+                (                                                       \
+                    ((10 <= (vv)) && ((vv) <= 15)) ? (vv) + 'A' : 0     \
+                )                                                       \
+        ))
+
+
+
+/******************************************************************************
  *
  * QName <-> Integer mapping
  *
- ************************************************************************/
+  *****************************************************************************/
 
 /**
- * xmlSecQName2IntegerInfo:
- * @qnameHref:          the QName href
- * @qnameLocalPart:     the QName local
- * @intValue:           the integer value
- *
- * QName <-> Integer conversion definition.
+ * @brief QName <-> Integer conversion definition.
  */
 typedef struct _xmlSecQName2IntegerInfo         xmlSecQName2IntegerInfo, *xmlSecQName2IntegerInfoPtr;
 struct _xmlSecQName2IntegerInfo {
-    const xmlChar*      qnameHref;
-    const xmlChar*      qnameLocalPart;
-    int                 intValue;
+    const xmlChar*      qnameHref;  /**< the QName href */
+    const xmlChar*      qnameLocalPart;  /**< the QName local */
+    int                 intValue;  /**< the integer value */
 };
 
 /**
- * xmlSecQName2IntegerInfoConstPtr:
- *
- * Pointer to constant QName <-> Integer conversion definition.
+ * @brief Pointer to constant QName <-> Integer conversion.
+ * @details Pointer to constant QName <-> Integer conversion definition.
  */
 typedef const xmlSecQName2IntegerInfo *         xmlSecQName2IntegerInfoConstPtr;
 
@@ -204,39 +250,31 @@ XMLSEC_EXPORT void              xmlSecQName2IntegerDebugXmlDump(xmlSecQName2Inte
                                                                  const xmlChar* name,
                                                                  FILE* output);
 
-/*************************************************************************
+/******************************************************************************
  *
  * QName <-> Bitmask mapping
  *
- ************************************************************************/
+  *****************************************************************************/
 
 /**
- * xmlSecBitMask:
- *
- * Bitmask datatype.
+ * @brief Bitmask datatype.
  */
 typedef unsigned int                                    xmlSecBitMask;
 
 /**
- * xmlSecQName2BitMaskInfo:
- * @qnameHref:          the QName href
- * @qnameLocalPart:     the QName local
- * @mask:               the bitmask value
- *
- * QName <-> Bitmask conversion definition.
+ * @brief QName <-> Bitmask conversion definition.
  */
 typedef struct _xmlSecQName2BitMaskInfo         xmlSecQName2BitMaskInfo, *xmlSecQName2BitMaskInfoPtr;
 
 struct _xmlSecQName2BitMaskInfo {
-    const xmlChar*      qnameHref;
-    const xmlChar*      qnameLocalPart;
-    xmlSecBitMask       mask;
+    const xmlChar*      qnameHref;  /**< the QName href */
+    const xmlChar*      qnameLocalPart;  /**< the QName local */
+    xmlSecBitMask       mask;  /**< the bitmask value */
 };
 
 /**
- * xmlSecQName2BitMaskInfoConstPtr:
- *
- * Pointer to constant QName <-> Bitmask conversion definition.
+ * @brief Pointer to constant QName <-> Bitmask conversion.
+ * @details Pointer to constant QName <-> Bitmask conversion definition.
  */
 typedef const xmlSecQName2BitMaskInfo*          xmlSecQName2BitMaskInfoConstPtr;
 
@@ -277,11 +315,11 @@ XMLSEC_EXPORT void              xmlSecQName2BitMaskDebugXmlDump(xmlSecQName2BitM
                                                                  FILE* output);
 
 
-/*************************************************************************
+/******************************************************************************
  *
  * Windows string conversions
  *
- ************************************************************************/
+  *****************************************************************************/
 #if defined(XMLSEC_WINDOWS)
 XMLSEC_EXPORT LPWSTR             xmlSecWin32ConvertLocaleToUnicode(const char* str);
 
@@ -300,5 +338,6 @@ XMLSEC_EXPORT LPTSTR             xmlSecWin32ConvertUtf8ToTstr     (const xmlChar
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_TREE_H__ */
+/** @} */ /** xmlsec_core_xmltree */
 
+#endif /* __XMLSEC_TREE_H__ */

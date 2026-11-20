@@ -1,22 +1,33 @@
 /**
- * XML Security Library example: Encrypting XML file with a session key and dynamicaly created template.
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Encrypts XML file using a dynamicaly created template file and a session
+ * This is free software; see the Copyright file in the source distribution for precise wording.
+ *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library example: Encrypting an XML file with a session key and a dynamically created template.
+ * @details Encrypts an XML file using a dynamically created template and a session
  * DES key (encrypted with an RSA key).
  *
  * Usage:
+ *
+ * \code{.sh}
  *      ./encrypt3 <xml-doc> <rsa-pem-key-file>
+ * \endcode
  *
- * Example:
+ * Example (note: we are using the private key here instead of the public
+ * key to make decrypt3 example work):
+ *
+ * \code{.sh}
  *      ./encrypt3 encrypt3-doc.xml rsakey.pem > encrypt3-res.xml
+ * \endcode
  *
- * The result could be decrypted with decrypt3 example:
+ * The result can be decrypted using the decrypt3 example:
+ *
+ * \code{.sh}
  *      ./decrypt3 encrypt3-res.xml
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * \endcode
  */
 #include <stdlib.h>
 #include <string.h>
@@ -55,18 +66,13 @@ main(int argc, char **argv) {
         return(1);
     }
 
-    /* Init libxml and libxslt libraries */
+    /* Init LibXML2 */
     xmlInitParser();
     LIBXML_TEST_VERSION
-    xmlLoadExtDtdDefaultValue = XML_DETECT_IDS | XML_COMPLETE_ATTRS;
-    xmlSubstituteEntitiesDefault(1);
-#ifndef XMLSEC_NO_XSLT
-    xmlIndentTreeOutput = 1;
-#endif /* XMLSEC_NO_XSLT */
 
-    /* Init libxslt */
+    /* Init LibXSLT */
 #ifndef XMLSEC_NO_XSLT
-    /* disable everything */
+    /* disable all XSLT file and network access */
     xsltSecPrefs = xsltNewSecurityPrefs();
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
@@ -76,7 +82,7 @@ main(int argc, char **argv) {
     xsltSetDefaultSecurityPrefs(xsltSecPrefs);
 #endif /* XMLSEC_NO_XSLT */
 
-    /* Init xmlsec library */
+    /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
         return(-1);
@@ -135,10 +141,10 @@ main(int argc, char **argv) {
     /* Shutdown crypto library */
     xmlSecCryptoAppShutdown();
 
-    /* Shutdown xmlsec library */
+    /* Shutdown XMLSec */
     xmlSecShutdown();
 
-    /* Shutdown libxslt/libxml */
+    /* Shutdown LibXSLT / LibXML2*/
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
@@ -149,14 +155,12 @@ main(int argc, char **argv) {
 }
 
 /**
- * load_rsa_keys:
- * @key_file:           the key filename.
- *
- * Creates simple keys manager and load RSA key from #key_file in it.
+ * @brief Creates a keys manager and loads an RSA key from a file.
+ * @details Creates a simple keys manager and loads the RSA key from #key_file into it.
  * The caller is responsible for destroying returned keys manager using
- * @xmlSecKeysMngrDestroy.
- *
- * Returns the pointer to newly created keys manager or NULL if an error
+ * #xmlSecKeysMngrDestroy.
+ * @param key_file the key filename.
+ * @return the pointer to newly created keys manager or NULL if an error
  * occurs.
  */
 xmlSecKeysMngrPtr
@@ -182,14 +186,14 @@ load_rsa_keys(char* key_file) {
     }
 
     /* load private RSA key */
-    key = xmlSecCryptoAppKeyLoad(key_file, xmlSecKeyDataFormatPem, NULL, NULL, NULL);
+    key = xmlSecCryptoAppKeyLoadEx(key_file, xmlSecKeyDataTypePublic | xmlSecKeyDataTypePrivate, xmlSecKeyDataFormatPem, NULL, NULL, NULL);
     if(key == NULL) {
         fprintf(stderr,"Error: failed to load rsa key from file \"%s\"\n", key_file);
         xmlSecKeysMngrDestroy(mngr);
         return(NULL);
     }
 
-    /* set key name to the file name, this is just an example! */
+    /* set the key name to the file name; this is only an example */
     if(xmlSecKeySetName(key, BAD_CAST key_file) < 0) {
         fprintf(stderr,"Error: failed to set key name for key from \"%s\"\n", key_file);
         xmlSecKeyDestroy(key);
@@ -211,15 +215,13 @@ load_rsa_keys(char* key_file) {
 }
 
 /**
- * encrypt_file:
- * @mngr:               the pointer to keys manager.
- * @xml_file:           the encryption template file name.
- * @key_name:           the RSA key name.
- *
- * Encrypts #xml_file using a dynamicaly created template, a session DES key
- * and an RSA key from keys manager.
- *
- * Returns 0 on success or a negative value if an error occurs.
+ * @brief Encrypts an XML file using a session DES key and RSA key transport.
+ * @details Encrypts #xml_file using a dynamically created template, a session DES key,
+ * and an RSA key from the keys manager.
+ * @param mngr the pointer to keys manager.
+ * @param xml_file the encryption template file name.
+ * @param key_name the RSA key name.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 encrypt_file(xmlSecKeysMngrPtr mngr, const char* xml_file, const char* key_name) {
@@ -236,7 +238,7 @@ encrypt_file(xmlSecKeysMngrPtr mngr, const char* xml_file, const char* key_name)
     assert(key_name);
 
     /* load template */
-    doc = xmlParseFile(xml_file);
+    doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", xml_file);
         goto done;
@@ -312,7 +314,7 @@ encrypt_file(xmlSecKeysMngrPtr mngr, const char* xml_file, const char* key_name)
         goto done;
     }
 
-    /* we template is inserted in the doc */
+    /* the template is inserted into the document */
     encDataNode = NULL;
 
     /* print encrypted data with document to stdout */
@@ -337,4 +339,3 @@ done:
     }
     return(res);
 }
-
