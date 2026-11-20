@@ -53,24 +53,23 @@ struct _xmlSecGnuTLSKeyTransportCtx {
 XMLSEC_TRANSFORM_DECLARE(GnuTLSKeyTransport, xmlSecGnuTLSKeyTransportCtx)
 #define xmlSecGnuTLSKeyTransportSize XMLSEC_TRANSFORM_SIZE(GnuTLSKeyTransport)
 
+#ifndef XMLSEC_NO_RSA_PKCS15
+
 static int      xmlSecGnuTLSKeyTransportInitialize      (xmlSecTransformPtr transform);
 static void     xmlSecGnuTLSKeyTransportFinalize        (xmlSecTransformPtr transform);
 static int      xmlSecGnuTLSKeyTransportSetKeyReq       (xmlSecTransformPtr transform,
-                                                         xmlSecKeyReqPtr keyReq);
+                                                          xmlSecKeyReqPtr keyReq);
 static int      xmlSecGnuTLSKeyTransportSetKey          (xmlSecTransformPtr transform,
-                                                         xmlSecKeyPtr key);
+                                                          xmlSecKeyPtr key);
 static int      xmlSecGnuTLSKeyTransportExecute         (xmlSecTransformPtr transform,
-                                                         int last,
-                                                         xmlSecTransformCtxPtr transformCtx);
+                                                          int last,
+                                                          xmlSecTransformCtxPtr transformCtx);
 
 static int
 xmlSecGnuTLSKeyTransportCheckId(xmlSecTransformPtr transform) {
-
-#ifndef XMLSEC_NO_RSA_PKCS15
     if(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformRsaPkcs1Id)) {
         return(1);
     }
-#endif /* XMLSEC_NO_RSA_PKCS15 */
 
     /* not found */
     return(0);
@@ -89,15 +88,13 @@ xmlSecGnuTLSKeyTransportInitialize(xmlSecTransformPtr transform) {
     /* initialize context */
     memset(ctx, 0, sizeof(xmlSecGnuTLSKeyTransportCtx));
 
-#ifndef XMLSEC_NO_RSA_PKCS15
     if(transform->id == xmlSecGnuTLSTransformRsaPkcs1Id) {
         ctx->keyId = xmlSecGnuTLSKeyDataRsaId;
     } else
-#endif /* XMLSEC_NO_RSA_PKCS15 */
 
     /* not found */
     {
-        xmlSecInvalidTransfromError(transform);
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -122,7 +119,7 @@ xmlSecGnuTLSKeyTransportFinalize(xmlSecTransformPtr transform) {
 }
 
 static int
-xmlSecGnuTLSKeyTransportSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecGnuTLSKeyTransportSetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecGnuTLSKeyTransportCtxPtr ctx;
 
     xmlSecAssert2(xmlSecGnuTLSKeyTransportCheckId(transform), -1);
@@ -157,6 +154,7 @@ xmlSecGnuTLSKeyTransportSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 
     ctx = xmlSecGnuTLSKeyTransportGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->keyData == NULL, -1);
 
     value = xmlSecKeyGetValue(key);
     xmlSecAssert2(value != NULL, -1);
@@ -175,6 +173,8 @@ xmlSecGnuTLSKeyTransportEncrypt(xmlSecGnuTLSKeyTransportCtxPtr ctx, xmlSecBuffer
     gnutls_pubkey_t pubkey;
     gnutls_datum_t plaintext;
     gnutls_datum_t encrypted = { NULL, 0 };
+    xmlSecSize keySize;
+    xmlSecSize maxPlaintextSize;
     xmlSecSize inSize;
     int ret;
     int err;
@@ -194,9 +194,24 @@ xmlSecGnuTLSKeyTransportEncrypt(xmlSecGnuTLSKeyTransportCtxPtr ctx, xmlSecBuffer
         return(-1);
     }
 
-    /* encrypt: only PKCS 1.5 is currently supported by gnutls */
+    /* check that the input fits into the key
+     * (PKCS#1 v1.5: the maximum plaintext size is the key size - 11) */
+    keySize = xmlSecKeyDataGetSize(ctx->keyData);
+    keySize = XMLSEC_BITS_TO_BYTES(keySize);
+    if(keySize <= 11) {
+        xmlSecInternalError2("xmlSecGnuTLSKeyTransportEncrypt", NULL,
+            "key size is too small for the PKCS#1 v1.5 padding: keySize=" XMLSEC_SIZE_FMT, keySize);
+        return(-1);
+    }
+    maxPlaintextSize = keySize - 11;
+    if(inSize > maxPlaintextSize) {
+        xmlSecInvalidSizeMoreThanError("Input data", inSize, maxPlaintextSize, NULL);
+        return(-1);
+    }
+
+    /* encrypt: gnutls_pubkey_encrypt_data only supports PKCS 1.5 padding */
     plaintext.data = xmlSecBufferGetData(inBuf);
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, plaintext.size, return(-1), NULL)
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, plaintext.size, return(-1), NULL);
     err = gnutls_pubkey_encrypt_data(pubkey,
 			     0 /* flags */,
 			     &plaintext,
@@ -206,7 +221,7 @@ xmlSecGnuTLSKeyTransportEncrypt(xmlSecGnuTLSKeyTransportCtxPtr ctx, xmlSecBuffer
         return(-1);
     }
 
-    /* output size expected the same as key size */
+    /* append the ciphertext (the size is equal to the key size) */
     ret = xmlSecBufferAppend(outBuf, encrypted.data, encrypted.size);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferAppend", NULL);
@@ -224,6 +239,7 @@ xmlSecGnuTLSKeyTransportDecrypt(xmlSecGnuTLSKeyTransportCtxPtr ctx, xmlSecBuffer
     gnutls_privkey_t privkey;
     gnutls_datum_t ciphertext;
     gnutls_datum_t plaintext = { NULL, 0 };
+    xmlSecSize keySize;
     xmlSecSize inSize;
     int ret;
     int err;
@@ -243,9 +259,21 @@ xmlSecGnuTLSKeyTransportDecrypt(xmlSecGnuTLSKeyTransportCtxPtr ctx, xmlSecBuffer
         return(-1);
     }
 
-    /* decrypt: only PKCS 1.5 is currently supported by gnutls */
+    /* check that the ciphertext size matches the key size */
+    keySize = xmlSecKeyDataGetSize(ctx->keyData);
+    keySize = XMLSEC_BITS_TO_BYTES(keySize);
+    if(keySize <= 0) {
+        xmlSecInternalError("xmlSecKeyDataGetSize", NULL);
+        return(-1);
+    }
+    if(inSize != keySize) {
+        xmlSecInvalidSizeError("Input data", inSize, keySize, NULL);
+        return(-1);
+    }
+
+    /* decrypt: gnutls_privkey_decrypt_data only supports PKCS 1.5 padding */
     ciphertext.data = xmlSecBufferGetData(inBuf);
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, ciphertext.size, return(-1), NULL)
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, ciphertext.size, return(-1), NULL);
     err = gnutls_privkey_decrypt_data(privkey,
 			     0 /* flags */,
 			     &ciphertext,
@@ -259,9 +287,11 @@ xmlSecGnuTLSKeyTransportDecrypt(xmlSecGnuTLSKeyTransportCtxPtr ctx, xmlSecBuffer
     ret = xmlSecBufferAppend(outBuf, plaintext.data, plaintext.size);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferAppend", NULL);
+        xmlSecMemCleanse(plaintext.data, plaintext.size);
         gnutls_free(plaintext.data);
         return(-1);
     }
+    xmlSecMemCleanse(plaintext.data, plaintext.size);
     gnutls_free(plaintext.data);
 
     /* success */
@@ -269,7 +299,8 @@ xmlSecGnuTLSKeyTransportDecrypt(xmlSecGnuTLSKeyTransportCtxPtr ctx, xmlSecBuffer
 }
 
 static int
-xmlSecGnuTLSKeyTransportExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPtr transformCtx) {
+xmlSecGnuTLSKeyTransportExecute(xmlSecTransformPtr transform, int last,
+                                 xmlSecTransformCtxPtr transformCtx XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecGnuTLSKeyTransportCtxPtr ctx = NULL;
     xmlSecBufferPtr inBuf, outBuf;
     xmlSecSize inSize, outSize;
@@ -300,7 +331,7 @@ xmlSecGnuTLSKeyTransportExecute(xmlSecTransformPtr transform, int last, xmlSecTr
         xmlSecAssert2(outSize == 0, -1);
 
         if(inSize <= 0) {
-            xmlSecInvalidTransfromStatusError(transform);
+            xmlSecInvalidTransformStatusError(transform);
             return(-1);
         }
 
@@ -331,7 +362,7 @@ xmlSecGnuTLSKeyTransportExecute(xmlSecTransformPtr transform, int last, xmlSecTr
 
     if(transform->status == xmlSecTransformStatusFinished) {
         if(inSize != 0) {
-            xmlSecInvalidTransfromStatusError2(transform,
+            xmlSecInvalidTransformStatusError2(transform,
                     "More data available in the input buffer");
             return(-1);
         }
@@ -340,30 +371,28 @@ xmlSecGnuTLSKeyTransportExecute(xmlSecTransformPtr transform, int last, xmlSecTr
     return(0);
 }
 
-#ifndef XMLSEC_NO_RSA_PKCS15
-
 static xmlSecTransformKlass xmlSecGnuTLSRsaPkcs1Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecGnuTLSKeyTransportSize,                  /* xmlSecSize objSize */
+    xmlSecGnuTLSKeyTransportSize,               /* xmlSecSize objSize */
 
     xmlSecNameRsaPkcs1,                         /* const xmlChar* name; */
     xmlSecHrefRsaPkcs1,                         /* const xmlChar* href; */
-    xmlSecTransformUsageEncryptionMethod,       /* xmlSecAlgorithmUsage usage; */
+    xmlSecTransformUsageEncryptionMethod,       /* xmlSecTransformUsage usage; */
 
-    xmlSecGnuTLSKeyTransportInitialize,            /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecGnuTLSKeyTransportFinalize,              /* xmlSecTransformFinalizeMethod finalize; */
+    xmlSecGnuTLSKeyTransportInitialize,         /* xmlSecTransformInitializeMethod initialize; */
+    xmlSecGnuTLSKeyTransportFinalize,           /* xmlSecTransformFinalizeMethod finalize; */
     NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    xmlSecGnuTLSKeyTransportSetKeyReq,             /* xmlSecTransformSetKeyMethod setKeyReq; */
-    xmlSecGnuTLSKeyTransportSetKey,                /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    xmlSecGnuTLSKeyTransportSetKeyReq,          /* xmlSecTransformSetKeyRequirementsMethod setKeyReq; */
+    xmlSecGnuTLSKeyTransportSetKey,             /* xmlSecTransformSetKeyMethod setKey; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
     NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
     NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecGnuTLSKeyTransportExecute,               /* xmlSecTransformExecuteMethod execute; */
+    xmlSecGnuTLSKeyTransportExecute,            /* xmlSecTransformExecuteMethod execute; */
 
     NULL,                                       /* void* reserved0; */
     NULL,                                       /* void* reserved1; */
@@ -441,7 +470,9 @@ xmlSecGnuTLSRsaOaepInitialize(xmlSecTransformPtr transform) {
     memset(ctx, 0, sizeof(xmlSecGnuTLSRsaOaepCtx));
 
     ctx->keyId      = xmlSecGnuTLSKeyDataRsaId;
+#ifndef XMLSEC_NO_SHA1
     ctx->digestAlg  = GNUTLS_DIG_SHA1; /* default per XMLEnc spec */
+#endif /* XMLSEC_NO_SHA1 */
 
     ret = xmlSecBufferInitialize(&(ctx->oaepParams), 0);
     if(ret < 0) {
@@ -481,7 +512,7 @@ xmlSecGnuTLSRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecGnuTLSRsaOaepCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSRsaOaepSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSRsaOaepGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -538,17 +569,8 @@ xmlSecGnuTLSRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
         digestAlg = GNUTLS_DIG_SHA512;
     } else
 #endif /* XMLSEC_NO_SHA512 */
-#ifndef XMLSEC_NO_SHA3
-    if(xmlStrcmp(oaepParams.digestAlgorithm, xmlSecHrefSha3_256) == 0) {
-        digestAlg = GNUTLS_DIG_SHA3_256;
-    } else if(xmlStrcmp(oaepParams.digestAlgorithm, xmlSecHrefSha3_384) == 0) {
-        digestAlg = GNUTLS_DIG_SHA3_384;
-    } else if(xmlStrcmp(oaepParams.digestAlgorithm, xmlSecHrefSha3_512) == 0) {
-        digestAlg = GNUTLS_DIG_SHA3_512;
-    } else
-#endif /* XMLSEC_NO_SHA3 */
     {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.digestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
@@ -558,7 +580,7 @@ xmlSecGnuTLSRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     /* GnuTLS uses the same digest for both OAEP hash and MGF1 hash.
      * If an MGF1 algorithm is specified, verify it matches the OAEP digest. */
     if(oaepParams.mgf1DigestAlgorithm == NULL) {
-        /* no MGF1 specified: GnuTLS will use OAEP digest for MGF1 (correct per XMLEnc 1.0 default) */
+        /* no MGF1 specified: default to the OAEP digest per XMLEnc 1.1 */
         mgf1DigestAlg = digestAlg;
     } else
 #ifndef XMLSEC_NO_SHA1
@@ -587,7 +609,7 @@ xmlSecGnuTLSRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #endif /* XMLSEC_NO_SHA512 */
     {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "mgf1 digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.mgf1DigestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
@@ -596,10 +618,25 @@ xmlSecGnuTLSRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
     /* GnuTLS limitation: MGF1 digest must equal the OAEP digest */
     if(mgf1DigestAlg != digestAlg) {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError3(transform,
             "GnuTLS does not support different MGF1 and OAEP digests: "
-            "mgf1=\"%s\" differs from oaep digest",
-            xmlSecErrorsSafeString(oaepParams.mgf1DigestAlgorithm));
+            "mgf1=\"%s\" differs from oaep digest \"%s\"",
+            xmlSecErrorsSafeString(oaepParams.mgf1DigestAlgorithm),
+            xmlSecErrorsSafeString(oaepParams.digestAlgorithm));
+        xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
+        return(-1);
+    }
+
+    /* GnuTLS cannot perform RSA-OAEP with SHA1 or SHA-224 digests:
+     * gnutls_x509_spki_set_rsa_oaep_params accepts them, but
+     * gnutls_pubkey_encrypt_data/gnutls_privkey_decrypt_data fail at
+     * runtime; reject them early with a clear error instead. */
+    if((digestAlg == GNUTLS_DIG_SHA1) || (digestAlg == GNUTLS_DIG_SHA224)) {
+        xmlSecInvalidTransformError2(transform,
+            "GnuTLS does not support RSA-OAEP with the SHA1 or SHA-224 digest algorithm (%s): "
+            "use SHA-256, SHA-384 or SHA-512 instead",
+            xmlSecErrorsSafeString(oaepParams.digestAlgorithm)
+        );
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
         return(-1);
     }
@@ -664,14 +701,17 @@ xmlSecGnuTLSRsaOaepSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 }
 
 static int
-xmlSecGnuTLSRsaOaepEncrypt(xmlSecGnuTLSRsaOaepCtxPtr ctx,
-                            xmlSecBufferPtr inBuf, xmlSecBufferPtr outBuf) {
+xmlSecGnuTLSRsaOaepEncrypt(xmlSecGnuTLSRsaOaepCtxPtr ctx, xmlSecBufferPtr inBuf, xmlSecBufferPtr outBuf) {
     gnutls_pubkey_t pubkey;
-    gnutls_x509_spki_t spki = NULL;
     gnutls_datum_t plaintext;
+    gnutls_x509_spki_t spki = NULL;
     gnutls_datum_t encrypted = { NULL, 0 };
+    gnutls_datum_t label;
     xmlSecByte *labelData;
     xmlSecSize labelSize;
+    xmlSecSize keySize;
+    xmlSecSize hashLen;
+    xmlSecSize maxPlaintextSize;
     xmlSecSize inSize;
     int ret;
     int err;
@@ -681,37 +721,64 @@ xmlSecGnuTLSRsaOaepEncrypt(xmlSecGnuTLSRsaOaepCtxPtr ctx,
     xmlSecAssert2(inBuf != NULL, -1);
     xmlSecAssert2(outBuf != NULL, -1);
 
-    inSize = xmlSecBufferGetSize(inBuf);
-    xmlSecAssert2(inSize > 0, -1);
-
+    /* public key */
     pubkey = xmlSecGnuTLSKeyDataRsaGetPublicKey(ctx->keyData);
     if(pubkey == NULL) {
         xmlSecInternalError("xmlSecGnuTLSKeyDataRsaGetPublicKey", NULL);
         return(-1);
     }
 
+    /* plaintext */
+    inSize = xmlSecBufferGetSize(inBuf);
+    xmlSecAssert2(inSize > 0, -1);
+
+    /* check that the input fits into the key
+     * (OAEP: the maximum plaintext size is the key size - 2 * hash size - 2) */
+    keySize = xmlSecKeyDataGetSize(ctx->keyData);
+    keySize = XMLSEC_BITS_TO_BYTES(keySize);
+    if(keySize <= 0) {
+        xmlSecInternalError("xmlSecKeyDataGetSize", NULL);
+        return(-1);
+    }
+    hashLen = (xmlSecSize)gnutls_hash_get_len(ctx->digestAlg);
+    if(keySize <= (2 * hashLen + 2)) {
+        xmlSecInternalError2("xmlSecGnuTLSRsaOaepEncrypt", NULL,
+            "key size is too small for the OAEP digest: keySize=" XMLSEC_SIZE_FMT, keySize);
+        return(-1);
+    }
+    maxPlaintextSize = keySize - (2 * hashLen + 2);
+    if(inSize > maxPlaintextSize) {
+        xmlSecInvalidSizeMoreThanError("Input data", inSize, maxPlaintextSize, NULL);
+        return(-1);
+    }
+
+    plaintext.data = xmlSecBufferGetData(inBuf);
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, plaintext.size, return(-1), NULL);
+
+    /* OAEP label (RFC 8017). A NULL label selects the empty label (the
+     * default). */
+    labelData = xmlSecBufferGetData(&(ctx->oaepParams));
+    labelSize = xmlSecBufferGetSize(&(ctx->oaepParams));
+    xmlSecAssert2((labelData != NULL) || (labelSize == 0), -1);
+
+    label.data = labelData;
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(labelSize, label.size, return(-1), NULL);
+
+    /* initialize SPKI structure */
     err = gnutls_x509_spki_init(&spki);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_x509_spki_init", err, NULL);
         return(-1);
     }
 
-    labelData = xmlSecBufferGetData(&(ctx->oaepParams));
-    labelSize = xmlSecBufferGetSize(&(ctx->oaepParams));
-    if((labelData != NULL) && (labelSize > 0)) {
-        gnutls_datum_t label;
-        label.data = labelData;
-        XMLSEC_SAFE_CAST_SIZE_TO_UINT(labelSize, label.size, gnutls_x509_spki_deinit(spki); return(-1), NULL);
-        err = gnutls_x509_spki_set_rsa_oaep_params(spki, ctx->digestAlg, &label);
-    } else {
-        err = gnutls_x509_spki_set_rsa_oaep_params(spki, ctx->digestAlg, NULL);
-    }
+    err = gnutls_x509_spki_set_rsa_oaep_params(spki, ctx->digestAlg, &label);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_x509_spki_set_rsa_oaep_params", err, NULL);
         gnutls_x509_spki_deinit(spki);
         return(-1);
     }
 
+    /* configure public key */
     err = gnutls_pubkey_set_spki(pubkey, spki, 0);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_pubkey_set_spki", err, NULL);
@@ -719,34 +786,40 @@ xmlSecGnuTLSRsaOaepEncrypt(xmlSecGnuTLSRsaOaepCtxPtr ctx,
         return(-1);
     }
 
-    plaintext.data = xmlSecBufferGetData(inBuf);
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, plaintext.size, gnutls_x509_spki_deinit(spki); return(-1), NULL);
-
+    /* encrypt */
     err = gnutls_pubkey_encrypt_data(pubkey, 0, &plaintext, &encrypted);
-    gnutls_x509_spki_deinit(spki);
     if((err != GNUTLS_E_SUCCESS) || (encrypted.data == NULL)) {
         xmlSecGnuTLSError("gnutls_pubkey_encrypt_data", err, NULL);
+        gnutls_x509_spki_deinit(spki);
         return(-1);
     }
 
+    /* set output buffer (ciphertext) */
     ret = xmlSecBufferAppend(outBuf, encrypted.data, encrypted.size);
-    gnutls_free(encrypted.data);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferAppend", NULL);
+        gnutls_x509_spki_deinit(spki);
+        gnutls_free(encrypted.data);
         return(-1);
     }
+
+    /* cleanup */
+    gnutls_x509_spki_deinit(spki);
+    gnutls_free(encrypted.data);
+
     return(0);
 }
 
 static int
-xmlSecGnuTLSRsaOaepDecrypt(xmlSecGnuTLSRsaOaepCtxPtr ctx,
-                            xmlSecBufferPtr inBuf, xmlSecBufferPtr outBuf) {
+xmlSecGnuTLSRsaOaepDecrypt(xmlSecGnuTLSRsaOaepCtxPtr ctx, xmlSecBufferPtr inBuf, xmlSecBufferPtr outBuf) {
     gnutls_privkey_t privkey;
-    gnutls_x509_spki_t spki = NULL;
     gnutls_datum_t ciphertext;
+    gnutls_x509_spki_t spki = NULL;
     gnutls_datum_t plaintext = { NULL, 0 };
+    gnutls_datum_t label;
     xmlSecByte *labelData;
     xmlSecSize labelSize;
+    xmlSecSize keySize;
     xmlSecSize inSize;
     int ret;
     int err;
@@ -756,37 +829,56 @@ xmlSecGnuTLSRsaOaepDecrypt(xmlSecGnuTLSRsaOaepCtxPtr ctx,
     xmlSecAssert2(inBuf != NULL, -1);
     xmlSecAssert2(outBuf != NULL, -1);
 
-    inSize = xmlSecBufferGetSize(inBuf);
-    xmlSecAssert2(inSize > 0, -1);
-
+    /* private key */
     privkey = xmlSecGnuTLSKeyDataRsaGetPrivateKey(ctx->keyData);
     if(privkey == NULL) {
         xmlSecInternalError("xmlSecGnuTLSKeyDataRsaGetPrivateKey", NULL);
         return(-1);
     }
 
+    /* ciphertext */
+    inSize = xmlSecBufferGetSize(inBuf);
+    xmlSecAssert2(inSize > 0, -1);
+
+    /* check that the ciphertext size matches the key size */
+    keySize = xmlSecKeyDataGetSize(ctx->keyData);
+    keySize = XMLSEC_BITS_TO_BYTES(keySize);
+    if(keySize <= 0) {
+        xmlSecInternalError("xmlSecKeyDataGetSize", NULL);
+        return(-1);
+    }
+    if(inSize != keySize) {
+        xmlSecInvalidSizeError("Input data", inSize, keySize, NULL);
+        return(-1);
+    }
+
+    ciphertext.data = xmlSecBufferGetData(inBuf);
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, ciphertext.size, return(-1), NULL);
+
+    /* OAEP label (RFC 8017). A NULL label selects the empty label (the
+     * default). */
+    labelData = xmlSecBufferGetData(&(ctx->oaepParams));
+    labelSize = xmlSecBufferGetSize(&(ctx->oaepParams));
+    xmlSecAssert2((labelData != NULL) || (labelSize == 0), -1);
+
+    label.data = labelData;
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(labelSize, label.size, return(-1), NULL);
+
+    /* initialize SPKI structure */
     err = gnutls_x509_spki_init(&spki);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_x509_spki_init", err, NULL);
         return(-1);
     }
 
-    labelData = xmlSecBufferGetData(&(ctx->oaepParams));
-    labelSize = xmlSecBufferGetSize(&(ctx->oaepParams));
-    if((labelData != NULL) && (labelSize > 0)) {
-        gnutls_datum_t label;
-        label.data = labelData;
-        XMLSEC_SAFE_CAST_SIZE_TO_UINT(labelSize, label.size, gnutls_x509_spki_deinit(spki); return(-1), NULL);
-        err = gnutls_x509_spki_set_rsa_oaep_params(spki, ctx->digestAlg, &label);
-    } else {
-        err = gnutls_x509_spki_set_rsa_oaep_params(spki, ctx->digestAlg, NULL);
-    }
+    err = gnutls_x509_spki_set_rsa_oaep_params(spki, ctx->digestAlg, &label);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_x509_spki_set_rsa_oaep_params", err, NULL);
         gnutls_x509_spki_deinit(spki);
         return(-1);
     }
 
+    /* configure private key */
     err = gnutls_privkey_set_spki(privkey, spki, 0);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_privkey_set_spki", err, NULL);
@@ -794,22 +886,28 @@ xmlSecGnuTLSRsaOaepDecrypt(xmlSecGnuTLSRsaOaepCtxPtr ctx,
         return(-1);
     }
 
-    ciphertext.data = xmlSecBufferGetData(inBuf);
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, ciphertext.size, gnutls_x509_spki_deinit(spki); return(-1), NULL);
-
+    /* decrypt */
     err = gnutls_privkey_decrypt_data(privkey, 0, &ciphertext, &plaintext);
-    gnutls_x509_spki_deinit(spki);
     if((err != GNUTLS_E_SUCCESS) || (plaintext.data == NULL)) {
         xmlSecGnuTLSError("gnutls_privkey_decrypt_data", err, NULL);
+        gnutls_x509_spki_deinit(spki);
         return(-1);
     }
 
+    /* set output buffer (plaintext) */
     ret = xmlSecBufferAppend(outBuf, plaintext.data, plaintext.size);
-    gnutls_free(plaintext.data);
+    xmlSecMemCleanse(plaintext.data, plaintext.size);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferAppend", NULL);
+        gnutls_x509_spki_deinit(spki);
+        gnutls_free(plaintext.data);
         return(-1);
     }
+
+    /* cleanup */
+    gnutls_x509_spki_deinit(spki);
+    gnutls_free(plaintext.data);
+
     return(0);
 }
 
@@ -826,11 +924,27 @@ xmlSecGnuTLSRsaOaepExecute(xmlSecTransformPtr transform, int last,
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) ||
                   (transform->operation == xmlSecTransformOperationDecrypt), -1);
     xmlSecAssert2(transformCtx != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSRsaOaepGetCtx(transform);
     if(ctx == NULL) {
         xmlSecInternalError("xmlSecGnuTLSRsaOaepGetCtx", xmlSecTransformGetName(transform));
+        return(-1);
+    }
+
+    if(ctx->digestAlg == GNUTLS_DIG_UNKNOWN) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL,
+            "No OAEP digest algorithm is specified and the default SHA1 digest is disabled");
+        return(-1);
+    }
+
+    /* GnuTLS cannot perform RSA-OAEP with SHA1 or SHA-224 digests: reject them
+     * here as well, so a transform created programmatically without NodeRead
+     * (which defaults the digest to SHA1) gets the same clear rejection. */
+    if((ctx->digestAlg == GNUTLS_DIG_SHA1) || (ctx->digestAlg == GNUTLS_DIG_SHA224)) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL,
+            "GnuTLS does not support RSA-OAEP with the SHA1 or SHA-224 digest algorithm: "
+            "use SHA-256, SHA-384 or SHA-512 instead");
         return(-1);
     }
 
@@ -847,7 +961,7 @@ xmlSecGnuTLSRsaOaepExecute(xmlSecTransformPtr transform, int last,
         xmlSecAssert2(outSize == 0, -1);
 
         if(inSize <= 0) {
-            xmlSecInvalidTransfromStatusError(transform);
+            xmlSecInvalidTransformStatusError(transform);
             return(-1);
         }
 
@@ -880,7 +994,7 @@ xmlSecGnuTLSRsaOaepExecute(xmlSecTransformPtr transform, int last,
     if(transform->status == xmlSecTransformStatusFinished) {
         inSize = xmlSecBufferGetSize(inBuf);
         if(inSize != 0) {
-            xmlSecInvalidTransfromStatusError2(transform,
+            xmlSecInvalidTransformStatusError2(transform,
                 "More data available in the input buffer");
             return(-1);
         }
@@ -890,28 +1004,28 @@ xmlSecGnuTLSRsaOaepExecute(xmlSecTransformPtr transform, int last,
 }
 
 /* Helper macro to define RSA OAEP transform klasses. */
-#define XMLSEC_GNUTLS_RSA_OAEP_KLASS(name)                                                         \
-static xmlSecTransformKlass xmlSecGnuTLS ## name ## Klass = {                                      \
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */                         \
-    xmlSecGnuTLSRsaOaepSize,                    /* xmlSecSize objSize */                           \
-    xmlSecName ## name,                         /* const xmlChar* name; */                         \
-    xmlSecHref ## name,                         /* const xmlChar* href; */                         \
-    xmlSecTransformUsageEncryptionMethod,       /* xmlSecTransformUsage usage; */                  \
-    xmlSecGnuTLSRsaOaepInitialize,              /* xmlSecTransformInitializeMethod initialize; */  \
-    xmlSecGnuTLSRsaOaepFinalize,                /* xmlSecTransformFinalizeMethod finalize; */      \
-    xmlSecGnuTLSRsaOaepNodeRead,                /* xmlSecTransformNodeReadMethod readNode; */      \
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */    \
-    xmlSecGnuTLSRsaOaepSetKeyReq,               /* xmlSecTransformSetKeyMethod setKeyReq; */       \
-    xmlSecGnuTLSRsaOaepSetKey,                  /* xmlSecTransformSetKeyMethod setKey; */          \
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */       \
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */\
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */        \
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */          \
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */        \
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */          \
-    xmlSecGnuTLSRsaOaepExecute,                 /* xmlSecTransformExecuteMethod execute; */        \
-    NULL,                                       /* void* reserved0; */                             \
-    NULL,                                       /* void* reserved1; */                             \
+#define XMLSEC_GNUTLS_RSA_OAEP_KLASS(name)                                                              \
+static xmlSecTransformKlass xmlSecGnuTLS ## name ## Klass = {                                           \
+    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */                              \
+    xmlSecGnuTLSRsaOaepSize,                    /* xmlSecSize objSize */                                \
+    xmlSecName ## name,                         /* const xmlChar* name; */                              \
+    xmlSecHref ## name,                         /* const xmlChar* href; */                              \
+    xmlSecTransformUsageEncryptionMethod,       /* xmlSecTransformUsage usage; */                       \
+    xmlSecGnuTLSRsaOaepInitialize,              /* xmlSecTransformInitializeMethod initialize; */       \
+    xmlSecGnuTLSRsaOaepFinalize,                /* xmlSecTransformFinalizeMethod finalize; */           \
+    xmlSecGnuTLSRsaOaepNodeRead,                /* xmlSecTransformNodeReadMethod readNode; */           \
+    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */         \
+    xmlSecGnuTLSRsaOaepSetKeyReq,               /* xmlSecTransformSetKeyRequirementsMethod setKeyReq; */\
+    xmlSecGnuTLSRsaOaepSetKey,                  /* xmlSecTransformSetKeyMethod setKey; */               \
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */               \
+    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */     \
+    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */             \
+    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */               \
+    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */             \
+    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */               \
+    xmlSecGnuTLSRsaOaepExecute,                 /* xmlSecTransformExecuteMethod execute; */             \
+    NULL,                                       /* void* reserved0; */                                  \
+    NULL,                                       /* void* reserved1; */                                  \
 };
 
 XMLSEC_GNUTLS_RSA_OAEP_KLASS(RsaOaep)
@@ -939,5 +1053,10 @@ xmlSecGnuTLSTransformRsaOaepEnc11GetKlass(void) {
 }
 
 #endif /* XMLSEC_NO_RSA_OAEP */
+
+#else /* XMLSEC_NO_RSA */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_RSA */

@@ -60,6 +60,8 @@ struct _xmlSecOpenSSLRsaPkcs1Ctx {
     xmlSecSize          keySize;
 };
 
+#define XMLSEC_OPENSSL_RSA_PKCS15_MIN_PADDING_SIZE      ((xmlSecSize) 11)
+
 /******************************************************************************
  *
  * RSA PKCS1 key transport transform
@@ -126,7 +128,7 @@ xmlSecOpenSSLRsaPkcs1SetKeyImpl(xmlSecOpenSSLRsaPkcs1CtxPtr ctx, EVP_PKEY* pKey,
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->pKey == NULL, -1);
     xmlSecAssert2(pKey != NULL, -1);
-    UNREFERENCED_PARAMETER(encrypt);
+    XMLSEC_UNREFERENCED(encrypt);
 
     rsa = EVP_PKEY_get0_RSA(pKey);
     xmlSecAssert2(rsa != NULL, -1);
@@ -218,12 +220,16 @@ xmlSecOpenSSLRsaPkcs1SetKeyImpl(xmlSecOpenSSLRsaPkcs1CtxPtr ctx, EVP_PKEY* pKey,
         ret = EVP_PKEY_encrypt_init(ctx->pKeyCtx);
         if (ret <= 0) {
             xmlSecOpenSSLError("EVP_PKEY_encrypt_init", NULL);
+            EVP_PKEY_CTX_free(ctx->pKeyCtx);
+            ctx->pKeyCtx = NULL;
             return (-1);
         }
     } else {
         ret = EVP_PKEY_decrypt_init(ctx->pKeyCtx);
         if (ret <= 0) {
             xmlSecOpenSSLError("EVP_PKEY_decrypt_init", NULL);
+            EVP_PKEY_CTX_free(ctx->pKeyCtx);
+            ctx->pKeyCtx = NULL;
             return (-1);
         }
     }
@@ -231,6 +237,8 @@ xmlSecOpenSSLRsaPkcs1SetKeyImpl(xmlSecOpenSSLRsaPkcs1CtxPtr ctx, EVP_PKEY* pKey,
     ret = EVP_PKEY_CTX_set_rsa_padding(ctx->pKeyCtx, RSA_PKCS1_PADDING);
     if (ret <= 0) {
         xmlSecOpenSSLError("EVP_PKEY_CTX_set_rsa_padding", NULL);
+        EVP_PKEY_CTX_free(ctx->pKeyCtx);
+        ctx->pKeyCtx = NULL;
         return (-1);
     }
 
@@ -267,7 +275,7 @@ xmlSecOpenSSLRsaPkcs1ProcessImpl(xmlSecOpenSSLRsaPkcs1CtxPtr ctx, const xmlSecBy
             return(-1);
         }
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(outLen, (*outSize), return(-1), NULL);
+    (*outSize) = outLen;
 
     /* success */
     return(0);
@@ -309,7 +317,7 @@ xmlSecOpenSSLRsaPkcs1Finalize(xmlSecTransformPtr transform) {
     }
 #endif /* XMLSEC_OPENSSL_API_300 */
 
-    memset(ctx, 0, sizeof(xmlSecOpenSSLRsaPkcs1Ctx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLRsaPkcs1Ctx));
 }
 
 static int
@@ -393,7 +401,7 @@ xmlSecOpenSSLRsaPkcs1Execute(xmlSecTransformPtr transform, int last,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformRsaPkcs1Id), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) || (transform->operation == xmlSecTransformOperationDecrypt), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLRsaPkcs1Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLRsaPkcs1GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -405,7 +413,7 @@ xmlSecOpenSSLRsaPkcs1Execute(xmlSecTransformPtr transform, int last,
 
     if((transform->status == xmlSecTransformStatusWorking) && (last == 0)) {
         /* just do nothing */
-    } else  if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
+    } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
         ret = xmlSecOpenSSLRsaPkcs1Process(transform);
         if(ret < 0) {
             xmlSecInternalError("xmlSecOpenSSLRsaPkcs1Process",
@@ -417,7 +425,7 @@ xmlSecOpenSSLRsaPkcs1Execute(xmlSecTransformPtr transform, int last,
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     return(0);
@@ -427,7 +435,7 @@ static int
 xmlSecOpenSSLRsaPkcs1Process(xmlSecTransformPtr transform) {
     xmlSecOpenSSLRsaPkcs1CtxPtr ctx;
     xmlSecBufferPtr in, out;
-    xmlSecSize inSize, outSize;
+    xmlSecSize inSize, outSize, maxPayloadSize;
     int encrypt;
     int ret;
 
@@ -458,10 +466,13 @@ xmlSecOpenSSLRsaPkcs1Process(xmlSecTransformPtr transform) {
         return(-1);
     }
 
-    /* the encoded size is equal to the keys size so we could not
-     * process more than that */
-    if((encrypt != 0) && (inSize >= ctx->keySize)) {
-        xmlSecInvalidSizeLessThanError("Input data", inSize, ctx->keySize,
+    /* the encoded size is equal to the key size so we could not
+     * process more than that; PKCS#1 v1.5 padding adds at least
+     * 11 bytes (00 || 02 || at least 8 bytes of PS || 00), so the
+     * plaintext must be at most keySize - 11 bytes long */
+    maxPayloadSize = (ctx->keySize > XMLSEC_OPENSSL_RSA_PKCS15_MIN_PADDING_SIZE) ? ctx->keySize - XMLSEC_OPENSSL_RSA_PKCS15_MIN_PADDING_SIZE : 0;
+    if((encrypt != 0) && (inSize > maxPayloadSize)) {
+        xmlSecInvalidSizeMoreThanError("Input data", inSize, maxPayloadSize,
             xmlSecTransformGetName(transform));
         return(-1);
     } else if((encrypt == 0) && (inSize != ctx->keySize)) {
@@ -651,7 +662,7 @@ xmlSecOpenSSLRsaOaepSetKeyImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, EVP_PKEY* pKey,
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->pKey == NULL, -1);
     xmlSecAssert2(pKey != NULL, -1);
-    UNREFERENCED_PARAMETER(encrypt);
+    XMLSEC_UNREFERENCED(encrypt);
 
     rsa = EVP_PKEY_get0_RSA(pKey);
     xmlSecAssert2(rsa != NULL, -1);
@@ -690,6 +701,18 @@ xmlSecOpenSSLRsaOaepProcessImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, const xmlSecByte
     xmlSecAssert2(outBuf != NULL, -1);
     xmlSecAssert2(outSize != NULL, -1);
 
+    /*
+     * the digest algorithms must have been set either by
+     * xmlSecOpenSSLRsaOaepNodeRead or by the defaults in
+     * xmlSecOpenSSLRsaOaepInitialize; a NULL value means the default
+     * SHA-1 digest is disabled and no explicit digest was specified
+     */
+    if((ctx->md == NULL) || (ctx->mgf1md == NULL)) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL,
+            "No OAEP digest algorithm is specified and the default SHA1 digest is disabled");
+        return(-1);
+    }
+
     rsa = EVP_PKEY_get0_RSA(ctx->pKey);
     xmlSecAssert2(rsa != NULL, -1);
 
@@ -711,6 +734,7 @@ xmlSecOpenSSLRsaOaepProcessImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, const xmlSecByte
                 "size=" XMLSEC_SIZE_FMT, ctx->keySize);
             return(-1);
         }
+        xmlSecBufferMakeSecure(&tmp);
 
         /* add padding */
         ret = RSA_padding_add_PKCS1_OAEP_mgf1(
@@ -720,6 +744,7 @@ xmlSecOpenSSLRsaOaepProcessImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, const xmlSecByte
             ctx->md, ctx->mgf1md);
         if(ret != 1) {
             xmlSecOpenSSLError("RSA_padding_add_PKCS1_OAEP_mgf1", NULL);
+            OPENSSL_cleanse(xmlSecBufferGetData(&tmp), ctx->keySize);
             xmlSecBufferFinalize(&tmp);
             return(-1);
         }
@@ -729,17 +754,20 @@ xmlSecOpenSSLRsaOaepProcessImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, const xmlSecByte
             outBuf, rsa, RSA_NO_PADDING);
         if(ret <= 0) {
             xmlSecOpenSSLError("RSA_public_encrypt(RSA_NO_PADDING)", NULL);
+            OPENSSL_cleanse(xmlSecBufferGetData(&tmp), ctx->keySize);
             xmlSecBufferFinalize(&tmp);
             return(-1);
         }
+        OPENSSL_cleanse(xmlSecBufferGetData(&tmp), ctx->keySize);
         xmlSecBufferFinalize(&tmp);
 
         /* success */
         XMLSEC_SAFE_CAST_INT_TO_SIZE(ret, (*outSize), return(-1), NULL);
     } else {
         /* decrypt */
-        BIGNUM * bn;
+        xmlSecSize outResSize;
         int outLen;
+        int pos;
 
         ret = RSA_private_decrypt(inLen, inBuf, outBuf, rsa, RSA_NO_PADDING);
         if(ret <= 0) {
@@ -749,44 +777,46 @@ xmlSecOpenSSLRsaOaepProcessImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, const xmlSecByte
         outLen = ret;
 
         /*
-         * the private decrypt w/o padding adds '0's at the beginning.
-         * it's not clear for me can I simply skip all '0's from the
-         * beggining so I have to do decode it back to BIGNUM and dump
-         * buffer again
+         * the private decrypt w/o padding left-pads the result with '0's
+         * up to the key length: strip the leading zeros in place.
          */
-        bn = BN_new();
-        if(bn == NULL) {
-            xmlSecOpenSSLError("BN_new()", NULL);
+        for(pos = 0; pos < outLen && outBuf[pos] == 0; ++pos) {
+            /* nothing */
+        }
+        if(pos >= outLen) {
+            /* the recovered block is all zeros: not a valid OAEP block */
+            xmlSecInvalidSizeError("Recovered encoded data size", outLen, keyLen, NULL);
+            OPENSSL_cleanse(outBuf, (*outSize));
             return(-1);
         }
-
-        if(BN_bin2bn(outBuf, outLen, bn) == NULL) {
-            xmlSecOpenSSLError2("BN_bin2bn", NULL,
-                "size=%d", outLen);
-            BN_clear_free(bn);
-            return(-1);
+        if(pos > 0) {
+            memmove(outBuf, outBuf + pos, outLen - pos);
+            outLen -= pos;
         }
 
-        ret = BN_bn2bin(bn, outBuf);
-        if(ret <= 0) {
-            xmlSecOpenSSLError("BN_bn2bin", NULL);
-            BN_clear_free(bn);
-            return(-1);
-        }
-        outLen = ret;
-        BN_clear_free(bn);
-
+        /* accept 0-length recovered message */
         ret = RSA_padding_check_PKCS1_OAEP_mgf1(
             outBuf, outLen, outBuf, outLen, keyLen,
             oaepLabel, oaepLabelLen,
             ctx->md, ctx->mgf1md);
         if(ret < 0) {
-            xmlSecOpenSSLError("RSA_padding_check_PKCS1_OAEP_mgf1",  NULL);
+            xmlSecOpenSSLError("RSA_padding_check_PKCS1_OAEP_mgf1", NULL);
+            OPENSSL_cleanse(outBuf, (*outSize));
             return(-1);
+        }
+        XMLSEC_SAFE_CAST_INT_TO_SIZE(ret, outResSize, return(-1), NULL);
+
+        /*
+         * cleanse the tail of the output buffer that held the raw
+         * OAEP-encoded message; only the first 'ret' bytes contain the
+         * recovered plaintext
+         */
+        if((*outSize) > outResSize) {
+            OPENSSL_cleanse(outBuf + outResSize, ((*outSize) - outResSize));
         }
 
         /* success */
-        XMLSEC_SAFE_CAST_INT_TO_SIZE(ret, (*outSize), return(-1), NULL);
+        (*outSize) = outResSize;
     }
 
     /* success */
@@ -822,19 +852,25 @@ xmlSecOpenSSLRsaOaepSetKeyImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, EVP_PKEY* pKey,
         ret = EVP_PKEY_encrypt_init(ctx->pKeyCtx);
         if (ret <= 0) {
             xmlSecOpenSSLError("EVP_PKEY_encrypt_init", NULL);
+            EVP_PKEY_CTX_free(ctx->pKeyCtx);
+            ctx->pKeyCtx = NULL;
             return (-1);
         }
     } else {
         ret = EVP_PKEY_decrypt_init(ctx->pKeyCtx);
         if (ret <= 0) {
             xmlSecOpenSSLError("EVP_PKEY_decrypt_init", NULL);
+            EVP_PKEY_CTX_free(ctx->pKeyCtx);
+            ctx->pKeyCtx = NULL;
             return (-1);
         }
     }
 
     ret = EVP_PKEY_CTX_set_rsa_padding(ctx->pKeyCtx, RSA_PKCS1_OAEP_PADDING);
     if (ret <= 0) {
-         xmlSecOpenSSLError("EVP_PKEY_CTX_set_rsa_padding", NULL);
+        xmlSecOpenSSLError("EVP_PKEY_CTX_set_rsa_padding", NULL);
+        EVP_PKEY_CTX_free(ctx->pKeyCtx);
+        ctx->pKeyCtx = NULL;
         return(-1);
     }
 
@@ -844,10 +880,10 @@ xmlSecOpenSSLRsaOaepSetKeyImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, EVP_PKEY* pKey,
 
 // We can put all the params into one OSSL_PARAM array and setup everything at-once.
 // However, in OpenSSL <= 3.0.7 there is a bug that mixes OAEP digest and
-// OAEP MGf1 digest (https://pullanswer.com/questions/mgf1-digest-not-set-correctly-when-configuring-rsa-evp_pkey_ctx-with-ossl_params)
+// OAEP MGF1 digest (https://pullanswer.com/questions/mgf1-digest-not-set-correctly-when-configuring-rsa-evp_pkey_ctx-with-ossl_params)
 // so we do one param at a time.
 static int
-xmlSecOpenSSSLRsaOaepSetParamsIfNeeded(xmlSecOpenSSLRsaOaepCtxPtr ctx) {
+xmlSecOpenSSLRsaOaepSetParamsIfNeeded(xmlSecOpenSSLRsaOaepCtxPtr ctx) {
     xmlSecByte* label;
     xmlSecSize labelSize;
     int ret;
@@ -923,9 +959,23 @@ xmlSecOpenSSLRsaOaepProcessImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, const xmlSecByte
     xmlSecAssert2(outBuf != NULL, -1);
     xmlSecAssert2(outSize != NULL, -1);
 
-    ret = xmlSecOpenSSSLRsaOaepSetParamsIfNeeded(ctx);
+    /*
+     * the digest algorithms must have been set either by
+     * xmlSecOpenSSLRsaOaepNodeRead or by the defaults in
+     * xmlSecOpenSSLRsaOaepInitialize; a NULL value means the default
+     * SHA-1 digest is disabled and no explicit digest was specified.
+     * Without this guard OpenSSL would silently fall back to its
+     * SHA-1 default even in XMLSEC_NO_SHA1 builds.
+     */
+    if((ctx->mdName == NULL) || (ctx->mgf1mdName == NULL)) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL,
+            "No OAEP digest algorithm is specified and the default SHA1 digest is disabled");
+        return(-1);
+    }
+
+    ret = xmlSecOpenSSLRsaOaepSetParamsIfNeeded(ctx);
     if(ret != 0) {
-        xmlSecInternalError("xmlSecOpenSSSLRsaOaepSetParamsIfNeeded", NULL);
+        xmlSecInternalError("xmlSecOpenSSLRsaOaepSetParamsIfNeeded", NULL);
         return(-1);
     }
 
@@ -944,9 +994,8 @@ xmlSecOpenSSLRsaOaepProcessImpl(xmlSecOpenSSLRsaOaepCtxPtr ctx, const xmlSecByte
         }
     }
     /* success */
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(outSizeT, (*outSize), return(-1), NULL);
+    (*outSize) = outSizeT;
     return(0);
-
 }
 #endif /* XMLSEC_OPENSSL_API_300 */
 
@@ -962,6 +1011,19 @@ xmlSecOpenSSLRsaOaepInitialize(xmlSecTransformPtr transform) {
     xmlSecAssert2(ctx != NULL, -1);
 
     memset(ctx, 0, sizeof(xmlSecOpenSSLRsaOaepCtx));
+
+    /*
+     * default digest algorithm (overridden by NodeRead if specified)
+     */
+#ifndef XMLSEC_NO_SHA1
+#ifndef XMLSEC_OPENSSL_API_300
+    ctx->md = EVP_sha1();
+    ctx->mgf1md = EVP_sha1();
+#else /* XMLSEC_OPENSSL_API_300 */
+    ctx->mdName = OSSL_DIGEST_NAME_SHA1;
+    ctx->mgf1mdName = OSSL_DIGEST_NAME_SHA1;
+#endif /* XMLSEC_OPENSSL_API_300 */
+#endif /* XMLSEC_NO_SHA1 */
 
     ret = xmlSecBufferInitialize(&(ctx->oaepParams), 0);
     if(ret < 0) {
@@ -993,7 +1055,7 @@ xmlSecOpenSSLRsaOaepFinalize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_OPENSSL_API_300 */
 
     xmlSecBufferFinalize(&(ctx->oaepParams));
-    memset(ctx, 0, sizeof(xmlSecOpenSSLRsaOaepCtx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLRsaOaepCtx));
 }
 
 /* small helper macros to reduce clutter in the code */
@@ -1019,7 +1081,7 @@ xmlSecOpenSSLRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecOpenSSLRsaOaepCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLRsaOaepSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLRsaOaepGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -1105,7 +1167,7 @@ xmlSecOpenSSLRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 #endif /* XMLSEC_NO_SHA3 */
 
     {
-       xmlSecInvalidTransfromError2(transform,
+       xmlSecInvalidTransformError2(transform,
             "digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.digestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
@@ -1152,7 +1214,7 @@ xmlSecOpenSSLRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #endif /* XMLSEC_NO_SHA512 */
     {
-       xmlSecInvalidTransfromError2(transform,
+       xmlSecInvalidTransformError2(transform,
             "mgf1 digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.mgf1DigestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
@@ -1230,7 +1292,7 @@ xmlSecOpenSSLRsaOaepSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 
     ret = xmlSecOpenSSLRsaOaepSetKeyImpl(ctx, pKey, encrypt);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataRsaGetEvp",
+        xmlSecInternalError("xmlSecOpenSSLRsaOaepSetKeyImpl",
             xmlSecTransformGetName(transform));
         return(-1);
     }
@@ -1248,7 +1310,7 @@ xmlSecOpenSSLRsaOaepExecute(xmlSecTransformPtr transform, int last,
     xmlSecAssert2(xmlSecOpenSSLRsaOaepCheckId(transform), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) || (transform->operation == xmlSecTransformOperationDecrypt), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLRsaOaepSize), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLRsaOaepGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -1260,7 +1322,7 @@ xmlSecOpenSSLRsaOaepExecute(xmlSecTransformPtr transform, int last,
 
     if((transform->status == xmlSecTransformStatusWorking) && (last == 0)) {
         /* just do nothing */
-    } else  if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
+    } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
         ret = xmlSecOpenSSLRsaOaepProcess(transform);
         if(ret < 0) {
             xmlSecInternalError("xmlSecOpenSSLRsaOaepProcess",
@@ -1272,7 +1334,7 @@ xmlSecOpenSSLRsaOaepExecute(xmlSecTransformPtr transform, int last,
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     return(0);
@@ -1301,7 +1363,7 @@ xmlSecOpenSSLRsaOaepProcess(xmlSecTransformPtr transform) {
     outSize = xmlSecBufferGetSize(out);
     xmlSecAssert2(outSize == 0, -1);
 
-    /* the encoded size is equal to the keys size so we could not
+    /* the encoded size is equal to the key size so we could not
      * process more than that */
     if (transform->operation == xmlSecTransformOperationEncrypt) {
         encrypt = 1;
@@ -1362,5 +1424,9 @@ xmlSecOpenSSLRsaOaepProcess(xmlSecTransformPtr transform) {
 }
 #endif /* XMLSEC_NO_RSA_OAEP */
 
+#else /* XMLSEC_NO_RSA */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_RSA */

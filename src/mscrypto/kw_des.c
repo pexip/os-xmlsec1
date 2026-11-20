@@ -7,7 +7,7 @@
  */
 /**
  * @addtogroup xmlsec_mscrypto_crypto
- * @brief DES Key Transport transforms implementation for MSCrypto.
+ * @brief DES Key Wrap transforms implementation for MSCrypto.
  */
 #ifndef XMLSEC_NO_DES
 #include "globals.h"
@@ -125,7 +125,7 @@ static xmlSecTransformKlass xmlSecMSCryptoKWDes3Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecMSCryptoKWDes3SetKeyReq,              /* xmlSecTransformSetKeyMethod setKeyReq; */
     xmlSecMSCryptoKWDes3SetKey,                 /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -288,7 +288,7 @@ xmlSecMSCryptoKWDes3Execute(xmlSecTransformPtr transform, int last,
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecMSCryptoTransformKWDes3Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCryptoKWDes3Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCryptoKWDes3GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -428,16 +428,17 @@ xmlSecMSCryptoKWDes3BlockEncrypt(xmlSecTransformPtr transform,
     xmlSecAssert2(keyBufSize >= XMLSEC_KW_DES3_KEY_LENGTH, -1);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(keyBufSize, dwKeyBufSize, goto done, NULL);
 
-    /* Import this key and get an HCRYPTKEY handle, we do it again and again
-       to ensure we don't go into CBC mode */
+    /* Import this key and get an HCRYPTKEY handle. We do it again and again
+       to obtain a fresh session key per call so the CBC feedback register
+       starts from the newly set IV (no chaining state leaks between calls) */
     if (!xmlSecMSCryptoImportPlainSessionBlob(ctx->desCryptProvider,
         ctx->pubPrivKey,
         ctx->desAlgorithmIdentifier,
         keyBuf,
         dwKeyBufSize,
         TRUE,
-        &cryptKey))  {
-
+        &cryptKey)
+    )  {
         xmlSecInternalError("xmlSecMSCryptoImportPlainSessionBlob", NULL);
         goto done;
     }
@@ -451,7 +452,14 @@ xmlSecMSCryptoKWDes3BlockEncrypt(xmlSecTransformPtr transform,
     }
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(dwBlockLen, blockSizeInBits, goto done, NULL);
 
-    /* set IV */
+    /* the provider must report a non-zero block size that is a multiple of 8 bits,
+     * otherwise the size checks below would divide by zero */
+    if((blockSizeInBits == 0) || ((blockSizeInBits % 8) != 0)) {
+        xmlSecInvalidSizeError("blockSizeInBits", blockSizeInBits, (xmlSecSize)8, NULL);
+        goto done;
+    }
+
+    /* set IV, the IV length must match the block length */
     if(ivSize < blockSizeInBits / 8) {
         xmlSecInvalidSizeLessThanError("ivSize", ivSize, blockSizeInBits / 8, NULL);
         goto done;
@@ -462,14 +470,17 @@ xmlSecMSCryptoKWDes3BlockEncrypt(xmlSecTransformPtr transform,
         goto done;
     }
 
-    /* Set process last block to false, since we handle padding ourselves, and MSCrypto padding
-     * can be skipped. I hope this will work .... */
     if(out != in) {
         memcpy(out, in, inSize);
     }
 
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inSize, dwCLen, goto done, NULL);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(outSize, dwOutSize, goto done, NULL);
+    if((inSize % (blockSizeInBits / 8)) != 0) {
+        xmlSecInvalidSizeNotMultipleOfError("inSize", inSize, blockSizeInBits / 8, NULL);
+        goto done;
+    }
+    /* Pass Final=FALSE to CryptEncrypt since the input is a whole number of blocks and MSCrypto's own padding must be skipped. */
     if(!CryptEncrypt(cryptKey, 0, FALSE, 0, out, &dwCLen, dwOutSize)) {
         xmlSecMSCryptoError("CryptEncrypt", NULL);
         goto done;
@@ -519,8 +530,9 @@ xmlSecMSCryptoKWDes3BlockDecrypt(xmlSecTransformPtr transform,
     xmlSecAssert2(keyBufSize >= XMLSEC_KW_DES3_KEY_LENGTH, -1);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(keyBufSize, dwKeyBufSize, goto done, NULL);
 
-    /* Import this key and get an HCRYPTKEY handle, we do it again and again
-       to ensure we don't go into CBC mode */
+    /* Import this key and get an HCRYPTKEY handle. We do it again and again
+       to obtain a fresh session key per call so the CBC feedback register
+       starts from the newly set IV (no chaining state leaks between calls) */
     if (!xmlSecMSCryptoImportPlainSessionBlob(ctx->desCryptProvider,
         ctx->pubPrivKey,
         ctx->desAlgorithmIdentifier,
@@ -542,7 +554,14 @@ xmlSecMSCryptoKWDes3BlockDecrypt(xmlSecTransformPtr transform,
     }
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(dwBlockLen, blockSizeInBits, goto done, NULL);
 
-    /* set IV */
+    /* the provider must report a non-zero block size that is a multiple of 8 bits,
+     * otherwise the size checks below would divide by zero */
+    if((blockSizeInBits == 0) || ((blockSizeInBits % 8) != 0)) {
+        xmlSecInvalidSizeError("blockSizeInBits", blockSizeInBits, (xmlSecSize)8, NULL);
+        goto done;
+    }
+
+    /* set IV, the IV length must match the block length */
     if(ivSize < blockSizeInBits / 8) {
         xmlSecInvalidSizeLessThanError("ivSize", ivSize, blockSizeInBits / 8, NULL);
         goto done;
@@ -552,13 +571,16 @@ xmlSecMSCryptoKWDes3BlockDecrypt(xmlSecTransformPtr transform,
         goto done;
     }
 
-    /* Set process last block to false, since we handle padding ourselves, and MSCrypto padding
-     * can be skipped. I hope this will work .... */
     if(out != in) {
         memcpy(out, in, inSize);
     }
 
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inSize, dwCLen, goto done, NULL);
+    if((inSize % (blockSizeInBits / 8)) != 0) {
+        xmlSecInvalidSizeNotMultipleOfError("inSize", inSize, blockSizeInBits / 8, NULL);
+        goto done;
+    }
+    /* Pass Final=FALSE to CryptDecrypt since the input is a whole number of blocks and MSCrypto's own padding must be skipped. */
     if(!CryptDecrypt(cryptKey, 0, FALSE, 0, out, &dwCLen)) {
         xmlSecMSCryptoError("CryptDecrypt", NULL);
         goto done;

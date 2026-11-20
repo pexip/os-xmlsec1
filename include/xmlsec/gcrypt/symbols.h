@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_GCRYPT_SYMBOLS_H__
-#define __XMLSEC_GCRYPT_SYMBOLS_H__
+#ifndef XMLSEC_GCRYPT_SYMBOLS_H
+#define XMLSEC_GCRYPT_SYMBOLS_H
 /**
  * @brief GCrypt back-end function symbol mappings.
  */
@@ -39,24 +39,16 @@ extern "C" {
 #define xmlSecKeyDataAesId                      xmlSecGCryptKeyDataAesId
 #define xmlSecKeyDataDesId                      xmlSecGCryptKeyDataDesId
 #define xmlSecKeyDataDsaId                      xmlSecGCryptKeyDataDsaId
-#define xmlSecKeyDataEcdId                      xmlSecGCryptKeyDataEcId
-#define xmlSecKeyDataEcdsaId                    xmlSecGCryptKeyDataEcId
 #define xmlSecKeyDataEcId                       xmlSecGCryptKeyDataEcId
+#define xmlSecKeyDataEcdsaId                    xmlSecGCryptKeyDataEcId
+/** @brief Deprecated: use xmlSecKeyDataEcdsaId instead. Retained for source compatibility with the name released in 1.3.12. */
+#define xmlSecKeyDataEcdId                      xmlSecGCryptKeyDataEcId
 #define xmlSecKeyDataHmacId                     xmlSecGCryptKeyDataHmacId
 #define xmlSecKeyDataRsaId                      xmlSecGCryptKeyDataRsaId
-#define xmlSecKeyDataX509Id                     xmlSecGCryptKeyDataX509Id
-#define xmlSecKeyDataRawX509CertId              xmlSecGCryptKeyDataRawX509CertId
 
 /******************************************************************************
  *
- * Key data store ids
- *
-  *****************************************************************************/
-#define xmlSecX509StoreId                       xmlSecGCryptX509StoreId
-
-/******************************************************************************
- *
- * Crypto transforms ids:
+ * Crypto transforms ids
  *
  * https://www.aleksey.com/xmlsec/xmldsig.html
  * https://www.aleksey.com/xmlsec/xmlenc.html
@@ -76,8 +68,6 @@ extern "C" {
 #define xmlSecTransformDsaSha1Id                xmlSecGCryptTransformDsaSha1Id
 
 #define xmlSecTransformHmacMd5Id                xmlSecGCryptTransformHmacMd5Id
-#define xmlSecTransformMd5Id                    xmlSecGCryptTransformMd5Id
-#define xmlSecTransformRipemd160Id              xmlSecGCryptTransformRipemd160Id
 
 #define xmlSecTransformEcdsaSha1Id              xmlSecGCryptTransformEcdsaSha1Id
 
@@ -94,6 +84,9 @@ extern "C" {
 #define xmlSecTransformHmacSha512Id             xmlSecGCryptTransformHmacSha512Id
 #define xmlSecTransformHmacRipemd160Id          xmlSecGCryptTransformHmacRipemd160Id
 #define xmlSecTransformHmacSha1Id               xmlSecGCryptTransformHmacSha1Id
+
+#define xmlSecTransformMd5Id                    xmlSecGCryptTransformMd5Id
+#define xmlSecTransformRipemd160Id              xmlSecGCryptTransformRipemd160Id
 
 #define xmlSecTransformRsaMd5Id                 xmlSecGCryptTransformRsaMd5Id
 #define xmlSecTransformRsaRipemd160Id           xmlSecGCryptTransformRsaRipemd160Id
@@ -113,6 +106,7 @@ extern "C" {
 #define xmlSecTransformRsaPssSha3_512Id         xmlSecGCryptTransformRsaPssSha3_512Id
 
 #define xmlSecTransformRsaPkcs1Id               xmlSecGCryptTransformRsaPkcs1Id
+
 #define xmlSecTransformRsaOaepId                xmlSecGCryptTransformRsaOaepId
 #define xmlSecTransformRsaOaepEnc11Id           xmlSecGCryptTransformRsaOaepEnc11Id
 
@@ -138,17 +132,23 @@ extern "C" {
 #define xmlSecCryptoAppDefaultKeysMngrVerifyKey xmlSecGCryptAppDefaultKeysMngrVerifyKey
 #define xmlSecCryptoAppDefaultKeysMngrLoad      xmlSecGCryptAppDefaultKeysMngrLoad
 #define xmlSecCryptoAppDefaultKeysMngrSave      xmlSecGCryptAppDefaultKeysMngrSave
+#ifndef XMLSEC_NO_X509
 #define xmlSecCryptoAppKeysMngrCertLoad         xmlSecGCryptAppKeysMngrCertLoad
 #define xmlSecCryptoAppKeysMngrCertLoadMemory   xmlSecGCryptAppKeysMngrCertLoadMemory
 #define xmlSecCryptoAppKeysMngrCrlLoad          xmlSecGCryptAppKeysMngrCrlLoad
 #define xmlSecCryptoAppKeysMngrCrlLoadMemory    xmlSecGCryptAppKeysMngrCrlLoadMemory
 #define xmlSecCryptoAppKeysMngrCrlLoadAndVerify xmlSecGCryptAppKeysMngrCrlLoadAndVerify
+#endif /* XMLSEC_NO_X509 */
 #define xmlSecCryptoAppKeyLoadEx                xmlSecGCryptAppKeyLoadEx
+#ifndef XMLSEC_NO_X509
 #define xmlSecCryptoAppPkcs12Load               xmlSecGCryptAppPkcs12Load
 #define xmlSecCryptoAppKeyCertLoad              xmlSecGCryptAppKeyCertLoad
+#endif /* XMLSEC_NO_X509 */
 #define xmlSecCryptoAppKeyLoadMemory            xmlSecGCryptAppKeyLoadMemory
+#ifndef XMLSEC_NO_X509
 #define xmlSecCryptoAppPkcs12LoadMemory         xmlSecGCryptAppPkcs12LoadMemory
 #define xmlSecCryptoAppKeyCertLoadMemory        xmlSecGCryptAppKeyCertLoadMemory
+#endif /* XMLSEC_NO_X509 */
 #define xmlSecCryptoAppGetDefaultPwdCallback    xmlSecGCryptAppGetDefaultPwdCallback
 
 #endif /* XMLSEC_CRYPTO_GCRYPT */
@@ -157,4 +157,4 @@ extern "C" {
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_GCRYPT_SYMBOLS_H__ */
+#endif /* XMLSEC_GCRYPT_SYMBOLS_H */

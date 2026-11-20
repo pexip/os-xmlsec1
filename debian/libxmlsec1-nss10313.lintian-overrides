@@ -1,0 +1,2 @@
+# no idea when this appeared. This is ancient though most probably and the SONAME changed anyway. Just override it
+libxmlsec1-nss10313: symbols-file-contains-debian-revision on symbol xmlSecNssTransformConcatKdfGetKlass@Base (libxmlsec1-nss.so.10313) [symbols]

@@ -39,8 +39,7 @@ static int
 xmlSecGCryptRsaExtractData(gcry_sexp_t s_data, const char* name, xmlSecBufferPtr out) {
     gcry_sexp_t s_tmp;
     const void *data;
-    size_t dataLen = 0;
-    xmlSecSize dataSize;
+    xmlSecSize dataSize = 0;
     int ret;
     int res = -1;
 
@@ -55,12 +54,11 @@ xmlSecGCryptRsaExtractData(gcry_sexp_t s_data, const char* name, xmlSecBufferPtr
         goto done;
     }
 
-    data = gcry_sexp_nth_data (s_tmp, 1, &dataLen);
+    data = gcry_sexp_nth_data (s_tmp, 1, &dataSize);
     if(data == NULL) {
         xmlSecGCryptError("gcry_sexp_nth_data()", (gcry_error_t)GPG_ERR_NO_ERROR, NULL);
         goto done;
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(dataLen, dataSize, goto done, NULL);
 
     ret = xmlSecBufferSetData(out, data, dataSize);
     if(ret != 0) {
@@ -323,6 +321,7 @@ static int
 xmlSecGCryptRsaPkcs1Encrypt(xmlSecGCryptRsaPkcs1CtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) {
     xmlSecSize inSize;
     int inLen;
+    gcry_sexp_t s_pub_key;
     gcry_sexp_t s_plaintext_data = NULL;
     gpg_error_t err;
     int ret;
@@ -338,7 +337,7 @@ xmlSecGCryptRsaPkcs1Encrypt(xmlSecGCryptRsaPkcs1CtxPtr ctx, xmlSecBufferPtr in, 
     XMLSEC_SAFE_CAST_SIZE_TO_INT(inSize, inLen, return(-1), NULL);
 
     err = gcry_sexp_build(&s_plaintext_data, NULL,
-            "(data (flags pkcs1)(hash-algo sha1)"
+            "(data (flags pkcs1)"
             "(value %b))",
             inLen, xmlSecBufferGetData(in));
     if((err != GPG_ERR_NO_ERROR) || (s_plaintext_data == NULL)) {
@@ -346,10 +345,16 @@ xmlSecGCryptRsaPkcs1Encrypt(xmlSecGCryptRsaPkcs1CtxPtr ctx, xmlSecBufferPtr in, 
         goto done;
     }
 
+    s_pub_key = xmlSecGCryptKeyDataRsaGetPublicKey(ctx->keyData);
+    if(s_pub_key == NULL) {
+        xmlSecInternalError("xmlSecGCryptKeyDataRsaGetPublicKey", NULL);
+        goto done;
+    }
+
     /* encrypt */
     ret = xmlSecGCryptRsaKtEncrypt(
         s_plaintext_data,
-        xmlSecGCryptKeyDataRsaGetPublicKey(ctx->keyData),
+        s_pub_key,
         out);
     if(ret != 0) {
         xmlSecInternalError("xmlSecGCryptRsaKtEncrypt", NULL);
@@ -377,10 +382,59 @@ done:
     return(res);
 }
 
+/**
+ * @brief Verifies that the input size matches the size of the RSA modulus.
+ * @details Finds the "n" (modulus) token in the private key S-expression,
+ * normalizes its size (stripping the leading 0x00 byte that libgcrypt may
+ * prepend to positive integers) and reports an error unless it matches
+ * @p inSize.
+ * @param s_priv_key the private key S-expression.
+ * @param inSize the input size to verify.
+ * @return 0 if the input size matches the modulus size or a negative value otherwise.
+ */
+static int
+xmlSecGCryptRsaKtCheckModulusSize(gcry_sexp_t s_priv_key, xmlSecSize inSize) {
+    size_t modulusSize = 0;
+    const void *modulusData;
+    gcry_sexp_t s_modulus;
+
+    xmlSecAssert2(s_priv_key != NULL, -1);
+
+    s_modulus = gcry_sexp_find_token(s_priv_key, "n", 0);
+    if(s_modulus == NULL) {
+        xmlSecGCryptError2("gcry_sexp_find_token()", (gcry_error_t)GPG_ERR_NO_ERROR, NULL,
+            "name=%s", "n");
+        return(-1);
+    }
+    modulusData = gcry_sexp_nth_data(s_modulus, 1, &modulusSize);
+    if(modulusData == NULL) {
+        xmlSecGCryptError("gcry_sexp_nth_data()", (gcry_error_t)GPG_ERR_NO_ERROR, NULL);
+        gcry_sexp_release(s_modulus);
+        return(-1);
+    }
+    /* libgcrypt may prepend a leading 0x00 byte to positive integers; strip
+     * it so the size matches the actual modulus size */
+    if((modulusSize > 0) && (((const xmlSecByte*)modulusData)[0] == 0x00)) {
+        modulusSize--;
+    }
+    gcry_sexp_release(s_modulus);
+
+    if(modulusSize > XMLSEC_SIZE_MAX) {
+        xmlSecInvalidSizeMoreThanError("Input data", modulusSize, XMLSEC_SIZE_MAX, NULL);
+        return(-1);
+    }
+    if(inSize != modulusSize) {
+        xmlSecInvalidSizeError("Input data", inSize, modulusSize, NULL);
+        return(-1);
+    }
+    return(0);
+}
+
 static int
 xmlSecGCryptRsaPkcs1Decrypt(xmlSecGCryptRsaPkcs1CtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) {
     xmlSecSize inSize;
     int inLen;
+    gcry_sexp_t s_priv_key;
     gcry_sexp_t s_encrypted_data = NULL;
     gpg_error_t err;
     int ret;
@@ -395,12 +449,24 @@ xmlSecGCryptRsaPkcs1Decrypt(xmlSecGCryptRsaPkcs1CtxPtr ctx, xmlSecBufferPtr in, 
     inSize = xmlSecBufferGetSize(in);
     XMLSEC_SAFE_CAST_SIZE_TO_INT(inSize, inLen, return(-1), NULL);
 
+    /* verify the input size: an RSA PKCS#1 v1.5 ciphertext must be exactly
+     * the size of the RSA modulus */
+    s_priv_key = xmlSecGCryptKeyDataRsaGetPrivateKey(ctx->keyData);
+    if(s_priv_key == NULL) {
+        xmlSecInternalError("xmlSecGCryptKeyDataRsaGetPrivateKey", NULL);
+        goto done;
+    }
+    ret = xmlSecGCryptRsaKtCheckModulusSize(s_priv_key, inSize);
+    if(ret < 0) {
+        goto done;
+    }
+
     err = gcry_sexp_build(&s_encrypted_data, NULL,
-            "(enc-val (flags pkcs1)(hash-algo sha1)"
+            "(enc-val (flags pkcs1)"
             "(rsa (a %b)))",
             inLen, xmlSecBufferGetData(in));
     if((err != GPG_ERR_NO_ERROR) || (s_encrypted_data == NULL)) {
-        xmlSecGCryptError("gcry_sexp_build(data)", err, NULL);
+        xmlSecGCryptError("gcry_sexp_build(enc-val)", err, NULL);
         goto done;
     }
 
@@ -410,7 +476,7 @@ xmlSecGCryptRsaPkcs1Decrypt(xmlSecGCryptRsaPkcs1CtxPtr ctx, xmlSecBufferPtr in, 
         xmlSecGCryptKeyDataRsaGetPrivateKey(ctx->keyData),
         out);
     if(ret != 0) {
-        xmlSecInternalError("xmlSecGCryptRsaKtEncrypt", NULL);
+        xmlSecInternalError("xmlSecGCryptRsaKtDecrypt", NULL);
         goto done;
     }
 
@@ -444,7 +510,7 @@ xmlSecGCryptRsaPkcs1Execute(xmlSecTransformPtr transform, int last,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGCryptTransformRsaPkcs1Id), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) || (transform->operation == xmlSecTransformOperationDecrypt), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGCryptRsaPkcs1Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGCryptRsaPkcs1GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -456,7 +522,7 @@ xmlSecGCryptRsaPkcs1Execute(xmlSecTransformPtr transform, int last,
 
     if((transform->status == xmlSecTransformStatusWorking) && (last == 0)) {
         /* just do nothing */
-    } else  if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
+    } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
         if (transform->operation == xmlSecTransformOperationEncrypt) {
             ret = xmlSecGCryptRsaPkcs1Encrypt(ctx, &(transform->inBuf), &(transform->outBuf));
             if(ret != 0) {
@@ -481,7 +547,7 @@ xmlSecGCryptRsaPkcs1Execute(xmlSecTransformPtr transform, int last,
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     return(0);
@@ -629,6 +695,11 @@ xmlSecGCryptRsaOaepInitialize(xmlSecTransformPtr transform) {
 
     memset(ctx, 0, sizeof(xmlSecGCryptRsaOaepCtx));
 
+#ifndef XMLSEC_NO_SHA1
+    /* default digest algorithm (overridden by NodeRead if specified) */
+    ctx->hashAlg = XMLSEC_GCRYPT_RSA_OAEP_HASH_SHA1;
+#endif /* XMLSEC_NO_SHA1 */
+
     ret = xmlSecBufferInitialize(&(ctx->oaepParams), 0);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferInitialize", xmlSecTransformGetName(transform));
@@ -668,7 +739,7 @@ xmlSecGCryptRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecGCryptRsaOaepCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGCryptRsaOaepSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGCryptRsaOaepGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -730,7 +801,7 @@ xmlSecGCryptRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #endif /* XMLSEC_NO_SHA512 */
     {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.digestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
@@ -739,10 +810,11 @@ xmlSecGCryptRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
     /* mgf1 algorithm */
     if (oaepParams.mgf1DigestAlgorithm == NULL) {
+        /* per the XML Encryption specification an unspecified MGF1 defaults to MGF1-SHA1 */
 #ifndef XMLSEC_NO_SHA1
         mgf1Alg = XMLSEC_GCRYPT_RSA_OAEP_HASH_SHA1;
 #else  /* XMLSEC_NO_SHA1 */
-        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL, "No OAEP mgf1 digest algorithm is specified and the default SHA1 digest is disabled");
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL, "No OAEP mgf1 digest algorithm is specified and the default SHA1 MGF1 is disabled");
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
         return(-1);
 #endif /* XMLSEC_NO_SHA1 */
@@ -777,7 +849,7 @@ xmlSecGCryptRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #endif /* XMLSEC_NO_SHA512 */
     {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "mgf1 digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.mgf1DigestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
@@ -786,10 +858,10 @@ xmlSecGCryptRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
     /* GCrypt only supports *same* algorithms for digest and mgf1 */
     if ((mgf1Alg != NULL) && (ctx->hashAlg != NULL) && (strcmp(ctx->hashAlg, mgf1Alg) != 0)) {
-        xmlSecInvalidTransfromError3(transform,
-            "for gcrypt/gnutls, rsa/oaep mgf1 algorithm=\"%s\" must be the same as digest algorithm=\"%s\"",
-            xmlSecErrorsSafeString(ctx->hashAlg),
-            xmlSecErrorsSafeString(mgf1Alg));
+        xmlSecInvalidTransformError3(transform,
+            "for gcrypt, rsa/oaep mgf1 algorithm=\"%s\" must be the same as digest algorithm=\"%s\"",
+            xmlSecErrorsSafeString(mgf1Alg),
+            xmlSecErrorsSafeString(ctx->hashAlg));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
         return(-1);
     }
@@ -860,6 +932,7 @@ static int
 xmlSecGCryptRsaOaepEncrypt(xmlSecGCryptRsaOaepCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) {
     xmlSecSize inSize, oaepParamSize;
     int inLen, oaepParamLen;
+    gcry_sexp_t s_pub_key;
     gcry_sexp_t s_plaintext_data = NULL;
     gpg_error_t err;
     int ret;
@@ -870,11 +943,21 @@ xmlSecGCryptRsaOaepEncrypt(xmlSecGCryptRsaOaepCtxPtr ctx, xmlSecBufferPtr in, xm
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(out != NULL, -1);
 
+    /* the digest algorithm must have been set either by
+     * xmlSecGCryptRsaOaepNodeRead or by the default in
+     * xmlSecGCryptRsaOaepInitialize; a NULL value means the default SHA-1
+     * digest is disabled and no explicit digest was specified */
+    if(ctx->hashAlg == NULL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL,
+            "OAEP digest algorithm is not set and the default SHA1 digest is disabled");
+        return(-1);
+    }
+
     /* setup plain text data */
     inSize = xmlSecBufferGetSize(in);
     XMLSEC_SAFE_CAST_SIZE_TO_INT(inSize, inLen, return(-1), NULL);
 
-    oaepParamSize =  xmlSecBufferGetSize(&(ctx->oaepParams));
+    oaepParamSize = xmlSecBufferGetSize(&(ctx->oaepParams));
     XMLSEC_SAFE_CAST_SIZE_TO_INT(oaepParamSize, oaepParamLen, return(-1), NULL);
 
     if(oaepParamLen > 0) {
@@ -897,10 +980,16 @@ xmlSecGCryptRsaOaepEncrypt(xmlSecGCryptRsaOaepCtxPtr ctx, xmlSecBufferPtr in, xm
         goto done;
     }
 
+    s_pub_key = xmlSecGCryptKeyDataRsaGetPublicKey(ctx->keyData);
+    if(s_pub_key == NULL) {
+        xmlSecInternalError("xmlSecGCryptKeyDataRsaGetPublicKey", NULL);
+        goto done;
+    }
+
     /* encrypt */
     ret = xmlSecGCryptRsaKtEncrypt(
         s_plaintext_data,
-        xmlSecGCryptKeyDataRsaGetPublicKey(ctx->keyData),
+        s_pub_key,
         out);
     if(ret != 0) {
         xmlSecInternalError("xmlSecGCryptRsaKtEncrypt", NULL);
@@ -932,6 +1021,7 @@ static int
 xmlSecGCryptRsaOaepDecrypt(xmlSecGCryptRsaOaepCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) {
     xmlSecSize inSize, oaepParamSize;
     int inLen, oaepParamLen;
+    gcry_sexp_t s_priv_key;
     gcry_sexp_t s_encrypted_data = NULL;
     gpg_error_t err;
     int ret;
@@ -942,11 +1032,33 @@ xmlSecGCryptRsaOaepDecrypt(xmlSecGCryptRsaOaepCtxPtr ctx, xmlSecBufferPtr in, xm
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(out != NULL, -1);
 
+    /* the digest algorithm must have been set either by
+     * xmlSecGCryptRsaOaepNodeRead or by the default in
+     * xmlSecGCryptRsaOaepInitialize; a NULL value means the default SHA-1
+     * digest is disabled and no explicit digest was specified */
+    if(ctx->hashAlg == NULL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL,
+            "OAEP digest algorithm is not set and the default SHA1 digest is disabled");
+        return(-1);
+    }
+
     /* setup encrypted data */
     inSize = xmlSecBufferGetSize(in);
     XMLSEC_SAFE_CAST_SIZE_TO_INT(inSize, inLen, return(-1), NULL);
 
-    oaepParamSize =  xmlSecBufferGetSize(&(ctx->oaepParams));
+    /* verify the input size: an RSA OAEP ciphertext must be exactly
+     * the size of the RSA modulus */
+    s_priv_key = xmlSecGCryptKeyDataRsaGetPrivateKey(ctx->keyData);
+    if(s_priv_key == NULL) {
+        xmlSecInternalError("xmlSecGCryptKeyDataRsaGetPrivateKey", NULL);
+        goto done;
+    }
+    ret = xmlSecGCryptRsaKtCheckModulusSize(s_priv_key, inSize);
+    if(ret < 0) {
+        goto done;
+    }
+
+    oaepParamSize = xmlSecBufferGetSize(&(ctx->oaepParams));
     XMLSEC_SAFE_CAST_SIZE_TO_INT(oaepParamSize, oaepParamLen, return(-1), NULL);
 
     if(oaepParamLen > 0) {
@@ -965,17 +1077,17 @@ xmlSecGCryptRsaOaepDecrypt(xmlSecGCryptRsaOaepCtxPtr ctx, xmlSecBufferPtr in, xm
                 inLen, xmlSecBufferGetData(in));
     }
     if((err != GPG_ERR_NO_ERROR) || (s_encrypted_data == NULL)) {
-        xmlSecGCryptError("gcry_sexp_build(data)", err, NULL);
+        xmlSecGCryptError("gcry_sexp_build(enc-val)", err, NULL);
         goto done;
     }
 
     /* decrypt */
     ret = xmlSecGCryptRsaKtDecrypt(
         s_encrypted_data,
-        xmlSecGCryptKeyDataRsaGetPrivateKey(ctx->keyData),
+        s_priv_key,
         out);
     if(ret != 0) {
-        xmlSecInternalError("xmlSecGCryptRsaKtEncrypt", NULL);
+        xmlSecInternalError("xmlSecGCryptRsaKtDecrypt", NULL);
         goto done;
     }
 
@@ -1009,7 +1121,7 @@ xmlSecGCryptRsaOaepExecute(xmlSecTransformPtr transform, int last,
     xmlSecAssert2(xmlSecGCryptRsaOaepCheckId(transform), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) || (transform->operation == xmlSecTransformOperationDecrypt), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGCryptRsaOaepSize), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGCryptRsaOaepGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -1021,7 +1133,7 @@ xmlSecGCryptRsaOaepExecute(xmlSecTransformPtr transform, int last,
 
     if((transform->status == xmlSecTransformStatusWorking) && (last == 0)) {
         /* just do nothing */
-    } else  if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
+    } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
         if (transform->operation == xmlSecTransformOperationEncrypt) {
             ret = xmlSecGCryptRsaOaepEncrypt(ctx, &(transform->inBuf), &(transform->outBuf));
             if(ret != 0) {
@@ -1046,7 +1158,7 @@ xmlSecGCryptRsaOaepExecute(xmlSecTransformPtr transform, int last,
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     return(0);

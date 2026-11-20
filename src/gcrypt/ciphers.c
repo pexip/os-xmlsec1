@@ -66,7 +66,6 @@ xmlSecGCryptBlockCipherCtxInit(xmlSecGCryptBlockCipherCtxPtr ctx,
                                 const xmlChar* cipherName,
                                 xmlSecTransformCtxPtr transformCtx) {
     gcry_err_code_t err;
-    size_t blockLen;
     xmlSecSize blockSize;
     int ret;
 
@@ -80,9 +79,8 @@ xmlSecGCryptBlockCipherCtxInit(xmlSecGCryptBlockCipherCtxPtr ctx,
     xmlSecAssert2(transformCtx != NULL, -1);
 
     /* iv len == block len */
-    blockLen = gcry_cipher_get_algo_blklen(ctx->cipher);
-    xmlSecAssert2(blockLen > 0, -1);
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(blockLen, blockSize, return(-1), cipherName);
+    blockSize = gcry_cipher_get_algo_blklen(ctx->cipher);
+    xmlSecAssert2(blockSize > 0, -1);
 
     if(encrypt) {
         xmlSecByte* iv;
@@ -99,8 +97,8 @@ xmlSecGCryptBlockCipherCtxInit(xmlSecGCryptBlockCipherCtxPtr ctx,
         iv = xmlSecBufferGetData(out) + outSize;
 
         /* generate and use random iv */
-        gcry_randomize(iv, blockLen, GCRY_STRONG_RANDOM);
-        err = gcry_cipher_setiv(ctx->cipherCtx, iv, blockLen);
+        gcry_randomize(iv, blockSize, GCRY_STRONG_RANDOM);
+        err = gcry_cipher_setiv(ctx->cipherCtx, iv, blockSize);
         if(err != GPG_ERR_NO_ERROR) {
             xmlSecGCryptError("gcry_cipher_setiv", err, cipherName);
             return(-1);
@@ -114,7 +112,7 @@ xmlSecGCryptBlockCipherCtxInit(xmlSecGCryptBlockCipherCtxPtr ctx,
         xmlSecAssert2(xmlSecBufferGetData(in) != NULL, -1);
 
         /* set iv */
-        err = gcry_cipher_setiv(ctx->cipherCtx, xmlSecBufferGetData(in), blockLen);
+        err = gcry_cipher_setiv(ctx->cipherCtx, xmlSecBufferGetData(in), blockSize);
         if(err != GPG_ERR_NO_ERROR) {
             xmlSecGCryptError("gcry_cipher_setiv", err, cipherName);
             return(-1);
@@ -156,7 +154,7 @@ xmlSecGCryptBlockCipherCtxUpdate(xmlSecGCryptBlockCipherCtxPtr ctx,
 
     blockLen = gcry_cipher_get_algo_blklen(ctx->cipher);
     xmlSecAssert2(blockLen > 0, -1);
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(blockLen, blockSize, return(-1), cipherName);
+    blockSize = blockLen;
 
     inSize = xmlSecBufferGetSize(in);
     outSize = xmlSecBufferGetSize(out);
@@ -174,7 +172,12 @@ xmlSecGCryptBlockCipherCtxUpdate(xmlSecGCryptBlockCipherCtxPtr ctx,
     }
     inSize = inBlocks * blockSize;
 
-    /* we write out the input size plus may be one block */
+    /* we write out the input size plus maybe one block */
+    if((inSize > XMLSEC_SIZE_MAX - blockSize) || (outSize > XMLSEC_SIZE_MAX - inSize - blockSize)) {
+        xmlSecInternalError4("xmlSecBufferSetMaxSize", cipherName,
+            "outSize=" XMLSEC_SIZE_FMT "; inSize=" XMLSEC_SIZE_FMT "; blockSize=" XMLSEC_SIZE_FMT, outSize, inSize, blockSize);
+        return(-1);
+    }
     ret = xmlSecBufferSetMaxSize(out, outSize + inSize + blockSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetMaxSize", cipherName,
@@ -241,7 +244,7 @@ xmlSecGCryptBlockCipherCtxFinal(xmlSecGCryptBlockCipherCtxPtr ctx,
 
     blockLen = gcry_cipher_get_algo_blklen(ctx->cipher);
     xmlSecAssert2(blockLen > 0, -1);
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(blockLen, blockSize, return(-1), cipherName);
+    blockSize = blockLen;
 
     inSize = xmlSecBufferGetSize(in);
     outSize = xmlSecBufferGetSize(out);
@@ -272,6 +275,11 @@ xmlSecGCryptBlockCipherCtxFinal(xmlSecGCryptBlockCipherCtxPtr ctx,
     }
 
     /* process last block */
+    if((blockSize > (XMLSEC_SIZE_MAX / 2)) || (outSize > XMLSEC_SIZE_MAX - 2 * blockSize)) {
+        xmlSecInternalError3("xmlSecBufferSetMaxSize", cipherName,
+            "outSize=" XMLSEC_SIZE_FMT "; blockSize=" XMLSEC_SIZE_FMT, outSize, blockSize);
+        return(-1);
+    }
     ret = xmlSecBufferSetMaxSize(out, outSize + 2 * blockSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetMaxSize", cipherName,
@@ -299,9 +307,16 @@ xmlSecGCryptBlockCipherCtxFinal(xmlSecGCryptBlockCipherCtxPtr ctx,
     if(encrypt == 0) {
         xmlSecSize padding;
 
-        /* check padding */
+        /* Check padding:
+         *
+         * XML Encryption (W3C) uses PKCS#5-style padding: a full block is appended
+         * whose last octet holds the padding length, while the remaining padding octets
+         * are filled with random bytes (see the encrypt branch above). This is NOT strict
+         * PKCS#7 (where every padding octet equals the length), so the other octets are
+         * deliberately not validated for equality See the XML Encryption specification
+         * for details. */
         padding = (xmlSecSize)outBuf[blockLen - 1];
-        if(inSize < padding) {
+        if((padding == 0) || (inSize < padding)) {
             xmlSecInvalidSizeLessThanError("Input data padding",
                     inSize, padding, cipherName);
             return(-1);
@@ -413,7 +428,7 @@ xmlSecGCryptBlockCipherInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_AES */
 
     if(1) {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -469,7 +484,7 @@ xmlSecGCryptBlockCipherSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr 
     keyBitsSize = 8 * gcry_cipher_get_algo_keylen(ctx->cipher);
     xmlSecAssert2(keyBitsSize > 0, -1);
 
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(keyBitsSize, keyReq->keyBitsSize, return(-1), xmlSecTransformGetName(transform));
+    keyReq->keyBitsSize = keyBitsSize;
     return(0);
 }
 
@@ -496,7 +511,7 @@ xmlSecGCryptBlockCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 
     keySizeT = gcry_cipher_get_algo_keylen(ctx->cipher);
     xmlSecAssert2(keySizeT > 0, -1);
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(keySizeT, keySize, return(-1), xmlSecTransformGetName(transform));
+    keySize = keySizeT;
 
     buffer = xmlSecKeyDataBinaryValueGetBuffer(xmlSecKeyGetValue(key));
     xmlSecAssert2(buffer != NULL, -1);
@@ -581,11 +596,8 @@ xmlSecGCryptBlockCipherExecute(xmlSecTransformPtr transform, int last, xmlSecTra
     } else if(transform->status == xmlSecTransformStatusFinished) {
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
-    } else if(transform->status == xmlSecTransformStatusNone) {
-        /* the only way we can get here is if there is no enough data in the input */
-        xmlSecAssert2(last == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 

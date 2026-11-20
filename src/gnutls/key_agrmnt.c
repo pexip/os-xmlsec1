@@ -13,10 +13,7 @@
 
 #include "globals.h"
 
-#include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 
 #include <gnutls/gnutls.h>
 #include <gnutls/abstract.h>
@@ -71,6 +68,7 @@ static int              xmlSecGnuTLSKeyAgreementExecute         (xmlSecTransform
 /* Helper functions */
 static int              xmlSecGnuTLSKeyAgreementGenerateSecret  (xmlSecGnuTLSKeyAgreementCtxPtr ctx,
                                                                   xmlSecTransformOperation operation,
+                                                                  xmlSecTransformPtr transform,
                                                                   xmlSecKeyDataPtr kamKeyData,
                                                                   xmlSecBufferPtr secret);
 /******************************************************************************
@@ -181,7 +179,7 @@ xmlSecGnuTLSKeyAgreementSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSKeyAgreementSize), -1);
     xmlSecAssert2(key != NULL, -1);
 
-    /* key agreement uses two keys from ctxTransform->extraKeyData (KAM key data) */
+    /* key agreement uses two keys from transformCtx->extraKeyData (KAM key data) */
     return(0);
 }
 
@@ -257,11 +255,12 @@ xmlSecGnuTLSKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTr
     } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
         xmlSecBuffer secret;
 
-        ret = xmlSecBufferInitialize(&secret, 64);
+        ret = xmlSecBufferInitialize(&secret, 128); /* greater than the max possible size (66 bytes for ECDH P-521) */
         if(ret < 0) {
             xmlSecInternalError("xmlSecBufferInitialize", xmlSecTransformGetName(transform));
             return(-1);
         }
+        xmlSecBufferMakeSecure(&secret);
 
         /* Step 1: derive shared secret using gnutls_privkey_derive_secret */
         kamKeyData = xmlSecTransformCtxExtraKeyDataGet(transformCtx, xmlSecKeyDataKAMId);
@@ -270,25 +269,23 @@ xmlSecGnuTLSKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTr
             xmlSecBufferFinalize(&secret);
             return(-1);
         }
-        ret = xmlSecGnuTLSKeyAgreementGenerateSecret(ctx, transform->operation, kamKeyData, &secret);
+        ret = xmlSecGnuTLSKeyAgreementGenerateSecret(ctx, transform->operation, transform, kamKeyData, &secret);
         if(ret < 0) {
             xmlSecInternalError("xmlSecGnuTLSKeyAgreementGenerateSecret", xmlSecTransformGetName(transform));
-            xmlSecBufferEmpty(&secret);
             xmlSecBufferFinalize(&secret);
             return(-1);
         }
 
-        /* Step 2: derive output key with KDF (ConcatKDF) */
+        /* Step 2: derive output key with the KDF specified by the KeyDerivationMethod element */
         ret = xmlSecTransformKAMExecuteKdf(&(ctx->params), transform->operation, &secret, out,
             transform->expectedOutputSize, transformCtx);
         if(ret < 0) {
             xmlSecInternalError("xmlSecTransformKAMExecuteKdf", xmlSecTransformGetName(transform));
-            xmlSecBufferEmpty(&secret);
             xmlSecBufferFinalize(&secret);
             return(-1);
         }
 
-        xmlSecBufferEmpty(&secret);
+        /* automatically cleansed on finalize */
         xmlSecBufferFinalize(&secret);
 
         transform->status = xmlSecTransformStatusFinished;
@@ -297,7 +294,7 @@ xmlSecGnuTLSKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTr
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -307,7 +304,7 @@ xmlSecGnuTLSKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTr
 /* Derive shared secret using gnutls_privkey_derive_secret */
 static int
 xmlSecGnuTLSKeyAgreementGenerateSecret(xmlSecGnuTLSKeyAgreementCtxPtr ctx, xmlSecTransformOperation operation,
-    xmlSecKeyDataPtr kamKeyData, xmlSecBufferPtr secret
+    xmlSecTransformPtr transform, xmlSecKeyDataPtr kamKeyData, xmlSecBufferPtr secret
 ) {
     xmlSecKeyDataKAM* kamData;
     xmlSecKeyDataPtr myKeyValue, otherKeyValue;
@@ -322,7 +319,9 @@ xmlSecGnuTLSKeyAgreementGenerateSecret(xmlSecGnuTLSKeyAgreementCtxPtr ctx, xmlSe
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(kamKeyData != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(kamKeyData, xmlSecKeyDataKAMId), -1);
+    xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(secret != NULL, -1);
+    xmlSecAssert2(xmlSecBufferIsSecure(secret), -1); /* we expect secure buffer for the secret */
 
     kamData = (xmlSecKeyDataKAM*)kamKeyData;
     xmlSecAssert2(kamData != NULL, -1);
@@ -359,9 +358,21 @@ xmlSecGnuTLSKeyAgreementGenerateSecret(xmlSecGnuTLSKeyAgreementCtxPtr ctx, xmlSe
     /* get the GnuTLS key handles based on key data type */
 #ifndef XMLSEC_NO_EC
     if(xmlSecKeyDataCheckId(myKeyValue, xmlSecGnuTLSKeyDataEcId)) {
+        if(!xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformEcdhId)) {
+            xmlSecInvalidTransformError2(transform,
+                "key data \"%s\" is not compatible with this key agreement transform",
+                xmlSecErrorsSafeString(xmlSecKeyDataGetName(myKeyValue)));
+            goto done;
+        }
+
         myPrivKey = xmlSecGnuTLSKeyDataEcGetPrivateKey(myKeyValue);
         if(myPrivKey == NULL) {
             xmlSecInternalError("xmlSecGnuTLSKeyDataEcGetPrivateKey", NULL);
+            goto done;
+        }
+
+        if(!xmlSecKeyDataCheckId(otherKeyValue, xmlSecGnuTLSKeyDataEcId)) {
+            xmlSecInvalidDataError("other key is not EC key data", NULL);
             goto done;
         }
 
@@ -374,9 +385,22 @@ xmlSecGnuTLSKeyAgreementGenerateSecret(xmlSecGnuTLSKeyAgreementCtxPtr ctx, xmlSe
 #endif /* XMLSEC_NO_EC */
 #ifndef XMLSEC_NO_XDH
     if(xmlSecKeyDataCheckId(myKeyValue, xmlSecGnuTLSKeyDataXdhId)) {
+        if(!(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformX25519Id) ||
+             xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformX448Id))) {
+            xmlSecInvalidTransformError2(transform,
+                "key data \"%s\" is not compatible with this key agreement transform",
+                xmlSecErrorsSafeString(xmlSecKeyDataGetName(myKeyValue)));
+            goto done;
+        }
+
         myPrivKey = xmlSecGnuTLSKeyDataXdhGetPrivateKey(myKeyValue);
         if(myPrivKey == NULL) {
             xmlSecInternalError("xmlSecGnuTLSKeyDataXdhGetPrivateKey", NULL);
+            goto done;
+        }
+
+        if(!xmlSecKeyDataCheckId(otherKeyValue, xmlSecGnuTLSKeyDataXdhId)) {
+            xmlSecInvalidDataError("other key is not XDH key data", NULL);
             goto done;
         }
 
@@ -394,16 +418,27 @@ xmlSecGnuTLSKeyAgreementGenerateSecret(xmlSecGnuTLSKeyAgreementCtxPtr ctx, xmlSe
 
     /* derive shared secret; GnuTLS allocates secretDatum.data */
     err = gnutls_privkey_derive_secret(myPrivKey, otherPubKey, NULL, &secretDatum, 0);
-    if((err != GNUTLS_E_SUCCESS) || (secretDatum.data == NULL) || (secretDatum.size == 0)) {
+    if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_privkey_derive_secret", err, NULL);
+        goto done;
+    }
+    if((secretDatum.data == NULL) || (secretDatum.size == 0)) {
+        xmlSecInternalError("gnutls_privkey_derive_secret returned no data", NULL);
         goto done;
     }
 
     /* validate secret length */
     XMLSEC_SAFE_CAST_UINT_TO_SIZE(secretDatum.size, secretSize, goto done, NULL);
     if((ctx->expected_secret_len != 0) && (secretSize != ctx->expected_secret_len)) {
+        char expectedLenStr[32];
+
+        ret = xmlStrPrintf(BAD_CAST expectedLenStr, sizeof(expectedLenStr), XMLSEC_SIZE_FMT, ctx->expected_secret_len);
+        if(ret < 0) {
+            xmlSecInternalError("xmlStrPrintf", NULL);
+            goto done;
+        }
         xmlSecInvalidSizeDataError("gnutls_privkey_derive_secret secret size",
-            secretSize, "expected", NULL);
+            secretSize, expectedLenStr, NULL);
         goto done;
     }
 
@@ -420,11 +455,8 @@ xmlSecGnuTLSKeyAgreementGenerateSecret(xmlSecGnuTLSKeyAgreementCtxPtr ctx, xmlSe
 done:
     if(secretDatum.data != NULL) {
         /* securely wipe and free the GnuTLS-allocated secret */
-        memset(secretDatum.data, 0, secretDatum.size);
+        xmlSecMemCleanse(secretDatum.data, secretDatum.size);
         gnutls_free(secretDatum.data);
-    }
-    if((res != 0) && (secret != NULL)) {
-        xmlSecBufferEmpty(secret);
     }
     return(res);
 }
@@ -467,8 +499,8 @@ static xmlSecTransformKlass xmlSecGnuTLS ## name ## Klass = {                   
 XMLSEC_GNUTLS_KEY_AGREEMENT_KLASS(Ecdh)
 
 /**
- * @brief The ECDH-ES key agreement transform klass.
- * @return the ECDH-ES key agreement transform klass.
+ * @brief The ECDH key agreement transform klass.
+ * @return the ECDH key agreement transform klass.
  */
 xmlSecTransformId
 xmlSecGnuTLSTransformEcdhGetKlass(void) {

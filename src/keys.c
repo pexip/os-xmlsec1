@@ -71,7 +71,7 @@ xmlSecKeyUseWithReset(xmlSecKeyUseWithPtr keyUseWith) {
 }
 
 /**
- * @brief Copies information from @p dst to @p src.
+ * @brief Copies information from @p src to @p dst.
  * @param dst the pointer to destination object.
  * @param src the pointer to source object.
  *
@@ -81,6 +81,10 @@ int
 xmlSecKeyUseWithCopy(xmlSecKeyUseWithPtr dst, xmlSecKeyUseWithPtr src) {
     xmlSecAssert2(dst != NULL, -1);
     xmlSecAssert2(src != NULL, -1);
+
+    if(dst == src) {
+        return(0);
+    }
 
     return(xmlSecKeyUseWithSet(dst, src->application, src->identifier));
 }
@@ -105,8 +109,6 @@ xmlSecKeyUseWithCreate(const xmlChar* application, const xmlChar* identifier) {
         xmlSecMallocError(sizeof(xmlSecKeyUseWith), NULL);
         return(NULL);
     }
-    memset(keyUseWith, 0, sizeof(xmlSecKeyUseWith));
-
     ret = xmlSecKeyUseWithInitialize(keyUseWith);
     if(ret < 0) {
         xmlSecInternalError("xmlSecKeyUseWithInitialize", NULL);
@@ -221,7 +223,7 @@ xmlSecKeyUseWithDebugDump(xmlSecKeyUseWithPtr keyUseWith, FILE* output) {
     xmlSecAssert(keyUseWith != NULL);
     xmlSecAssert(output != NULL);
 
-    fprintf(output, "=== KeyUseWith: application=\"%s\",identifier=\"%s\"\n",
+    fprintf(output, "=== KeyUseWith: application=\"%s\", identifier=\"%s\"\n",
                 (keyUseWith->application) ? keyUseWith->application : BAD_CAST "",
                 (keyUseWith->identifier) ? keyUseWith->identifier : BAD_CAST "");
 }
@@ -264,9 +266,9 @@ static xmlSecPtrListKlass xmlSecKeyUseWithPtrListKlass = {
 };
 
 /**
- * @brief The key data list klass.
+ * @brief The key use with list klass.
  *
- * @return pointer to the key data list klass.
+ * @return pointer to the key use with list klass.
  */
 xmlSecPtrListId
 xmlSecKeyUseWithPtrListGetKlass(void) {
@@ -301,7 +303,6 @@ xmlSecKeyReqInitialize(xmlSecKeyReqPtr keyReq) {
         return(-1);
     }
 
-
     return(0);
 }
 
@@ -330,7 +331,7 @@ xmlSecKeyReqReset(xmlSecKeyReqPtr keyReq) {
 
     xmlSecPtrListEmpty(&keyReq->keyUseWithList);
     keyReq->keyId       = NULL;
-    keyReq->keyType     = 0;
+    keyReq->keyType     = xmlSecKeyDataTypeUnknown;
     keyReq->keyUsage    = xmlSecKeyUsageAny;
     keyReq->keyBitsSize = 0;
 }
@@ -341,7 +342,7 @@ xmlSecKeyReqReset(xmlSecKeyReqPtr keyReq) {
  * @param dst the pointer to destination object.
  * @param src the pointer to source object.
  *
- * @return 0 on success and a negative value if an error occurs.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecKeyReqCopy(xmlSecKeyReqPtr dst, xmlSecKeyReqPtr src) {
@@ -349,6 +350,12 @@ xmlSecKeyReqCopy(xmlSecKeyReqPtr dst, xmlSecKeyReqPtr src) {
 
     xmlSecAssert2(dst != NULL, -1);
     xmlSecAssert2(src != NULL, -1);
+
+    if(dst == src) {
+        return(0);
+    }
+
+    xmlSecPtrListEmpty(&dst->keyUseWithList);
 
     dst->keyId          = src->keyId;
     dst->keyType        = src->keyType;
@@ -375,17 +382,28 @@ xmlSecKeyReqCopy(xmlSecKeyReqPtr dst, xmlSecKeyReqPtr src) {
  */
 int
 xmlSecKeyReqMatchKey(xmlSecKeyReqPtr keyReq, xmlSecKeyPtr key) {
+    xmlSecKeyDataPtr value;
+
     xmlSecAssert2(keyReq != NULL, -1);
-    xmlSecAssert2(xmlSecKeyIsValid(key), -1);
+    xmlSecAssert2(key != NULL, -1);
 
     if((keyReq->keyType != xmlSecKeyDataTypeUnknown) && ((xmlSecKeyGetType(key) & keyReq->keyType) == 0)) {
         return(0);
     }
-    if((keyReq->keyUsage != xmlSecKeyDataUsageUnknown) && ((keyReq->keyUsage & key->usage) == 0)) {
+    if((keyReq->keyUsage != xmlSecKeyUsageUnknown) && ((keyReq->keyUsage & key->usage) == 0)) {
         return(0);
     }
 
-    return(xmlSecKeyReqMatchKeyValue(keyReq, xmlSecKeyGetValue(key)));
+    value = xmlSecKeyGetValue(key);
+    if(value == NULL) {
+        /* a key without a value can never match the requirements; report it
+         * as a non-match (0) rather than an error (-1) so that key store
+         * searches can skip such keys instead of aborting */
+        return(0);
+    }
+    xmlSecAssert2(xmlSecKeyDataIsValid(value), -1);
+
+    return(xmlSecKeyReqMatchKeyValue(keyReq, value));
 }
 
 /**
@@ -535,6 +553,10 @@ xmlSecKeyCopy(xmlSecKeyPtr keyDst, xmlSecKeyPtr keySrc) {
     xmlSecAssert2(keyDst != NULL, -1);
     xmlSecAssert2(keySrc != NULL, -1);
 
+    if(keyDst == keySrc) {
+        return(0);
+    }
+
     /* empty destination */
     xmlSecKeyEmpty(keyDst);
 
@@ -577,7 +599,7 @@ xmlSecKeyCopy(xmlSecKeyPtr keyDst, xmlSecKeyPtr keySrc) {
     }
 
 /**
- * @brief Swaps key data for @p key1 and#key2
+ * @brief Swaps key data for @p key1 and @p key2
  * @param key1 the first key.
  * @param key2 the second key.
  *
@@ -639,7 +661,7 @@ xmlSecKeyDuplicate(xmlSecKeyPtr key) {
  */
 int
 xmlSecKeyMatch(xmlSecKeyPtr key, const xmlChar *name, xmlSecKeyReqPtr keyReq) {
-    xmlSecAssert2(xmlSecKeyIsValid(key), -1);
+    xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(keyReq != NULL, -1);
 
     if((name != NULL) && (!xmlStrEqual(xmlSecKeyGetName(key), name))) {
@@ -766,6 +788,12 @@ xmlSecKeyGetValue(xmlSecKeyPtr key) {
 int
 xmlSecKeySetValue(xmlSecKeyPtr key, xmlSecKeyDataPtr value) {
     xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2((value == NULL) || xmlSecKeyDataIsValid(value), -1);
+
+    /* do nothing if the same value is set again */
+    if(value == key->value) {
+        return(0);
+    }
 
     if(key->value != NULL) {
         xmlSecKeyDataDestroy(key->value);
@@ -885,10 +913,19 @@ xmlSecKeyAdoptData(xmlSecKeyPtr key, xmlSecKeyDataPtr data) {
 
     /* special cases */
     if(data->id == xmlSecKeyDataValueId) {
+        /* do nothing if the same value is adopted again */
+        if(data == key->value) {
+            return(0);
+        }
         if(key->value != NULL) {
             xmlSecKeyDataDestroy(key->value);
         }
         key->value = data;
+        return(0);
+    }
+
+    /* do nothing if the data is already the key's value */
+    if(data == key->value) {
         return(0);
     }
 
@@ -900,11 +937,14 @@ xmlSecKeyAdoptData(xmlSecKeyPtr key, xmlSecKeyDataPtr data) {
         }
     }
 
-
     size = xmlSecPtrListGetSize(key->dataList);
     for(pos = 0; pos < size; ++pos) {
         tmp = (xmlSecKeyDataPtr)xmlSecPtrListGetItem(key->dataList, pos);
         if((tmp != NULL) && (tmp->id == data->id)) {
+            /* do nothing if the same data is already present */
+            if(tmp == data) {
+                return(0);
+            }
             return(xmlSecPtrListSet(key->dataList, data, pos));
         }
     }
@@ -920,13 +960,15 @@ xmlSecKeyAdoptData(xmlSecKeyPtr key, xmlSecKeyDataPtr data) {
  */
 void
 xmlSecKeyDebugDump(xmlSecKeyPtr key, FILE *output) {
-    xmlSecAssert(xmlSecKeyIsValid(key));
+    xmlSecAssert(key != NULL);
     xmlSecAssert(output != NULL);
 
     fprintf(output, "== KEY\n");
-    fprintf(output, "=== method: %s\n",
-            (key->value->id->dataNodeName != NULL) ?
-            (char*)(key->value->id->dataNodeName) : "NULL");
+    if(key->value != NULL) {
+        fprintf(output, "=== method: %s\n",
+                (key->value->id->dataNodeName != NULL) ?
+                (char*)(key->value->id->dataNodeName) : "NULL");
+    }
 
     fprintf(output, "=== key type: ");
     if((xmlSecKeyGetType(key) & xmlSecKeyDataTypeSymmetric) != 0) {
@@ -965,14 +1007,16 @@ xmlSecKeyDebugDump(xmlSecKeyPtr key, FILE *output) {
  */
 void
 xmlSecKeyDebugXmlDump(xmlSecKeyPtr key, FILE *output) {
-    xmlSecAssert(xmlSecKeyIsValid(key));
+    xmlSecAssert(key != NULL);
     xmlSecAssert(output != NULL);
 
     fprintf(output, "<KeyInfo>\n");
 
-    fprintf(output, "<KeyMethod>");
-    xmlSecPrintXmlString(output, key->value->id->dataNodeName);
-    fprintf(output, "</KeyMethod>\n");
+    if(key->value != NULL) {
+        fprintf(output, "<KeyMethod>");
+        xmlSecPrintXmlString(output, key->value->id->dataNodeName);
+        fprintf(output, "</KeyMethod>\n");
+    }
 
     fprintf(output, "<KeyType>");
     if((xmlSecKeyGetType(key) & xmlSecKeyDataTypeSymmetric) != 0) {
@@ -1153,27 +1197,23 @@ xmlSecKeyReadBinaryFile(xmlSecKeyDataId dataId, const char* filename) {
     /* read file to buffer */
     ret = xmlSecBufferInitialize(&buffer, 0);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferInitialize",
-                            xmlSecKeyDataKlassGetName(dataId));
+        xmlSecInternalError("xmlSecBufferInitialize", xmlSecKeyDataKlassGetName(dataId));
         return(NULL);
     }
+    xmlSecBufferMakeSecure(&buffer); /* mark buffer as sensitive */
 
     ret = xmlSecBufferReadFile(&buffer, filename);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecBufferReadFile",
-                             xmlSecKeyDataKlassGetName(dataId),
-                             "filename=%s",
-                             xmlSecErrorsSafeString(filename));
+        xmlSecInternalError2("xmlSecBufferReadFile", xmlSecKeyDataKlassGetName(dataId),
+            "filename=%s", xmlSecErrorsSafeString(filename));
         xmlSecBufferFinalize(&buffer);
         return(NULL);
     }
 
     key = xmlSecKeyReadBuffer(dataId, &buffer);
     if(key == NULL) {
-        xmlSecInternalError2("xmlSecKeyReadBuffer",
-                             xmlSecKeyDataKlassGetName(dataId),
-                             "filename=%s",
-                             xmlSecErrorsSafeString(filename));
+        xmlSecInternalError2("xmlSecKeyReadBuffer", xmlSecKeyDataKlassGetName(dataId),
+            "filename=%s", xmlSecErrorsSafeString(filename));
         xmlSecBufferFinalize(&buffer);
         return(NULL);
     }
@@ -1201,25 +1241,23 @@ xmlSecKeyReadMemory(xmlSecKeyDataId dataId, const xmlSecByte* data, xmlSecSize d
     xmlSecAssert2(data != NULL, NULL);
     xmlSecAssert2(dataSize > 0, NULL);
 
-    /* read file to buffer */
+    /* append memory to buffer */
     ret = xmlSecBufferInitialize(&buffer, 0);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferInitialize",
-                            xmlSecKeyDataKlassGetName(dataId));
+        xmlSecInternalError("xmlSecBufferInitialize", xmlSecKeyDataKlassGetName(dataId));
         return(NULL);
     }
+    xmlSecBufferMakeSecure(&buffer); /* mark buffer as sensitive */
 
     if (xmlSecBufferAppend(&buffer, data, dataSize) < 0) {
-        xmlSecInternalError("xmlSecBufferAppend",
-                            xmlSecKeyDataKlassGetName(dataId));
+        xmlSecInternalError("xmlSecBufferAppend", xmlSecKeyDataKlassGetName(dataId));
         xmlSecBufferFinalize(&buffer);
         return(NULL);
     }
 
     key = xmlSecKeyReadBuffer(dataId, &buffer);
     if(key == NULL) {
-        xmlSecInternalError("xmlSecKeyReadBuffer",
-                            xmlSecKeyDataKlassGetName(dataId));
+        xmlSecInternalError("xmlSecKeyReadBuffer", xmlSecKeyDataKlassGetName(dataId));
         xmlSecBufferFinalize(&buffer);
         return(NULL);
     }
@@ -1229,13 +1267,13 @@ xmlSecKeyReadMemory(xmlSecKeyDataId dataId, const xmlSecByte* data, xmlSecSize d
 }
 
 /**
- * @brief Reads a KeyInfo node and extracts the key.
+ * @brief Reads the &lt;dsig:KeyInfo/&gt; node and extracts the key.
  * @details Reads the &lt;dsig:KeyInfo/&gt; node @p keyInfoNode and extracts the key.
- * @param keyInfoNode the pointer to &lt;dsig:KeyInfo/&gt; node.
+ * The caller is responsible for destroying the returned key using
+ * #xmlSecKeyDestroy method.
+ * @param keyInfoNode the pointer to &lt;dsig:KeyInfo/&gt; node or NULL.
  * @param keyInfoCtx the pointer to &lt;dsig:KeyInfo/&gt; node processing context.
- *
- * @return the pointer to key or NULL if the key is not found or
- * an error occurs.
+ * @return the pointer to a key or NULL if the key is not found or an error occurs.
  */
 xmlSecKeyPtr
 xmlSecKeysMngrGetKey(xmlNodePtr keyInfoNode, xmlSecKeyInfoCtxPtr keyInfoCtx) {
@@ -1262,24 +1300,21 @@ xmlSecKeysMngrGetKey(xmlNodePtr keyInfoNode, xmlSecKeyInfoCtxPtr keyInfoCtx) {
             return(NULL);
         }
 
-        if((xmlSecKeyGetValue(key) != NULL) &&
-           (xmlSecKeyMatch(key, NULL, &(keyInfoCtx->keyReq)) != 0)) {
+        if((xmlSecKeyGetValue(key) != NULL) && (xmlSecKeyMatch(key, NULL, &(keyInfoCtx->keyReq)) == 1)) {
             return(key);
         }
     }
     xmlSecKeyDestroy(key);
 
     /* if we have keys manager, try to find any key that matches the required key (if lax key search is allowed) */
-    if(((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_LAX_KEY_SEARCH) != 0) &&  (keyInfoCtx->keysMngr != NULL)) {
+    if(((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_LAX_KEY_SEARCH) != 0) && (keyInfoCtx->keysMngr != NULL)) {
         key = xmlSecKeysMngrFindKey(keyInfoCtx->keysMngr, NULL, keyInfoCtx);
-        if(key == NULL) {
-            xmlSecInternalError("xmlSecKeysMngrFindKey", NULL);
-            return(NULL);
-        }
-        if(xmlSecKeyGetValue(key) != NULL) {
+        if((key != NULL) && (xmlSecKeyGetValue(key) != NULL)) {
             return(key);
         }
-        xmlSecKeyDestroy(key);
+        if(key != NULL) {
+            xmlSecKeyDestroy(key);
+        }
     }
 
     xmlSecOtherError(XMLSEC_ERRORS_R_KEY_NOT_FOUND, NULL, NULL);

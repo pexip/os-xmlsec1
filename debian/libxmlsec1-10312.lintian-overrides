@@ -1,2 +1,0 @@
-# no idea when this appeared. This is ancient though most probably and the SONAME changed anyway. Just override it
-libxmlsec1-10312: symbols-file-contains-debian-revision on symbol xmlSecHrefKWCamellia128@Base and 2 others (libxmlsec1.so.10312) [symbols]

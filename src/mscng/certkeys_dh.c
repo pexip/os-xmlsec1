@@ -40,6 +40,8 @@ xmlSecMSCngKeyDataDuplicateBCryptDhPrivKey(BCRYPT_KEY_HANDLE src, BCRYPT_KEY_HAN
     xmlSecAssert2(src != NULL, -1);
     xmlSecAssert2(dst != NULL, -1);
 
+    *dst = NULL;
+
     /* export DH private key blob */
     status = BCryptExportKey(src, NULL, BCRYPT_DH_PRIVATE_BLOB, NULL, 0, &cbPrivBlob, 0);
     if(status != STATUS_SUCCESS) {
@@ -53,24 +55,27 @@ xmlSecMSCngKeyDataDuplicateBCryptDhPrivKey(BCRYPT_KEY_HANDLE src, BCRYPT_KEY_HAN
     }
     status = BCryptExportKey(src, NULL, BCRYPT_DH_PRIVATE_BLOB, pbPrivBlob, cbPrivBlob, &cbPrivBlob, 0);
     if(status != STATUS_SUCCESS) {
-        xmlSecMSCngNtError("BCryptExportKey2(DH priv)", NULL, status);
+        xmlSecMSCngNtError("BCryptExportKey(DH priv data)", NULL, status);
+        xmlSecMemCleanse(pbPrivBlob, cbPrivBlob);
         xmlFree(pbPrivBlob);
         return(-1);
     }
     status = BCryptOpenAlgorithmProvider(&hDhAlg, BCRYPT_DH_ALGORITHM, NULL, 0);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptOpenAlgorithmProvider(DH priv dup)", NULL, status);
+        xmlSecMemCleanse(pbPrivBlob, cbPrivBlob);
         xmlFree(pbPrivBlob);
         return(-1);
     }
     status = BCryptImportKeyPair(hDhAlg, NULL, BCRYPT_DH_PRIVATE_BLOB, &hDhAlgKey, pbPrivBlob, cbPrivBlob, 0);
     BCryptCloseAlgorithmProvider(hDhAlg, 0);
+    xmlSecMemCleanse(pbPrivBlob, cbPrivBlob);
     xmlFree(pbPrivBlob);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptImportKeyPair(DH priv dup)", NULL, status);
         return(-1);
     }
-    *dst = hDhAlgKey;
+    (*dst) = hDhAlgKey;
     return(0);
 }
 
@@ -91,8 +96,18 @@ xmlSecMSCngDerReadTlv(const xmlSecByte* p, const xmlSecByte* end, BYTE expectedT
     }
     if(*p & 0x80) {
         BYTE nBytes = (*p) & 0x7F;
+        BYTE firstLenByte;
         p++;
         if(nBytes == 0 || nBytes > 4 || p + nBytes > end) {
+            return(NULL);
+        }
+        firstLenByte = *p;
+        /* reject non-minimal length encodings: a leading zero byte or a
+         * value that fits in the short form is not valid DER */
+        if((nBytes > 1) && (firstLenByte == 0)) {
+            return(NULL);
+        }
+        if((nBytes == 1) && (firstLenByte < 0x80)) {
             return(NULL);
         }
         len = 0;
@@ -102,15 +117,15 @@ xmlSecMSCngDerReadTlv(const xmlSecByte* p, const xmlSecByte* end, BYTE expectedT
     } else {
         len = *p++;
     }
-    if(p + len > end) {
+    if(len > (size_t)(end - p)) {
         return(NULL);
     }
     *pLen = len;
     return(p);
 }
 
-/* Parse DER INTEGER → strip leading sign byte if present.
- * Returns pointer to big-endian integer bytes (inside src buffer), sets *pLen. */
+/* Parse a DER INTEGER, stripping the leading sign byte if present.
+ * Returns a pointer to the big-endian integer bytes (inside the source buffer) and sets *pLen. */
 const xmlSecByte*
 xmlSecMSCngDerDecodeInteger(const xmlSecByte* p, const xmlSecByte* end, DWORD* pLen) {
     const xmlSecByte* val;
@@ -120,17 +135,22 @@ xmlSecMSCngDerDecodeInteger(const xmlSecByte* p, const xmlSecByte* end, DWORD* p
     if(val == NULL || len == 0) {
         return(NULL);
     }
+    /* Reject negative integers (high bit of the first content byte set). */
+    if((*val & 0x80) != 0) {
+        return(NULL);
+    }
     /* skip optional leading zero (sign byte) */
     if(len > 1 && *val == 0x00) {
         val++;
         len--;
     }
+
     *pLen = len;
     return(val);
 }
 
-/* Parse DH AlgorithmIdentifier parameters: SEQUENCE { INTEGER p, INTEGER g [, INTEGER q] }
- * On success sets output pointers and lengths for p and g (big-endian, no sign byte). */
+/* Parse Windows DH AlgorithmIdentifier parameters: SEQUENCE { INTEGER p, INTEGER g [, INTEGER q] }
+ * On success sets output pointers and lengths for p, g, and optional q (big-endian, no sign byte). */
 int
 xmlSecMSCngDhParseDhParameters(const xmlSecByte* params, DWORD paramsLen,
     const xmlSecByte** ppP, DWORD* pPLen,
@@ -138,6 +158,7 @@ xmlSecMSCngDhParseDhParameters(const xmlSecByte* params, DWORD paramsLen,
     const xmlSecByte** ppQ, DWORD* pQLen)
 {
     const xmlSecByte* end = params + paramsLen;
+    const xmlSecByte* paramsEnd = end;
     const xmlSecByte* seq;
     const xmlSecByte* next;
     DWORD seqLen;
@@ -160,6 +181,10 @@ xmlSecMSCngDhParseDhParameters(const xmlSecByte* params, DWORD paramsLen,
         return(-1);
     }
     end = seq + seqLen;
+    if(end < paramsEnd) {
+        xmlSecInvalidSizeError("DH parameters trailing bytes", (xmlSecSize)(paramsEnd - end), (xmlSecSize)0, NULL);
+        return(-1);
+    }
 
     *ppP = xmlSecMSCngDerDecodeInteger(seq, end, pPLen);
     if(*ppP == NULL) {
@@ -191,7 +216,6 @@ xmlSecMSCngDhParseDhParameters(const xmlSecByte* params, DWORD paramsLen,
             xmlSecInternalError("xmlSecMSCngDerDecodeInteger(Q)", NULL);
             return(-1);
         }
-
         next = xmlSecMSCngDerReadTlv(next, end, 0x02 /* INTEGER */, &tlvLen);
         if(next == NULL) {
             xmlSecInternalError("xmlSecMSCngDerReadTlv(Q)", NULL);
@@ -201,7 +225,7 @@ xmlSecMSCngDhParseDhParameters(const xmlSecByte* params, DWORD paramsLen,
     }
 
     if(next != end) {
-        xmlSecInvalidSizeError("DH parameters trailing bytes", (xmlSecSize)0, (xmlSecSize)(end - next), NULL);
+        xmlSecInvalidSizeError("DH parameters trailing bytes", (xmlSecSize)(end - next), (xmlSecSize)0, NULL);
         return(-1);
     }
     return(0);
@@ -280,7 +304,7 @@ xmlSecMSCngKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
     xmlSecAssert2(xmlSecBufferGetData(&(dhValue->generator)) != NULL, NULL);
     xmlSecAssert2(xmlSecBufferGetData(&(dhValue->public)) != NULL, NULL);
 
-    /* dont reverse blobs: both XML and CNG use big-endian */
+    /* don't reverse blobs: both XML and CNG use big-endian */
     pSize = xmlSecBufferGetSize(&(dhValue->p));
     gSize = xmlSecBufferGetSize(&(dhValue->generator));
     publicSize = xmlSecBufferGetSize(&(dhValue->public));
@@ -290,6 +314,12 @@ xmlSecMSCngKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
     xmlSecAssert2(gSize <= pSize, NULL);
     xmlSecAssert2(publicSize <= pSize, NULL);
 
+    /* bound pSize so that the blob size (offset + pSize * 3) cannot wrap on 32-bit builds */
+    if(pSize > XMLSEC_MSCNG_DH_MAX_P_SIZE) {
+        xmlSecInvalidSizeMoreThanError("DH P size", pSize, (xmlSecSize)XMLSEC_MSCNG_DH_MAX_P_SIZE, NULL);
+        goto done;
+    }
+
     /* BCrypt DH key blob:
      * BCRYPT_DH_KEY_BLOB header (dwMagic + cbKey)
      * followed by: P[cbKey] + G[cbKey] + Public[cbKey]
@@ -298,7 +328,7 @@ xmlSecMSCngKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
     blobSize = offset + pSize * 3;
 
     ret = xmlSecBufferInitialize(&blob, blobSize);
-    if (ret < 0) {
+    if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferInitialize", NULL,
             "size=" XMLSEC_SIZE_FMT, blobSize);
         goto done;
@@ -306,7 +336,7 @@ xmlSecMSCngKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
     blobInitialized = 1;
 
     ret = xmlSecBufferSetSize(&blob, blobSize);
-    if (ret < 0) {
+    if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetSize", NULL,
             "size=" XMLSEC_SIZE_FMT, blobSize);
         goto done;
@@ -332,26 +362,26 @@ xmlSecMSCngKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
 
     /* import the key blob */
     status = BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_DH_ALGORITHM, NULL, 0);
-    if (status != STATUS_SUCCESS) {
+    if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptOpenAlgorithmProvider", NULL, status);
         goto done;
     }
 
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(blobSize, dwBlobSize, goto done, NULL);
     status = BCryptImportKeyPair(hAlg, NULL, BCRYPT_DH_PUBLIC_BLOB, &hKey, blobData, dwBlobSize, 0);
-    if (status != STATUS_SUCCESS) {
+    if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptImportKeyPair", NULL, status);
         goto done;
     }
 
     data = xmlSecKeyDataCreate(id);
-    if (data == NULL) {
+    if(data == NULL) {
         xmlSecInternalError("xmlSecKeyDataCreate", NULL);
         goto done;
     }
 
     ret = xmlSecMSCngKeyDataAdoptKey(data, hKey);
-    if (ret < 0) {
+    if(ret < 0) {
         xmlSecInternalError("xmlSecMSCngKeyDataAdoptKey", xmlSecKeyDataGetName(data));
         goto done;
     }
@@ -371,16 +401,16 @@ xmlSecMSCngKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
     data = NULL;
 
 done:
-    if (data != NULL) {
+    if(data != NULL) {
         xmlSecKeyDataDestroy(data);
     }
-    if (hAlg != 0) {
+    if(hAlg != 0) {
         BCryptCloseAlgorithmProvider(hAlg, 0);
     }
-    if (hKey != 0) {
+    if(hKey != 0) {
         BCryptDestroyKey(hKey);
     }
-    if (blobInitialized != 0) {
+    if(blobInitialized != 0) {
         xmlSecBufferFinalize(&blob);
     }
     return(res);
@@ -397,52 +427,60 @@ xmlSecMSCngKeyDataDhPubkeyWrite(BCRYPT_KEY_HANDLE pubkey, xmlSecKeyValueDhPtr dh
     int ret;
     int res = -1;
 
+    xmlSecAssert2(pubkey != NULL, -1);
+    xmlSecAssert2(dhValue != NULL, -1);
+
     /* export public key as DH public blob */
     status = BCryptExportKey(pubkey, NULL, BCRYPT_DH_PUBLIC_BLOB, NULL, 0, &bufLen, 0);
-    if ((status != STATUS_SUCCESS) || (bufLen <= 0)) {
+    if((status != STATUS_SUCCESS) || (bufLen <= 0)) {
         xmlSecMSCngNtError2("BCryptExportKey", NULL,
             status, "bufLen=%lu", bufLen);
         goto done;
     }
 
     ret = xmlSecBufferInitialize(&buf, bufLen);
-    if (ret < 0) {
+    if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferInitialize", NULL, "size=%lu", bufLen);
         goto done;
     }
     bufInitialized = 1;
 
     bufData = xmlSecBufferGetData(&buf);
-    xmlSecAssert2(bufData != NULL, -1);
+    if (bufData == NULL) {
+        xmlSecInternalError2("xmlSecBufferGetData", NULL, "size=%lu", bufLen);
+        goto done;
+    }
 
     status = BCryptExportKey(pubkey, NULL, BCRYPT_DH_PUBLIC_BLOB, bufData, bufLen, &bufLen, 0);
-    if ((status != STATUS_SUCCESS) || (bufLen <= 0)) {
+    if((status != STATUS_SUCCESS) || (bufLen <= 0)) {
         xmlSecMSCngNtError2("BCryptExportKey", NULL, status, "bufLen=%lu", bufLen);
         goto done;
     }
 
     /* parse blob: header + P[cbKey] + G[cbKey] + Public[cbKey] */
-    if (bufLen < sizeof(BCRYPT_DH_KEY_BLOB)) {
-        xmlSecMSCngNtError2("BCryptExportKey size check", NULL, STATUS_SUCCESS, "bufLen=%lu", bufLen);
+    if(bufLen < sizeof(BCRYPT_DH_KEY_BLOB)) {
+        xmlSecInvalidSizeLessThanError("BCryptExportKey blob size", (xmlSecSize)bufLen, (xmlSecSize)sizeof(BCRYPT_DH_KEY_BLOB), NULL);
         goto done;
     }
     dhkey = (BCRYPT_DH_KEY_BLOB*)bufData;
-    if (dhkey->dwMagic != BCRYPT_DH_PUBLIC_MAGIC) {
-        xmlSecNotImplementedError2("Unexpected DH blob magic: 0x%08lX", (unsigned long)dhkey->dwMagic);
+    if(dhkey->dwMagic != BCRYPT_DH_PUBLIC_MAGIC) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "Unexpected DH blob magic: 0x%08lX", (unsigned long)dhkey->dwMagic);
         goto done;
     }
     bufData += sizeof(BCRYPT_DH_KEY_BLOB);
     bufLen  -= (DWORD)sizeof(BCRYPT_DH_KEY_BLOB);
-    if (bufLen != 3 * dhkey->cbKey) {
-        xmlSecMSCngNtError3("BCRYPT_DH_KEY_BLOB size mismatch", NULL, STATUS_SUCCESS, "bufLen=%lu, cbKey=%lu", bufLen, dhkey->cbKey);
+    /* compare via division to avoid a 32-bit overflow in 3 * cbKey */
+    if((bufLen % 3) != 0 || (bufLen / 3) != dhkey->cbKey) {
+        xmlSecOtherError3(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "BCRYPT_DH_KEY_BLOB size mismatch: bufLen=%lu, cbKey=%lu", bufLen, dhkey->cbKey);
         goto done;
     }
 
-    /* dont reverse blobs: both XML and CNG use big-endian */
+    /* don't reverse blobs: both XML and CNG use big-endian */
 
     /* P */
     ret = xmlSecBufferSetData(&(dhValue->p), bufData, dhkey->cbKey);
-    if (ret < 0) {
+    if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData(p)", NULL, "cbKey=%lu", dhkey->cbKey);
         goto done;
     }
@@ -450,7 +488,7 @@ xmlSecMSCngKeyDataDhPubkeyWrite(BCRYPT_KEY_HANDLE pubkey, xmlSecKeyValueDhPtr dh
 
     /* G */
     ret = xmlSecBufferSetData(&(dhValue->generator), bufData, dhkey->cbKey);
-    if (ret < 0) {
+    if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData(generator)", NULL, "cbKey=%lu", dhkey->cbKey);
         goto done;
     }
@@ -463,7 +501,7 @@ xmlSecMSCngKeyDataDhPubkeyWrite(BCRYPT_KEY_HANDLE pubkey, xmlSecKeyValueDhPtr dh
 
     /* Public */
     ret = xmlSecBufferSetData(&(dhValue->public), bufData, dhkey->cbKey);
-    if (ret < 0) {
+    if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData(public)", NULL, "cbKey=%lu", dhkey->cbKey);
         goto done;
     }
@@ -479,8 +517,269 @@ xmlSecMSCngKeyDataDhPubkeyWrite(BCRYPT_KEY_HANDLE pubkey, xmlSecKeyValueDhPtr dh
     res = 0;
 
 done:
-    if (bufInitialized != 0) {
+    if(bufInitialized != 0) {
         xmlSecBufferFinalize(&buf);
+    }
+    return(res);
+}
+
+/**
+ * @brief Builds a BCRYPT_DH_PRIVATE_BLOB for an X9.42 DH key and imports it with a placeholder public key.
+ * @details Allocates and fills a BCRYPT_DH_PRIVATE_BLOB (P | G | Y | X) from the given DH parameters,
+ *          using G as a placeholder for the public value Y, then imports it so BCrypt accepts the blob.
+ *          The real Y = G^X mod P is derived later and written into the blob before the final re-import.
+ *          The caller owns the returned blob and key handle and must free/destroy them.
+ * @param hAlg open DH algorithm provider.
+ * @param pP prime P (big-endian).
+ * @param pPLen length of P in bytes.
+ * @param pG generator G (big-endian).
+ * @param pGLen length of G in bytes.
+ * @param pX private exponent X (big-endian).
+ * @param pXLen length of X in bytes.
+ * @param pbPrivBlob receives the allocated blob; caller frees with xmlSecMemCleanse + xmlFree.
+ * @param cbPrivBlob receives the blob size in bytes.
+ * @param hPrivKey receives the imported (placeholder) key handle; caller destroys with BCryptDestroyKey.
+ * @return 0 on success, -1 on failure.
+ */
+static int
+xmlSecMSCngDhBuildPrivBlobAndImport(BCRYPT_ALG_HANDLE hAlg,
+    const xmlSecByte* pP, DWORD pPLen,
+    const xmlSecByte* pG, DWORD pGLen,
+    const xmlSecByte* pX, DWORD pXLen,
+    PUCHAR* pbPrivBlob, DWORD* cbPrivBlob,
+    BCRYPT_KEY_HANDLE* hPrivKey
+) {
+    DWORD cbKey;
+    PUCHAR pb = NULL;
+    BCRYPT_DH_KEY_BLOB* dhPriv;
+    NTSTATUS status;
+    int ret;
+    int res = -1;
+
+    xmlSecAssert2(hAlg != NULL, -1);
+    xmlSecAssert2(pP != NULL, -1);
+    xmlSecAssert2(pG != NULL, -1);
+    xmlSecAssert2(pX != NULL, -1);
+    xmlSecAssert2(pbPrivBlob != NULL, -1);
+    xmlSecAssert2(cbPrivBlob != NULL, -1);
+    xmlSecAssert2(hPrivKey != NULL, -1);
+
+    /* p is the largest DH value, so its length is used as the key size */
+    cbKey = pPLen;
+    if(cbKey > XMLSEC_MSCNG_DH_MAX_P_SIZE) {
+        xmlSecInvalidSizeMoreThanError("DH P size", (xmlSecSize)cbKey, (xmlSecSize)XMLSEC_MSCNG_DH_MAX_P_SIZE, NULL);
+        goto done;
+    }
+
+    /* BCRYPT_DH_PRIVATE_BLOB layout: P[cbKey] | G[cbKey] | Public(Y)[cbKey] | Private(X)[cbKey] */
+    *cbPrivBlob = sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 4;
+    pb = (PUCHAR)xmlMalloc(*cbPrivBlob);
+    if(pb == NULL) {
+        xmlSecMallocError(*cbPrivBlob, NULL);
+        goto done;
+    }
+    xmlSecMemCleanse(pb, (*cbPrivBlob));
+
+    dhPriv = (BCRYPT_DH_KEY_BLOB*)pb;
+    dhPriv->dwMagic = BCRYPT_DH_PRIVATE_MAGIC;
+    dhPriv->cbKey = cbKey;
+
+    ret = xmlSecMSCngDhBlobCopy(pb + sizeof(BCRYPT_DH_KEY_BLOB),              cbKey, pP, pPLen); /* P */
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMSCngDhBlobCopy(P)", NULL);
+        goto done;
+    }
+    ret = xmlSecMSCngDhBlobCopy(pb + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey,      cbKey, pG, pGLen); /* G */
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMSCngDhBlobCopy(G)", NULL);
+        goto done;
+    }
+    ret = xmlSecMSCngDhBlobCopy(pb + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 2,  cbKey, pG, pGLen); /* Public(Y) = G placeholder */
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMSCngDhBlobCopy(Y-placeholder)", NULL);
+        goto done;
+    }
+    ret = xmlSecMSCngDhBlobCopy(pb + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 3,  cbKey, pX, pXLen); /* Private(X) */
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMSCngDhBlobCopy(X)", NULL);
+        goto done;
+    }
+
+    status = BCryptImportKeyPair(hAlg, NULL, BCRYPT_DH_PRIVATE_BLOB, hPrivKey, pb, (*cbPrivBlob), 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptImportKeyPair(DH priv)", NULL, status);
+        goto done;
+    }
+
+    /* success */
+    (*pbPrivBlob) = pb;
+    pb = NULL; /* ownership transferred to caller */
+    res = 0;
+
+done:
+    if(pb != NULL) {
+        xmlSecMemCleanse(pb, (*cbPrivBlob));
+        xmlFree(pb);
+    }
+    return(res);
+}
+
+/**
+ * @brief Derives the DH public value Y = G^X mod P and writes it into the private blob.
+ * @details Performs a self-agreement between the (placeholder) private key and a public key whose
+ *          Y is set to G, which computes G^X mod P. The result (little-endian from BCrypt, i.e. the
+ *          byte-reverse of the big-endian wire format) is reversed to big-endian and written
+ *          right-aligned into slot 2 (the Y field) of the private blob.
+ * @param hAlg open DH algorithm provider.
+ * @param hPrivKey imported (placeholder) DH private key handle.
+ * @param pbPrivBlob the BCRYPT_DH_PRIVATE_BLOB whose Y field is updated in place.
+ * @return 0 on success, -1 on failure.
+ */
+static int
+xmlSecMSCngDhDerivePubKeyY(BCRYPT_ALG_HANDLE hAlg, BCRYPT_KEY_HANDLE hPrivKey, PUCHAR pbPrivBlob) {
+    DWORD cbKey;
+    BCRYPT_KEY_HANDLE hGPubKey = NULL;
+    BCRYPT_SECRET_HANDLE hSelfSecret = NULL;
+    BCRYPT_DH_KEY_BLOB* dhGPub;
+    DWORD cbGPubBlob;
+    DWORD cbY = 0;
+    PUCHAR pbY, pbYtmp;
+    PUCHAR pbGPubBlob = NULL;
+    NTSTATUS status;
+    int res = -1;
+
+    xmlSecAssert2(hAlg != NULL, -1);
+    xmlSecAssert2(hPrivKey != NULL, -1);
+    xmlSecAssert2(pbPrivBlob != NULL, -1);
+
+    cbKey = ((BCRYPT_DH_KEY_BLOB*)pbPrivBlob)->cbKey;
+    cbGPubBlob = sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 3;
+
+    /* Build a public key blob (P | G | Y=G) to use as the self-agreement peer */
+    pbGPubBlob = (PUCHAR)xmlMalloc(cbGPubBlob);
+    if(pbGPubBlob == NULL) {
+        xmlSecMallocError(cbGPubBlob, NULL);
+        goto done;
+    }
+    memset(pbGPubBlob, 0, cbGPubBlob);
+
+    /* header */
+    dhGPub = (BCRYPT_DH_KEY_BLOB*)pbGPubBlob;
+    dhGPub->dwMagic = BCRYPT_DH_PUBLIC_MAGIC;
+    dhGPub->cbKey = cbKey;
+
+    /* P and G same as our key; Y = G (the generator itself) */
+    memcpy(pbGPubBlob + sizeof(BCRYPT_DH_KEY_BLOB),              pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB),         cbKey); /* P */
+    memcpy(pbGPubBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey,      pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey, cbKey); /* G */
+    memcpy(pbGPubBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 2,  pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey, cbKey); /* Y = G */
+
+    status = BCryptImportKeyPair(hAlg, NULL, BCRYPT_DH_PUBLIC_BLOB, &hGPubKey, pbGPubBlob, cbGPubBlob, 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptImportKeyPair(DH G pub)", NULL, status);
+        goto done;
+    }
+
+    status = BCryptSecretAgreement(hPrivKey, hGPubKey, &hSelfSecret, 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptSecretAgreement(self Y)", NULL, status);
+        goto done;
+    }
+
+    /* Get Y = G^X mod P (little-endian from BCrypt, i.e. the byte-reverse of the big-endian wire format) */
+    status = BCryptDeriveKey(hSelfSecret, BCRYPT_KDF_RAW_SECRET, NULL, NULL, 0, &cbY, 0);
+    if((status != STATUS_SUCCESS) || (cbY == 0)) {
+        xmlSecMSCngNtError("BCryptDeriveKey(Y size)", NULL, status);
+        goto done;
+    }
+    if(cbY > cbKey) {
+        cbY = cbKey; /* safety (min() written out: lowercase min() is MSVC-specific, not standard C) */
+    }
+
+    /* derive into Y field of the private blob (right-aligned) */
+    pbY = pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 2;
+    memset(pbY, 0, cbKey);
+
+    pbYtmp = pbY + cbKey - cbY;
+    status = BCryptDeriveKey(hSelfSecret, BCRYPT_KDF_RAW_SECRET, NULL, pbYtmp, cbY, &cbY, 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptDeriveKey(Y data)", NULL, status);
+        goto done;
+    }
+
+    /* BCrypt returns the DH secret in little-endian (byte-reverse of the big-endian wire
+     * format); reverse to big-endian. This matches the KAT-verified convention used
+     * throughout the backend (see key_agrmnt.c and certkeys.c) and the BCryptDeriveKey
+     * raw-secret layout.
+     * See https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptderivekey */
+    xmlSecMSCngReverseBytes(pbYtmp, cbY);
+    
+    /* success */
+    res = 0;
+
+done:
+    if(hSelfSecret != NULL) {
+        BCryptDestroySecret(hSelfSecret);
+    }
+    if(hGPubKey != NULL) {
+        BCryptDestroyKey(hGPubKey);
+    }
+    if(pbGPubBlob != NULL) {
+        xmlFree(pbGPubBlob);
+    }
+    return(res);
+}
+
+/**
+ * @brief Imports a DH public key handle from the P, G, Y values stored in a private blob.
+ * @details Builds a BCRYPT_DH_PUBLIC_BLOB (P | G | Y) by copying slots 0, 1, 2 of the given private
+ *          blob (where Y is already correct), then imports it as a standalone public key handle.
+ * @param hAlg open DH algorithm provider.
+ * @param pbPrivBlob the BCRYPT_DH_PRIVATE_BLOB with a correct Y in slot 2.
+ * @param hPubKey receives the imported public key handle; caller destroys with BCryptDestroyKey.
+ * @return 0 on success, -1 on failure.
+ */
+static int
+xmlSecMSCngDhImportPubKeyHandle(BCRYPT_ALG_HANDLE hAlg, PUCHAR pbPrivBlob, BCRYPT_KEY_HANDLE* hPubKey) {
+    DWORD cbKey;
+    DWORD cbPubBlob;
+    PUCHAR pbPubBlob = NULL;
+    BCRYPT_DH_KEY_BLOB* dhPub;
+    NTSTATUS status;
+    int res = -1;
+
+    xmlSecAssert2(hAlg != NULL, -1);
+    xmlSecAssert2(pbPrivBlob != NULL, -1);
+    xmlSecAssert2(hPubKey != NULL, -1);
+
+    cbKey = ((BCRYPT_DH_KEY_BLOB*)pbPrivBlob)->cbKey;
+    cbPubBlob = sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 3;
+
+    pbPubBlob = (PUCHAR)xmlMalloc(cbPubBlob);
+    if(pbPubBlob == NULL) {
+        xmlSecMallocError(cbPubBlob, NULL);
+        goto done;
+    }
+    memset(pbPubBlob, 0, cbPubBlob);
+
+    /* header */
+    dhPub = (BCRYPT_DH_KEY_BLOB*)pbPubBlob;
+    dhPub->dwMagic = BCRYPT_DH_PUBLIC_MAGIC;
+    dhPub->cbKey = cbKey;
+
+    /* copy P, G, Y (slots 0, 1, 2) from the private blob (Y is now correct) */
+    memcpy(pbPubBlob + sizeof(BCRYPT_DH_KEY_BLOB), pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB), cbKey * 3);
+
+    status = BCryptImportKeyPair(hAlg, NULL, BCRYPT_DH_PUBLIC_BLOB, hPubKey, pbPubBlob, cbPubBlob, 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptImportKeyPair(DH pub)", NULL, status);
+        goto done;
+    }
+
+    res = 0;
+
+done:
+    if(pbPubBlob != NULL) {
+        xmlFree(pbPubBlob);
     }
     return(res);
 }
@@ -508,10 +807,12 @@ xmlSecMSCngKeyDataDhReadFromPkcs8Der(const xmlSecByte* derData, DWORD derDataLen
     DWORD pQLen = 0;
     const xmlSecByte* pX = NULL;
     DWORD pXLen = 0;
-    DWORD cbKey = 0;
     PUCHAR pbPrivBlob = NULL;
     DWORD cbPrivBlob = 0;
-    BCRYPT_DH_KEY_BLOB* dhPriv = NULL;
+    const xmlSecByte* inner;
+    DWORD innerLen;
+    const xmlSecByte* xVal;
+    DWORD xTlvLen;
     BCRYPT_KEY_HANDLE hPrivKey = NULL;
     BCRYPT_KEY_HANDLE hPubKey = NULL;
     BCRYPT_ALG_HANDLE hAlg = NULL;
@@ -526,7 +827,8 @@ xmlSecMSCngKeyDataDhReadFromPkcs8Der(const xmlSecByte* derData, DWORD derDataLen
             PKCS_PRIVATE_KEY_INFO,
             derData, derDataLen,
             CRYPT_DECODE_ALLOC_FLAG | CRYPT_DECODE_NOCOPY_FLAG,
-            NULL, &pki, &pkiLen)) {
+            NULL, &pki, &pkiLen)
+    ) {
         xmlSecMSCngLastError("CryptDecodeObjectEx(PKCS8)", NULL);
         goto done;
     }
@@ -534,9 +836,9 @@ xmlSecMSCngKeyDataDhReadFromPkcs8Der(const xmlSecByte* derData, DWORD derDataLen
         xmlSecInternalError("CryptDecodeObjectEx returned NULL", NULL);
         goto done;
     }
-    /* Validate OID — must be X9.42 DH */
+    /* Validate the OID; it must be X9.42 DH */
     if(pki->Algorithm.pszObjId == NULL || strcmp(pki->Algorithm.pszObjId, szOID_X942_DH) != 0) {
-        /* Not a DH key — silently fail so caller can try other formats */
+        /* Not a DH key, silently fail so the caller can try other formats */
         goto done;
     }
     if(pki->Algorithm.Parameters.cbData == 0 || pki->Algorithm.Parameters.pbData == NULL) {
@@ -547,162 +849,78 @@ xmlSecMSCngKeyDataDhReadFromPkcs8Der(const xmlSecByte* derData, DWORD derDataLen
     /* Parse P and G from AlgorithmIdentifier.Parameters */
     ret = xmlSecMSCngDhParseDhParameters(
         pki->Algorithm.Parameters.pbData, pki->Algorithm.Parameters.cbData,
-        &pP, &pPLen, &pG, &pGLen, &pQ, &pQLen);
+        &pP, &pPLen,
+        &pG, &pGLen,
+        &pQ, &pQLen
+    );
     if(ret < 0) {
         xmlSecInternalError("xmlSecMSCngDhParseDhParameters", NULL);
         goto done;
     }
 
     /* Parse X from PrivateKey (inner OCTET STRING contains a DER INTEGER X) */
-    {
-        const xmlSecByte* inner = pki->PrivateKey.pbData;
-        DWORD innerLen = pki->PrivateKey.cbData;
-        pX = xmlSecMSCngDerDecodeInteger(inner, inner + innerLen, &pXLen);
-        if(pX == NULL) {
-            xmlSecInternalError("DH PKCS8: failed to parse private key INTEGER X", NULL);
-            goto done;
-        }
-    }
-
-    /* cbKey = max(pPLen, pGLen, pXLen), rounded up to 4-byte boundary — use pPLen */
-    cbKey = pPLen;
-
-    /* Build BCRYPT_DH_PRIVATE_BLOB: header + P + G + Public(Y=G^X mod P) + Private(X)
-     * BCRYPT_DH_PRIVATE_BLOB layout: P[cbKey] | G[cbKey] | Public(Y)[cbKey] | Private(X)[cbKey]
-     * We first import with G as Y placeholder, then compute the real Y = G^X mod P using a
-     * self-agreement trick: BCryptSecretAgreement(hPriv, pubWithY=G) computes G^X mod P. */
-    cbPrivBlob = sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 4;
-    pbPrivBlob = (PUCHAR)xmlMalloc(cbPrivBlob);
-    if(pbPrivBlob == NULL) {
-        xmlSecMallocError(cbPrivBlob, NULL);
-        goto done;
-    }
-    memset(pbPrivBlob, 0, cbPrivBlob);
-    dhPriv = (BCRYPT_DH_KEY_BLOB*)pbPrivBlob;
-    dhPriv->dwMagic = BCRYPT_DH_PRIVATE_MAGIC;
-    dhPriv->cbKey = cbKey;
-    ret = xmlSecMSCngDhBlobCopy(pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB),              cbKey, pP, pPLen); /* P */
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCngDhBlobCopy(P)", NULL);
-        goto done;
-    }
-    ret = xmlSecMSCngDhBlobCopy(pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey,      cbKey, pG, pGLen); /* G */
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCngDhBlobCopy(G)", NULL);
-        goto done;
-    }
-    ret = xmlSecMSCngDhBlobCopy(pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 2,  cbKey, pG, pGLen); /* Public(Y) = G placeholder initially */
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCngDhBlobCopy(Y-placeholder)", NULL);
-        goto done;
-    }
-    ret = xmlSecMSCngDhBlobCopy(pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 3,  cbKey, pX, pXLen); /* Private(X) = actual private exponent */
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCngDhBlobCopy(X)", NULL);
+    inner = pki->PrivateKey.pbData;
+    innerLen = pki->PrivateKey.cbData;
+    if((innerLen == 0) || (inner == NULL)) {
+        xmlSecInternalError("DH PKCS8: missing private key payload", NULL);
         goto done;
     }
 
+    /* the payload must be exactly one DER INTEGER with no trailing bytes */
+    xVal = xmlSecMSCngDerReadTlv(inner, inner + innerLen, 0x02 /* INTEGER */, &xTlvLen);
+    if((xVal == NULL) || (xVal + xTlvLen != inner + innerLen)) {
+        xmlSecInvalidDataError("DH PKCS8: private key payload must be a single DER INTEGER", NULL);
+        goto done;
+    }
+    pX = xmlSecMSCngDerDecodeInteger(inner, inner + innerLen, &pXLen);
+    if(pX == NULL) {
+        xmlSecInternalError("DH PKCS8: failed to parse private key INTEGER X", NULL);
+        goto done;
+    }
+
+    /* Note: the private exponent X is not range-validated here (no check that
+     * 1 <= X <= P-2). Degenerate values (X=0 or X=1) produce a degenerate
+     * public key (Y=1 or Y=G); a peer-side public-key check (Y >= 2) catches
+     * Y=1 at key-agreement time. */
+    /* Open DH algorithm provider (shared by all steps below) */
     status = BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_DH_ALGORITHM, NULL, 0);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptOpenAlgorithmProvider(DH)", NULL, status);
         goto done;
     }
 
-    status = BCryptImportKeyPair(hAlg, NULL, BCRYPT_DH_PRIVATE_BLOB, &hPrivKey, pbPrivBlob, cbPrivBlob, 0);
-    if(status != STATUS_SUCCESS) {
-        xmlSecMSCngNtError("BCryptImportKeyPair(DH priv)", NULL, status);
+    /* Build the BCRYPT_DH_PRIVATE_BLOB (Y=G placeholder) and import the private key */
+    ret = xmlSecMSCngDhBuildPrivBlobAndImport(
+        hAlg,
+        pP, pPLen,
+        pG, pGLen,
+        pX, pXLen,
+        &pbPrivBlob, &cbPrivBlob,
+        &hPrivKey
+    );
+    if(ret < 0) {
         goto done;
     }
 
-    /* Compute the real Y = G^X mod P using self-agreement trick:
-     * BCryptSecretAgreement(hPrivKey, pubKeyWithY=G) computes G^X mod P (little-endian).
-     * We reverse the bytes to get big-endian Y, then rebuild the blob with correct Y. */
-    {
-        BCRYPT_KEY_HANDLE hGPubKey = NULL;
-        BCRYPT_SECRET_HANDLE hSelfSecret = NULL;
-        DWORD cbGPubBlob = sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 3;
-        DWORD cbY = 0;
-        PUCHAR pbGPubBlob = (PUCHAR)xmlMalloc(cbGPubBlob);
-        if(pbGPubBlob == NULL) {
-            xmlSecMallocError(cbGPubBlob, NULL);
-            goto done;
-        }
-        memset(pbGPubBlob, 0, cbGPubBlob);
-        {
-            BCRYPT_DH_KEY_BLOB* dhGPub = (BCRYPT_DH_KEY_BLOB*)pbGPubBlob;
-            dhGPub->dwMagic = BCRYPT_DH_PUBLIC_MAGIC;
-            dhGPub->cbKey = cbKey;
-            /* P and G same as our key; Y = G (the generator itself) */
-            memcpy(pbGPubBlob + sizeof(BCRYPT_DH_KEY_BLOB),              pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB),         cbKey); /* P */
-            memcpy(pbGPubBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey,      pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey, cbKey); /* G */
-            memcpy(pbGPubBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 2,  pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey, cbKey); /* Y = G */
-        }
-        status = BCryptImportKeyPair(hAlg, NULL, BCRYPT_DH_PUBLIC_BLOB, &hGPubKey, pbGPubBlob, cbGPubBlob, 0);
-        xmlFree(pbGPubBlob);
-        if(status != STATUS_SUCCESS) {
-            xmlSecMSCngNtError("BCryptImportKeyPair(DH G pub)", NULL, status);
-            goto done;
-        }
-        status = BCryptSecretAgreement(hPrivKey, hGPubKey, &hSelfSecret, 0);
-        BCryptDestroyKey(hGPubKey);
-        if(status != STATUS_SUCCESS) {
-            xmlSecMSCngNtError("BCryptSecretAgreement(self Y)", NULL, status);
-            goto done;
-        }
-        /* Get Y = G^X mod P (little-endian from BCrypt) */
-        status = BCryptDeriveKey(hSelfSecret, BCRYPT_KDF_RAW_SECRET, NULL, NULL, 0, &cbY, 0);
-        if((status != STATUS_SUCCESS) || (cbY == 0)) {
-            BCryptDestroySecret(hSelfSecret);
-            xmlSecMSCngNtError("BCryptDeriveKey(Y size)", NULL, status);
-            goto done;
-        }
-        if(cbY > cbKey) { cbY = cbKey; } /* safety */
-        {
-            PUCHAR pbY = pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 2;
-            memset(pbY, 0, cbKey);
-            /* derive into Y field of the private blob (right-aligned) */
-            PUCHAR pbYtmp = pbY + cbKey - cbY;
-            status = BCryptDeriveKey(hSelfSecret, BCRYPT_KDF_RAW_SECRET, NULL, pbYtmp, cbY, &cbY, 0);
-            BCryptDestroySecret(hSelfSecret);
-            if(status != STATUS_SUCCESS) {
-                xmlSecMSCngNtError("BCryptDeriveKey(Y data)", NULL, status);
-                goto done;
-            }
-            /* BCrypt returns little-endian; reverse to big-endian */
-            xmlSecMSCngReverseBytes(pbYtmp, cbY);
-        }
-        /* Destroy the placeholder private key handle; re-import with correct Y */
-        BCryptDestroyKey(hPrivKey);
-        hPrivKey = NULL;
-        status = BCryptImportKeyPair(hAlg, NULL, BCRYPT_DH_PRIVATE_BLOB, &hPrivKey, pbPrivBlob, cbPrivBlob, 0);
-        if(status != STATUS_SUCCESS) {
-            xmlSecMSCngNtError("BCryptImportKeyPair(DH priv with Y)", NULL, status);
-            goto done;
-        }
+    /* Derive the real Y = G^X mod P and write it into the blob's Y field */
+    ret = xmlSecMSCngDhDerivePubKeyY(hAlg, hPrivKey, pbPrivBlob);
+    if(ret < 0) {
+        goto done;
     }
 
-    /* Build public key blob using the now-correct Y from slot2 of private blob */
-    {
-        PUCHAR pbPubBlob = NULL;
-        DWORD cbPubBlob = sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 3;
-        BCRYPT_DH_KEY_BLOB* dhPub;
-        pbPubBlob = (PUCHAR)xmlMalloc(cbPubBlob);
-        if(pbPubBlob == NULL) {
-            xmlSecMallocError(cbPubBlob, NULL);
-            goto done;
-        }
-        memset(pbPubBlob, 0, cbPubBlob);
-        dhPub = (BCRYPT_DH_KEY_BLOB*)pbPubBlob;
-        dhPub->dwMagic = BCRYPT_DH_PUBLIC_MAGIC;
-        dhPub->cbKey = cbKey;
-        /* copy P, G, Y (slots 0, 1, 2) from the private blob — Y is now correct */
-        memcpy(pbPubBlob + sizeof(BCRYPT_DH_KEY_BLOB), pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB), cbKey * 3);
-        status = BCryptImportKeyPair(hAlg, NULL, BCRYPT_DH_PUBLIC_BLOB, &hPubKey, pbPubBlob, cbPubBlob, 0);
-        xmlFree(pbPubBlob);
-        if(status != STATUS_SUCCESS) {
-            xmlSecMSCngNtError("BCryptImportKeyPair(DH pub)", NULL, status);
-            goto done;
-        }
+    /* Destroy the placeholder private key handle; re-import with correct Y */
+    BCryptDestroyKey(hPrivKey);
+    hPrivKey = NULL;
+    status = BCryptImportKeyPair(hAlg, NULL, BCRYPT_DH_PRIVATE_BLOB, &hPrivKey, pbPrivBlob, cbPrivBlob, 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptImportKeyPair(DH priv with Y)", NULL, status);
+        goto done;
+    }
+
+    /* Import the public key handle from the P, G, Y values in the private blob */
+    ret = xmlSecMSCngDhImportPubKeyHandle(hAlg, pbPrivBlob, &hPubKey);
+    if(ret < 0) {
+        goto done;
     }
 
     /* Assemble key data */
@@ -725,10 +943,12 @@ xmlSecMSCngKeyDataDhReadFromPkcs8Der(const xmlSecByte* derData, DWORD derDataLen
     }
     hPrivKey = NULL; /* owned by data */
 
-    ret = xmlSecMSCngKeyDataSetDhQ(data, pQ, pQLen);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCngKeyDataSetDhQ", NULL);
-        goto done;
+    if((pQ != NULL) && (pQLen > 0)) {
+        ret = xmlSecMSCngKeyDataSetDhQ(data, pQ, pQLen);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecMSCngKeyDataSetDhQ", NULL);
+            goto done;
+        }
     }
 
     res = data;
@@ -745,9 +965,13 @@ done:
         BCryptCloseAlgorithmProvider(hAlg, 0);
     }
     if(pbPrivBlob != NULL) {
+        xmlSecMemCleanse(pbPrivBlob, cbPrivBlob);
         xmlFree(pbPrivBlob);
     }
     if(pki != NULL) {
+        /* LocalFree also frees pki->Algorithm.pszObjId: CryptDecodeObjectEx
+         * (CRYPT_DECODE_ALLOC_FLAG) allocates it inside the pki block */
+        SecureZeroMemory(pki, pkiLen);
         LocalFree(pki);
     }
     if(data != NULL) {
@@ -755,5 +979,10 @@ done:
     }
     return(res);
 }
+
+#else /* XMLSEC_NO_DH */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_DH */

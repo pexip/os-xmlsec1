@@ -1,8 +1,8 @@
 #
 # make all 		: prints info message
-# make docs		: generates the doc files (if necessary tools are present) or prints error
-# make install  : tries to copy MD files to install dir first from builddir, then srcdir, then prints warning
-# make dist     : tries to copy MD files to dist dir first from builddir, then srcdir, then prints warning
+# make docs		: generates the doc files (if the necessary tools are present) or prints an error
+# make install  : tries to copy MD files to install dir first from builddir, then srcdir, then prints a warning
+# make dist     : tries to copy MD files to dist dir first from builddir, then srcdir, then prints a warning
 #
 NULL =
 SUBDIRS = examples api tutorial
@@ -25,7 +25,7 @@ all:
 # Generates MD files:
 #   - Static *.md files are copied from sources
 #   - Manpage doc file is generated from man
-#   - API, examples, and tutorial, docs are generated (in that order)
+#   - API, examples, and tutorial docs are generated (in that order)
 #
 if BUILD_MD_DOCS
 
@@ -40,8 +40,9 @@ docs-copy:
 		$(CP) $(srcdir)/*.md $(builddir)/ ; \
 	fi
 
+if XMLSEC_APPS
 docs-manpages:
-	@if [ ! -f " $(XMLSEC1_MAN)" ]; then \
+	@if [ ! -f "$(XMLSEC1_MAN)" ]; then \
 		echo "-- Man page is not built yet, rebuilding ..."; \
 		$(MAKE) $(AM_MAKEFLAGS) -C $(abs_top_builddir)/man docs ; \
 	fi
@@ -51,10 +52,14 @@ docs-manpages:
 		--from=man \
 		--to=markdown \
 		$(XMLSEC1_MAN) >> $(XMLSEC1_MAN_MD)
+else
+docs-manpages:
+	@echo "-- Skipping man page docs: the xmlsec command line tool is not built (--disable-apps)"
+endif
 
 else
 
-docs, docs-copy, docs-manpages:
+docs docs-copy docs-manpages:
 	@(echo "=== ERROR: To build Markdown docs, make sure pandoc and python3 are installed" ; exit 1; )
 
 endif
@@ -70,7 +75,7 @@ clean-local:
 distclean-local: clean-local
 
 #
-# Tries to copy MD files to install dir first from builddir, then srcdir, then prints warning
+# Tries to copy MD files to install dir first from builddir, then srcdir, then prints a warning
 #
 install-data-local:
 	@( \
@@ -90,7 +95,7 @@ uninstall-local:
 	@$(RM) -rf $(DESTDIR)$(TARGET_DIR)
 
 #
-# Tries to copy MD files to dist dir first from builddir, then srcdir, then prints warning
+# Tries to copy MD files to dist dir first from builddir, then srcdir, then prints a warning
 #
 dist-hook:
 	@( \

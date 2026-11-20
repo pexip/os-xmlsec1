@@ -11,7 +11,6 @@
  */
 #include "globals.h"
 
-#include <pk11pub.h>
 #include <keyhi.h>
 
 #include <xmlsec/xmlsec.h>
@@ -56,7 +55,7 @@ static xmlSecKeyDataKlass xmlSecNssKeyDataDEREncodedKeyValueKlass = {
     xmlSecDSig11Ns,                             /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    NULL,                                       /* xmlSecKeyDataInitializeMethod initialize; */
+    NULL,                                       /* xmlSecKeyDataInitMethod initialize; */
     NULL,                                       /* xmlSecKeyDataDuplicateMethod duplicate; */
     NULL,                                       /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
@@ -100,7 +99,7 @@ static xmlSecKeyDataKlass xmlSecNssKeyDataDEREncodedKeyValueKlass = {
  *      </complexType>
  * @endcode
  *
- * @return the &lt;dsig11:DEREncodedKeyValue/&gt;element processing key data klass.
+ * @return the &lt;dsig11:DEREncodedKeyValue/&gt; element processing key data klass.
  */
 xmlSecKeyDataId
 xmlSecNssKeyDataDEREncodedKeyValueGetKlass(void) {
@@ -155,7 +154,11 @@ xmlSecNssKeyDataDEREncodedKeyValueXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key, 
         goto done;
     }
 
-    /* read pubkey */
+    /* read pubkey. SECKEY_DecodeDERSubjectPublicKeyInfo() rejects trailing
+     * bytes (it decodes via SEC_QuickDERDecodeItem(), which fails with
+     * SEC_ERROR_EXTRA_INPUT if any input bytes remain unconsumed), so no
+     * explicit single-TLV/consumed-length check is needed here -- unlike the
+     * GnuTLS backend, whose decoder ignores trailing bytes. */
     secItem.data = data;
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(dataSize, secItem.len, goto done, xmlSecKeyDataKlassGetName(id));
     spki = SECKEY_DecodeDERSubjectPublicKeyInfo(&secItem);
@@ -204,9 +207,9 @@ done:
 static int
 xmlSecNssKeyDataDEREncodedKeyValueXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key, xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx) {
     xmlSecKeyDataPtr keyData;
-    SECKEYPublicKey* pubkey = NULL;
-    SECItem* secItem = NULL;
-    xmlChar* content = NULL;
+    SECKEYPublicKey *pubkey = NULL;
+    SECItem *secItem = NULL;
+    xmlChar *content = NULL;
     int res = -1;
 
     xmlSecAssert2(id == xmlSecNssKeyDataDEREncodedKeyValueId, -1);
@@ -221,9 +224,13 @@ xmlSecNssKeyDataDEREncodedKeyValueXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
         xmlSecInternalError("xmlSecKeyGetValue", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
+    /* the key value is expected to be an NSS PKI key data object (set during
+     * key loading); xmlSecNssPKIKeyDataGetPubKey checks the key data klass
+     * and returns NULL if it does not match */
     pubkey = xmlSecNssPKIKeyDataGetPubKey(keyData);
     if(pubkey == NULL) {
-        xmlSecInternalError("xmlSecNssPKIKeyDataGetPubKey", xmlSecKeyDataKlassGetName(id));
+        xmlSecInvalidDataError("key value is missing or is not an NSS PKI key data object",
+                               xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -240,7 +247,15 @@ xmlSecNssKeyDataDEREncodedKeyValueXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
         xmlSecInternalError("xmlSecBase64Encode", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
+#if LIBXML_VERSION >= 21300
+    if(xmlNodeAddContent(node, content) < 0) {
+        xmlSecXmlError("xmlNodeAddContent", node);
+        goto done;
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
     xmlNodeAddContent(node, content);
+#endif /* LIBXML_VERSION >= 21300 */
 
     /* success */
     res = 0;

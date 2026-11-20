@@ -16,7 +16,6 @@
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/buffer.h>
-#include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/strings.h>
@@ -179,7 +178,7 @@ xmlSecMSCngDigestInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_SHA3 */
 
     {
-        xmlSecInvalidTransfromError(transform);
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -195,12 +194,14 @@ static void xmlSecMSCngDigestFinalize(xmlSecTransformPtr transform) {
     ctx = xmlSecMSCngDigestGetCtx(transform);
     xmlSecAssert(ctx != NULL);
 
-    if(ctx->hAlg != 0) {
-        BCryptCloseAlgorithmProvider(ctx->hAlg, 0);
-    }
-
+    /* NTSTATUS is intentionally ignored: failures at finalization time are not
+     * recoverable and cannot be reported from a void finalize method */
     if(ctx->hHash != 0) {
         BCryptDestroyHash(ctx->hHash);
+    }
+
+    if(ctx->hAlg != 0) {
+        BCryptCloseAlgorithmProvider(ctx->hAlg, 0);
     }
 
     if(ctx->pbHashObject != NULL) {
@@ -284,6 +285,13 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
     xmlSecAssert2(ctx != NULL, -1);
 
     if(transform->status == xmlSecTransformStatusNone) {
+        /* Note: the error paths below may leave hAlg/pbHashObject/pbHash
+         * partially acquired on purpose; xmlSecTransformDestroy() invokes this
+         * klass's finalize() unconditionally when the transform is destroyed,
+         * and it releases any of these resources. The xmlsec transform framework
+         * does not re-invoke execute() after a failure, so the handle is never
+         * re-opened (and thus never leaked) on a retry. */
+
         /* open an algorithm handle */
         status = BCryptOpenAlgorithmProvider(
             &ctx->hAlg,
@@ -291,6 +299,9 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
             NULL,
             0);
         if(status != STATUS_SUCCESS) {
+            /* the out-handle is not guaranteed to be zeroed on failure; reset it so
+             * finalize() does not attempt to close an indeterminate handle */
+            ctx->hAlg = NULL;
             xmlSecMSCngNtError("BCryptOpenAlgorithmProvider", xmlSecTransformGetName(transform), status);
             return(-1);
         }
@@ -309,6 +320,7 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
         }
 
         /* allocate the hash object on the heap */
+        xmlSecAssert2(ctx->pbHashObject == NULL, -1);
         ctx->pbHashObject = (PBYTE)xmlMalloc(cbHashObject);
         if(ctx->pbHashObject == NULL) {
             xmlSecMallocError(cbHashObject, NULL);
@@ -327,8 +339,10 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
             xmlSecMSCngNtError("BCryptGetProperty", xmlSecTransformGetName(transform), status);
             return(-1);
         }
+        xmlSecAssert2(ctx->cbHash > 0, -1);
 
         /* allocate the hash buffer on the heap */
+        xmlSecAssert2(ctx->pbHash == NULL, -1);
         ctx->pbHash = (PBYTE)xmlMalloc(ctx->cbHash);
         if(ctx->pbHash == NULL) {
             xmlSecMallocError(ctx->cbHash, NULL);
@@ -336,6 +350,7 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
         }
 
         /* create the hash */
+        xmlSecAssert2(ctx->hHash == NULL, -1);
         status = BCryptCreateHash(
             ctx->hAlg,
             &ctx->hHash,
@@ -345,6 +360,9 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
             0,
             0);
         if(status != STATUS_SUCCESS) {
+            /* the out-handle is not guaranteed to be zeroed on failure; reset it so
+             * finalize() does not attempt to destroy an indeterminate handle */
+            ctx->hHash = NULL;
             xmlSecMSCngNtError("BCryptCreateHash", xmlSecTransformGetName(transform), status);
             return(-1);
         }
@@ -390,8 +408,6 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
                 return(-1);
             }
 
-            xmlSecAssert2(ctx->cbHash > 0, -1);
-
             /* copy result to output */
             if(transform->operation == xmlSecTransformOperationSign) {
                 ret = xmlSecBufferAppend(out, ctx->pbHash, ctx->cbHash);
@@ -406,7 +422,7 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
     } else if(transform->status == xmlSecTransformStatusFinished) {
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -477,7 +493,7 @@ XMLSEC_MSCNG_DIGEST_KLASS_EX(Sha384)
 
 /**
  * @brief SHA-384 digest transform klass.
- * @return pointer to SHA-256 digest transform klass.
+ * @return pointer to SHA-384 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformSha384GetKlass(void) {

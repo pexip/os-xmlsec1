@@ -36,11 +36,10 @@
 
 #include "../cast_helpers.h"
 #include "../transform_helpers.h"
-#include "openssl_compat.h"
 #include "private.h"
 
 /*
- * The ECDSA signature were added to EVP interface in 3.0.0
+ * The ECDSA signature was added to EVP interface in 3.0.0
  * https://www.openssl.org/docs/manmaster/man7/EVP_SIGNATURE-ECDSA.html
  *
  * OpenSSL 1.1.x implementation is in src/openssl/signatures_legacy.c
@@ -267,7 +266,7 @@ xmlSecOpenSSLEvpSignatureCheckId(xmlSecTransformPtr transform) {
     if(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformRsaPssSha3_512Id)) {
         return(1);
     } else
-#endif /* XMLSEC_NO_SHA512 */
+#endif /* XMLSEC_NO_SHA3 */
 
 #endif /* XMLSEC_NO_RSA */
 
@@ -550,8 +549,9 @@ xmlSecOpenSSLEvpSignatureInitialize(xmlSecTransformPtr transform) {
 #ifndef XMLSEC_NO_SHA1
     if(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformRsaSha1Id)) {
         XMLSEC_OPENSSL_EVP_SIGNATURE_SET_DIGEST(transform, ctx, EVP_sha1(), OSSL_DIGEST_NAME_SHA1);
-        ctx->keyId      = xmlSecOpenSSLKeyDataRsaId;
-        ctx->rsaPadding = RSA_PKCS1_PADDING;
+        ctx->keyId           = xmlSecOpenSSLKeyDataRsaId;
+        ctx->signatureFormat = xmlSecOpenSSLEvpSignatureFormat_DoNothing;
+        ctx->rsaPadding      = RSA_PKCS1_PADDING;
     } else
 #endif /* XMLSEC_NO_SHA1 */
 
@@ -778,7 +778,7 @@ xmlSecOpenSSLEvpSignatureInitialize(xmlSecTransformPtr transform) {
      *
       *****************************************************************************/
 #ifndef XMLSEC_NO_MLDSA
-    /* ML-DSA uses hard coded  SHAKE-128 and SHAKE-256 so no need to have digest here */
+    /* ML-DSA uses hard coded SHAKE-128 and SHAKE-256 so no need to have digest here */
     if(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformMLDSA44Id)) {
         ctx->keyId           = xmlSecOpenSSLKeyDataMLDSAId;
         ctx->signatureFormat = xmlSecOpenSSLEvpSignatureFormat_DoNothing;
@@ -888,7 +888,6 @@ xmlSecOpenSSLEvpSignatureInitialize(xmlSecTransformPtr transform) {
         ctx->signatureFormat = xmlSecOpenSSLEvpSignatureFormat_DoNothing;
         ctx->rsaPadding      = RSA_PKCS1_PADDING;
     } else
-
     if(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformGostR3410_2012GostR3411_2012_512Id)) {
         XMLSEC_OPENSSL_EVP_SIGNATURE_SET_GOST_DIGEST(transform, ctx, XMLSEC_OPENSSL_DIGEST_NAME_GOST12_512);
         ctx->keyId           = xmlSecOpenSSLKeyDataGostR3410_2012_512Id;
@@ -903,7 +902,7 @@ xmlSecOpenSSLEvpSignatureInitialize(xmlSecTransformPtr transform) {
      *
       *****************************************************************************/
     if(1) {
-        xmlSecInvalidTransfromError(transform);
+        xmlSecInvalidTransformError(transform);
         xmlSecOpenSSLEvpSignatureFinalize(transform);
         return(-1);
     }
@@ -968,7 +967,7 @@ xmlSecOpenSSLEvpSignatureFinalize(xmlSecTransformPtr transform) {
 #endif /* defined(XMLSEC_OPENSSL_API_350) */
 
     /* done */
-    memset(ctx, 0, sizeof(xmlSecOpenSSLEvpSignatureCtx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLEvpSignatureCtx));
 }
 
 static int
@@ -1101,7 +1100,7 @@ xmlSecOpenSSLEvpSignatureCreatePkeyCtx(xmlSecTransformPtr transform, xmlSecOpenS
 
         /* Fetch the signature implementation from the key's owning provider.
          * Otherwise, pass NULL to EVP_SIGNATURE_fetch to use the default provider. */
-        providerQuery = xmlSecOpenSslEvpGetProviderQuery(pKeyCtx, providerQueryBuffer, sizeof(providerQueryBuffer));
+        providerQuery = xmlSecOpenSSLEvpGetProviderQuery(pKeyCtx, providerQueryBuffer, sizeof(providerQueryBuffer));
         sigAlg = EVP_SIGNATURE_fetch(xmlSecOpenSSLGetLibCtx(), ctx->signatureName, (const char*)providerQuery);
         if(sigAlg == NULL) {
             xmlSecOpenSSLError2("EVP_SIGNATURE_fetch", xmlSecTransformGetName(transform),
@@ -1125,7 +1124,7 @@ xmlSecOpenSSLEvpSignatureCreatePkeyCtx(xmlSecTransformPtr transform, xmlSecOpenS
         }
         EVP_SIGNATURE_free(sigAlg);
     }
-#endif /* !defined(XMLSEC_OPENSSL_API_350) */
+#endif /* defined(XMLSEC_OPENSSL_API_350) */
     else {
         xmlSecInternalError("Signature digest is not specified", xmlSecTransformGetName(transform));
         goto error;
@@ -1200,8 +1199,15 @@ xmlSecOpenSSLEvpSignatureVerify(xmlSecTransformPtr transform,
     /* get data */
     dataToSign = xmlSecBufferGetData(&(ctx->preSignBuffer));
     dataToSignSize = xmlSecBufferGetSize(&(ctx->preSignBuffer));
-    xmlSecAssert2(dataToSign != NULL, -1);
-    xmlSecAssert2(dataToSignSize > 0, -1);
+    if(ctx->digest == NULL) {
+        /* message-based signature (e.g. EdDSA): an empty message is a valid
+         * input (RFC 8032), so the buffer may be empty (NULL data, size 0) */
+        xmlSecAssert2((dataToSign != NULL) || (dataToSignSize == 0), -1);
+    } else {
+        /* digest-based signature: the buffer must contain the digest */
+        xmlSecAssert2(dataToSign != NULL, -1);
+        xmlSecAssert2(dataToSignSize > 0, -1);
+    }
 
     /* create and setup verification context */
     pKeyCtx = xmlSecOpenSSLEvpSignatureCreatePkeyCtx(transform, ctx);
@@ -1245,16 +1251,16 @@ xmlSecOpenSSLEvpSignatureVerify(xmlSecTransformPtr transform,
         ret = EVP_PKEY_verify(pKeyCtx, fixedData, dataLen, dataToSign, dataToSignSize);
         break;
 #else  /* XMLSEC_NO_EC */
-        xmlSecNotImplementedError("DSA signatures support is disabled during compilation");
+        xmlSecNotImplementedError("ECDSA signatures support is disabled during compilation");
         goto done;
 #endif /* XMLSEC_NO_EC */
     default:
         /* make compiler happy */
-        xmlSecNotImplementedError("Singature format is not implemented");
+        xmlSecNotImplementedError("Signature format is not implemented");
         goto done;
     }
 
-    /* Verify: ret == 1 is sucess, ret == 0 is verification failed, ret < 0 is an error  */
+    /* Verify: ret == 1 is success, ret == 0 is verification failed, ret < 0 is an error  */
     if(ret < 0) {
         /* error */
         xmlSecOpenSSLError("EVP_PKEY_verify", xmlSecTransformGetName(transform));
@@ -1288,7 +1294,6 @@ xmlSecOpenSSLEvpSignatureSign(xmlSecTransformPtr transform, xmlSecTransformCtxPt
     EVP_PKEY_CTX *pKeyCtx = NULL;
     const xmlSecByte * dataToSign = NULL;
     xmlSecSize dataToSignSize = 0;
-    size_t signLen = 0;
     xmlSecSize signSize = 0;
     int ret;
     int res = -1;
@@ -1303,8 +1308,15 @@ xmlSecOpenSSLEvpSignatureSign(xmlSecTransformPtr transform, xmlSecTransformCtxPt
     /* get data */
     dataToSign = xmlSecBufferGetData(&(ctx->preSignBuffer));
     dataToSignSize = xmlSecBufferGetSize(&(ctx->preSignBuffer));
-    xmlSecAssert2(dataToSign != NULL, -1);
-    xmlSecAssert2(dataToSignSize > 0, -1);
+    if(ctx->digest == NULL) {
+        /* message-based signature (e.g. EdDSA): an empty message is a valid
+         * input (RFC 8032), so the buffer may be empty (NULL data, size 0) */
+        xmlSecAssert2((dataToSign != NULL) || (dataToSignSize == 0), -1);
+    } else {
+        /* digest-based signature: the buffer must contain the digest */
+        xmlSecAssert2(dataToSign != NULL, -1);
+        xmlSecAssert2(dataToSignSize > 0, -1);
+    }
 
     /* create and setup signature context */
     pKeyCtx = xmlSecOpenSSLEvpSignatureCreatePkeyCtx(transform, ctx);
@@ -1314,13 +1326,12 @@ xmlSecOpenSSLEvpSignatureSign(xmlSecTransformPtr transform, xmlSecTransformCtxPt
     }
 
     /* get output signature length */
-    ret = EVP_PKEY_sign(pKeyCtx, NULL, &signLen, dataToSign, dataToSignSize);
+    ret = EVP_PKEY_sign(pKeyCtx, NULL, &signSize, dataToSign, dataToSignSize);
     if(ret <= 0) {
         xmlSecOpenSSLError2("EVP_PKEY_sign", xmlSecTransformGetName(transform),
             "ret=%d", ret);
         goto done;
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(signLen, signSize, goto done, xmlSecTransformGetName(transform));
 
     ret = xmlSecBufferSetMaxSize(out, signSize);
     if(ret < 0) {
@@ -1330,13 +1341,13 @@ xmlSecOpenSSLEvpSignatureSign(xmlSecTransformPtr transform, xmlSecTransformCtxPt
     }
 
     /* create signature */
-    ret = EVP_PKEY_sign(pKeyCtx, xmlSecBufferGetData(out), &signLen, dataToSign, dataToSignSize);
+    ret = EVP_PKEY_sign(pKeyCtx, xmlSecBufferGetData(out), &signSize, dataToSign, dataToSignSize);
     if(ret <= 0) {
         xmlSecOpenSSLError2("EVP_PKEY_sign", xmlSecTransformGetName(transform),
             "ret=%d", ret);
         goto done;
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(signLen, signSize, goto done, xmlSecTransformGetName(transform));
+
     ret = xmlSecBufferSetSize(out, signSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetSize", xmlSecTransformGetName(transform),
@@ -1352,7 +1363,7 @@ xmlSecOpenSSLEvpSignatureSign(xmlSecTransformPtr transform, xmlSecTransformCtxPt
 
     case xmlSecOpenSSLEvpSignatureFormat_Dsa:
 #ifndef XMLSEC_NO_DSA
-        /* convert XMLDSig data to the format expected by OpenSSL */
+        /* convert OpenSSL data to the format expected by XMLDSig */
         ret =  xmlSecOpenSSLEvpSignatureDsa_OpenSSL2XmlDSig(transform->id, out);
         if(ret < 0) {
             xmlSecInternalError("xmlSecOpenSSLEvpSignatureDsa_OpenSSL2XmlDSig", xmlSecTransformGetName(transform));
@@ -1366,7 +1377,7 @@ xmlSecOpenSSLEvpSignatureSign(xmlSecTransformPtr transform, xmlSecTransformCtxPt
 
     case xmlSecOpenSSLEvpSignatureFormat_Ecdsa:
 #ifndef XMLSEC_NO_EC
-        /* convert XMLDSig data to the format expected by OpenSSL */
+        /* convert OpenSSL data to the format expected by XMLDSig */
         ret =  xmlSecOpenSSLEvpSignatureEcdsa_OpenSSL2XmlDSig(transformCtx, ctx->keySizeBits, out);
         if(ret < 0) {
             xmlSecInternalError("xmlSecOpenSSLEvpSignatureEcdsa_OpenSSL2XmlDSig", xmlSecTransformGetName(transform));
@@ -1398,7 +1409,7 @@ xmlSecOpenSSLEvpSignatureStart(xmlSecTransformPtr transform, xmlSecOpenSSLEvpSig
     xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(ctx != NULL, -1);
 
-    /* some singatures have digest as part of the algorithm */
+    /* some signatures have digest as part of the algorithm */
     if(ctx->digest != NULL) {
         xmlSecAssert2(ctx->digestCtx != NULL, -1);
 
@@ -1430,7 +1441,7 @@ xmlSecOpenSSLEvpSignatureUpdate(xmlSecTransformPtr transform, xmlSecOpenSSLEvpSi
         return(0);
     }
 
-    /* some singatures have digest as part of the algorithm */
+    /* some signatures have digest as part of the algorithm */
     if(ctx->digest != NULL) {
         xmlSecAssert2(ctx->digestCtx != NULL, -1);
 
@@ -1531,8 +1542,6 @@ xmlSecOpenSSLEvpSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecT
     out = &(transform->outBuf);
     outSize = xmlSecBufferGetSize(out);
 
-    ctx = xmlSecOpenSSLEvpSignatureGetCtx(transform);
-    xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->pKey != NULL, -1);
 
     if(transform->status == xmlSecTransformStatusNone) {
@@ -1580,7 +1589,7 @@ xmlSecOpenSSLEvpSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecT
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -1837,7 +1846,7 @@ xmlSecOpenSSLTransformRsaPssSha3_512GetKlass(void) {
  * DSA EVP
  *
  * https://www.w3.org/TR/xmldsig-core1/#sec-DSA
- * The output of the DSA algorithm consists of a pair of integers usually referred by the pair (r, s).
+ * The output of the DSA algorithm consists of a pair of integers usually referred to as the pair (r, s).
  * DSA-SHA1: Integer to octet-stream conversion must be done according to the I2OSP operation defined
  *           in the RFC 3447 [PKCS1] specification with a l parameter equal to 20
  * DSA-SHA256: The pairs (2048, 256) and (3072, 256) correspond to the algorithm DSAwithSHA256
@@ -1877,16 +1886,17 @@ xmlSecOpenSSLEvpSignatureDsa_XmlDSig2OpenSSL(const xmlSecTransformId transformId
     DSA_SIG* sig = NULL;
     BIGNUM* rr = NULL;
     BIGNUM* ss = NULL;
-    int signLen, signHalfLen;
+    int signLen, signHalfLen, keyHalfLen;
+    int rLen, sLen;
     int res = -1;
     int ret;
 
-    xmlSecAssert2(transformId != NULL, 0);
-    xmlSecAssert2(data != NULL, 0);
-    xmlSecAssert2(dataSize > 0, 0);
-    xmlSecAssert2(out != NULL, 0);
-    xmlSecAssert2((*out) == NULL, 0);
-    xmlSecAssert2(outLen != NULL, 0);
+    xmlSecAssert2(transformId != NULL, -1);
+    xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(dataSize > 0, -1);
+    xmlSecAssert2(out != NULL, -1);
+    xmlSecAssert2((*out) == NULL, -1);
+    xmlSecAssert2(outLen != NULL, -1);
 
     /* calculate signature size */
     signHalfLen = xmlSecOpenSSLEvpSignatureDsaHalfLen(transformId);
@@ -1894,6 +1904,7 @@ xmlSecOpenSSLEvpSignatureDsa_XmlDSig2OpenSSL(const xmlSecTransformId transformId
         xmlSecInternalError("xmlSecOpenSSLEvpSignatureDsaHalfLen", NULL);
         goto done;
     }
+    keyHalfLen = signHalfLen;  /* key-based half length, before the lenient split below */
 
     /* check size: we expect the r and s to be the same size and match the size of
      * the key (RFC 6931) */
@@ -1909,7 +1920,7 @@ xmlSecOpenSSLEvpSignatureDsa_XmlDSig2OpenSSL(const xmlSecTransformId transformId
          * https://github.com/lsh123/xmlsec/issues/941 */
         signHalfLen = signLen / 2;
     } else {
-        xmlSecInternalError3("xmlSecOpenSSLEvpSignatureDsaHalfLen", NULL,
+        xmlSecInternalError3("xmlSecOpenSSLEvpSignatureDsa_XmlDSig2OpenSSL", NULL,
             "signLen=%d; signHalfLen=%d", signLen, signHalfLen);
         goto done;
     }
@@ -1926,6 +1937,18 @@ xmlSecOpenSSLEvpSignatureDsa_XmlDSig2OpenSSL(const xmlSecTransformId transformId
         goto done;
     }
 
+    /* malleability guard: r and s must fit within the half length derived from the
+     * key size (RFC 6931: I2OSP with xLen equal to the key size). This rejects
+     * padded/shifted encodings whose extra bytes are not pure zero padding,
+     * while keeping the documented lenient leading-zero encodings above. */
+    rLen = BN_num_bytes(rr);
+    sLen = BN_num_bytes(ss);
+    if((rLen <= 0) || (rLen > keyHalfLen) || (sLen <= 0) || (sLen > keyHalfLen)) {
+        xmlSecInvalidIntegerDataError("Signature r or s length", (rLen > keyHalfLen ? rLen : sLen),
+            "less than or equal to the key half length", NULL);
+        goto done;
+    }
+
     sig = DSA_SIG_new();
     if (sig == NULL) {
         xmlSecOpenSSLError("DSA_SIG_new", NULL);
@@ -1933,7 +1956,7 @@ xmlSecOpenSSLEvpSignatureDsa_XmlDSig2OpenSSL(const xmlSecTransformId transformId
     }
     ret = DSA_SIG_set0(sig, rr, ss);
     if(ret == 0) {
-        xmlSecOpenSSLError("ECDSA_SIG_set0()", NULL);
+        xmlSecOpenSSLError("DSA_SIG_set0", NULL);
         goto done;
     }
     rr = NULL; /* owned by sig now */
@@ -1941,7 +1964,7 @@ xmlSecOpenSSLEvpSignatureDsa_XmlDSig2OpenSSL(const xmlSecTransformId transformId
 
     ret = i2d_DSA_SIG(sig, out); /* ret is size of signature on success */
     if (ret < 0) {
-        xmlSecOpenSSLError("i2d_ECDSA_SIG", NULL);
+        xmlSecOpenSSLError("i2d_DSA_SIG", NULL);
         goto done;
     }
 
@@ -1967,21 +1990,23 @@ done:
 static int
 xmlSecOpenSSLEvpSignatureDsa_OpenSSL2XmlDSig(const xmlSecTransformId transformId, xmlSecBufferPtr data) {
     xmlSecByte * buf;
-    xmlSecSize bufSize;
+    xmlSecSize bufSize, bufHalfSize;
     int bufLen, signHalfLen, rLen, sLen;
     DSA_SIG* sig = NULL;
+    ptrdiff_t consumed;
+    xmlSecSize consumedSize;
     const BIGNUM* rr = NULL;
     const BIGNUM* ss = NULL;
     int ret;
     int res = -1;
 
-    xmlSecAssert2(transformId != NULL, 0);
-    xmlSecAssert2(data != NULL, 0);
+    xmlSecAssert2(transformId != NULL, -1);
+    xmlSecAssert2(data != NULL, -1);
 
     buf = xmlSecBufferGetData(data);
     bufSize = xmlSecBufferGetSize(data);
-    xmlSecAssert2(buf != NULL, 0);
-    xmlSecAssert2(bufSize > 0, 0);
+    xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2(bufSize > 0, -1);
 
     /* calculate signature size */
     signHalfLen = xmlSecOpenSSLEvpSignatureDsaHalfLen(transformId);
@@ -1997,6 +2022,16 @@ xmlSecOpenSSLEvpSignatureDsa_OpenSSL2XmlDSig(const xmlSecTransformId transformId
         xmlSecOpenSSLError("d2i_DSA_SIG", NULL);
         goto done;
     }
+
+    /* check if any bytes remaining */
+    consumed = buf - xmlSecBufferGetData(data);
+    XMLSEC_SAFE_CAST_PTRDIFF_TO_SIZE(consumed, consumedSize, goto done, NULL);
+    if(consumedSize < bufSize) {
+        xmlSecInvalidSizeDataError("Remaining bytes", (bufSize - consumedSize), "0 bytes", NULL);
+        goto done;
+    }
+
+    /* extract signature values */
     DSA_SIG_get0(sig, &rr, &ss);
     if((rr == NULL) || (ss == NULL)) {
         xmlSecOpenSSLError("DSA_SIG_get0", NULL);
@@ -2006,33 +2041,41 @@ xmlSecOpenSSLEvpSignatureDsa_OpenSSL2XmlDSig(const xmlSecTransformId transformId
     /* check sizes */
     rLen = BN_num_bytes(rr);
     if ((rLen <= 0) || (rLen > signHalfLen)) {
-        xmlSecOpenSSLError3("BN_num_bytes(rr)", NULL,
-            "signHalfLen=%d; rLen=%d", signHalfLen, rLen);
+        xmlSecOpenSSLError3("BN_num_bytes(rr)", NULL, "signHalfLen=%d; rLen=%d", signHalfLen, rLen);
         goto done;
     }
     sLen = BN_num_bytes(ss);
     if ((sLen <= 0) || (sLen > signHalfLen)) {
-        xmlSecOpenSSLError3("BN_num_bytes(ss)", NULL,
-            "signHalfLen=%d; sLen=%d", signHalfLen, sLen);
+        xmlSecOpenSSLError3("BN_num_bytes(ss)", NULL, "signHalfLen=%d; sLen=%d", signHalfLen, sLen);
         goto done;
     }
 
-    /* adjust the buffer size */
-    XMLSEC_SAFE_CAST_INT_TO_SIZE(2 * signHalfLen, bufSize, goto done, NULL);
+    /* adjust the buffer size; safe-cast the half length first so the doubling
+     * happens on xmlSecSize (evaluating 2 * signHalfLen as a signed int
+     * multiplication before the range check would be undefined behavior) */
+    XMLSEC_SAFE_CAST_INT_TO_SIZE(signHalfLen, bufHalfSize, goto done, NULL);
+    bufSize = 2 * bufHalfSize;
     ret = xmlSecBufferSetSize(data, bufSize);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize", NULL,
-            "size=" XMLSEC_SIZE_FMT, bufSize);
+        xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, bufSize);
         goto done;
     }
     buf = xmlSecBufferGetData(data);
-    xmlSecAssert2(buf != NULL, 0);
+    xmlSecAssert2(buf != NULL, -1);
 
     /* write components */
     xmlSecAssert2((rLen + sLen) <= 2 * signHalfLen, -1);
     memset(buf, 0, bufSize);
-    BN_bn2bin(rr, buf + signHalfLen - rLen);
-    BN_bn2bin(ss, buf + 2 * signHalfLen - sLen);
+    ret = BN_bn2bin(rr, buf + signHalfLen - rLen);
+    if(ret <= 0) {
+        xmlSecOpenSSLError("BN_bn2bin(rr)", NULL);
+        goto done;
+    }
+    ret = BN_bn2bin(ss, buf + 2 * signHalfLen - sLen);
+    if(ret <= 0) {
+        xmlSecOpenSSLError("BN_bn2bin(ss)", NULL);
+        goto done;
+    }
 
     /* success */
     res = 0;
@@ -2064,7 +2107,7 @@ xmlSecOpenSSLTransformDsaSha1GetKlass(void) {
 #endif /* XMLSEC_NO_SHA1 */
 
 #ifndef XMLSEC_NO_SHA256
-/* DSA-SHA1 signature transform: xmlSecOpenSSLDsaSha256Klass */
+/* DSA-SHA256 signature transform: xmlSecOpenSSLDsaSha256Klass */
 XMLSEC_OPENSSL_EVP_SIGNATURE_KLASS(DsaSha256)
 
 /**
@@ -2087,7 +2130,7 @@ xmlSecOpenSSLTransformDsaSha256GetKlass(void) {
  * https://www.w3.org/TR/xmldsig-core1/#sec-ECDSA
  *
  * The output of the ECDSA algorithm consists of a pair of integers usually
- * referred by the pair (r, s). The signature value consists of the base64
+ * referred to as the pair (r, s). The signature value consists of the base64
  * encoding of the concatenation of two octet-streams that respectively result
  * from the octet-encoding of the values r and s in that order. Integer to
  * octet-stream conversion must be done according to the I2OSP operation defined
@@ -2104,7 +2147,11 @@ static int
 xmlSecOpenSSLEvpSignatureEcdsa_XmlDSig2OpenSSL_WithASN1(const xmlSecByte * data, xmlSecSize dataSize, unsigned char ** out, int * outLen)
 {
     ECDSA_SIG* sig = NULL;
+    const unsigned char *signData = data;
     int dataLen;
+    ptrdiff_t consumed;
+    xmlSecSize consumedSize;
+    int res = -1;
     int ret;
 
     xmlSecAssert2(data != NULL, -1);
@@ -2115,23 +2162,35 @@ xmlSecOpenSSLEvpSignatureEcdsa_XmlDSig2OpenSSL_WithASN1(const xmlSecByte * data,
 
     XMLSEC_SAFE_CAST_SIZE_TO_INT(dataSize, dataLen, return(-1), NULL);
 
-    sig = d2i_ECDSA_SIG(NULL, (const unsigned char **)&data, dataLen);
+    sig = d2i_ECDSA_SIG(NULL, &signData, dataLen);
     if (sig == NULL) {
-        xmlSecOpenSSLError("d2i_ECDSA_SIG()", NULL);
-        return(-1);
+        xmlSecOpenSSLError("d2i_ECDSA_SIG", NULL);
+        goto done;
+    }
+
+    /* check if any bytes remaining */
+    consumed = signData - data;
+    XMLSEC_SAFE_CAST_PTRDIFF_TO_SIZE(consumed, consumedSize, goto done, NULL);
+    if(consumedSize < dataSize) {
+        xmlSecInvalidSizeDataError("Remaining bytes", (dataSize - consumedSize), "0 bytes", NULL);
+        goto done;
     }
 
     ret = i2d_ECDSA_SIG(sig, out); /* ret is size of signature on success */
     if (ret < 0) {
-        xmlSecOpenSSLError("i2d_ECDSA_SIG()", NULL);
-        ECDSA_SIG_free(sig);
-        return(-1);
+        xmlSecOpenSSLError("i2d_ECDSA_SIG", NULL);
+        goto done;
     }
 
     /* success */
     (*outLen) = ret;
-    ECDSA_SIG_free(sig);
-    return(0);
+    res = 0;
+
+done:
+    if(sig != NULL) {
+        ECDSA_SIG_free(sig);
+    }
+    return(res);
 }
 
 static int
@@ -2143,10 +2202,12 @@ xmlSecOpenSSLEvpSignatureEcdsa_XmlDSig2OpenSSL(
     unsigned char ** out,
     int * outLen
 ) {
+    xmlSecSize keySizeBytes;
     ECDSA_SIG* sig = NULL;
     BIGNUM* rr = NULL;
     BIGNUM* ss = NULL;
-    int signLen, signHalfLen;
+    int signLen, signHalfLen, keyHalfLen;
+    int rLen, sLen;
     int res = -1;
     int ret;
 
@@ -2169,7 +2230,10 @@ xmlSecOpenSSLEvpSignatureEcdsa_XmlDSig2OpenSSL(
     }
 
     /* get half of signature size in bytes */
-    XMLSEC_SAFE_CAST_SIZE_TO_INT((keySizeBits + 7) / 8, signHalfLen, goto done, NULL);
+    keySizeBytes = XMLSEC_BITS_TO_BYTES(keySizeBits);
+    xmlSecAssert2(keySizeBytes > 0, -1);
+    XMLSEC_SAFE_CAST_SIZE_TO_INT(keySizeBytes, signHalfLen, goto done, NULL);
+    keyHalfLen = signHalfLen;  /* key-based half length, before the lenient split below */
 
     /* check size: we expect the r and s to be the same size and match the size of
      * the key (RFC 6931) */
@@ -2185,7 +2249,7 @@ xmlSecOpenSSLEvpSignatureEcdsa_XmlDSig2OpenSSL(
          * https://github.com/lsh123/xmlsec/issues/941 */
          signHalfLen = signLen / 2;
     } else {
-        xmlSecInternalError3("xmlSecOpenSSLEvpSignatureEcdsaHalfLen", NULL,
+        xmlSecInternalError3("xmlSecOpenSSLEvpSignatureEcdsa_XmlDSig2OpenSSL", NULL,
             "signLen=%d; signHalfLen=%d", signLen, signHalfLen);
         goto done;
     }
@@ -2202,14 +2266,26 @@ xmlSecOpenSSLEvpSignatureEcdsa_XmlDSig2OpenSSL(
         goto done;
     }
 
+    /* malleability guard: r and s must fit within the half length derived from the
+     * key size (RFC 6931: I2OSP with xLen equal to the key size). This rejects
+     * padded/shifted encodings whose extra bytes are not pure zero padding,
+     * while keeping the documented lenient leading-zero encodings above. */
+    rLen = BN_num_bytes(rr);
+    sLen = BN_num_bytes(ss);
+    if((rLen <= 0) || (rLen > keyHalfLen) || (sLen <= 0) || (sLen > keyHalfLen)) {
+        xmlSecInvalidIntegerDataError("Signature r or s length", (rLen > keyHalfLen ? rLen : sLen),
+            "less than or equal to the key half length", NULL);
+        goto done;
+    }
+
     sig = ECDSA_SIG_new();
     if (sig == NULL) {
-        xmlSecOpenSSLError("DSA_SIG_new", NULL);
+        xmlSecOpenSSLError("ECDSA_SIG_new", NULL);
         goto done;
     }
     ret = ECDSA_SIG_set0(sig, rr, ss);
     if(ret == 0) {
-        xmlSecOpenSSLError("ECDSA_SIG_set0()", NULL);
+        xmlSecOpenSSLError("ECDSA_SIG_set0", NULL);
         goto done;
     }
     rr = NULL; /* owned by sig now */
@@ -2242,10 +2318,13 @@ done:
 
 static int
 xmlSecOpenSSLEvpSignatureEcdsa_OpenSSL2XmlDSig(xmlSecTransformCtxPtr transformCtx, xmlSecSize keySizeBits, xmlSecBufferPtr data) {
+    xmlSecSize keySizeBytes;
     xmlSecByte * buf;
-    xmlSecSize bufSize;
+    xmlSecSize bufSize, bufHalfSize;
     int bufLen, signHalfLen, rLen, sLen;
     ECDSA_SIG* sig = NULL;
+    ptrdiff_t consumed;
+    xmlSecSize consumedSize;
     const BIGNUM* rr = NULL;
     const BIGNUM* ss = NULL;
     int ret;
@@ -2267,7 +2346,9 @@ xmlSecOpenSSLEvpSignatureEcdsa_OpenSSL2XmlDSig(xmlSecTransformCtxPtr transformCt
     xmlSecAssert2(bufSize > 0, -1);
 
     /* get half of signature size in bytes */
-    XMLSEC_SAFE_CAST_SIZE_TO_INT((keySizeBits + 7) / 8, signHalfLen, goto done, NULL);
+    keySizeBytes = XMLSEC_BITS_TO_BYTES(keySizeBits);
+    xmlSecAssert2(keySizeBytes > 0, -1);
+    XMLSEC_SAFE_CAST_SIZE_TO_INT(keySizeBytes, signHalfLen, goto done, NULL);
 
     /* extract signature */
     XMLSEC_SAFE_CAST_SIZE_TO_INT(bufSize, bufLen, goto done, NULL);
@@ -2276,6 +2357,16 @@ xmlSecOpenSSLEvpSignatureEcdsa_OpenSSL2XmlDSig(xmlSecTransformCtxPtr transformCt
         xmlSecOpenSSLError("d2i_ECDSA_SIG", NULL);
         goto done;
     }
+
+    /* check if any bytes remaining */
+    consumed = buf - xmlSecBufferGetData(data);
+    XMLSEC_SAFE_CAST_PTRDIFF_TO_SIZE(consumed, consumedSize, goto done, NULL);
+    if(consumedSize < bufSize) {
+        xmlSecInvalidSizeDataError("Remaining bytes", (bufSize - consumedSize), "0 bytes", NULL);
+        goto done;
+    }
+
+    /* extract signature values */
     ECDSA_SIG_get0(sig, &rr, &ss);
     if((rr == NULL) || (ss == NULL)) {
         xmlSecOpenSSLError("ECDSA_SIG_get0", NULL);
@@ -2295,21 +2386,32 @@ xmlSecOpenSSLEvpSignatureEcdsa_OpenSSL2XmlDSig(xmlSecTransformCtxPtr transformCt
         goto done;
     }
 
-    /* adjust the buffer size */
-    XMLSEC_SAFE_CAST_INT_TO_SIZE(2 * signHalfLen, bufSize, goto done, NULL);
+    /* adjust the buffer size; safe-cast the half length first so the doubling
+     * happens on xmlSecSize (evaluating 2 * signHalfLen as a signed int
+     * multiplication before the range check would be undefined behavior) */
+    XMLSEC_SAFE_CAST_INT_TO_SIZE(signHalfLen, bufHalfSize, goto done, NULL);
+    bufSize = 2 * bufHalfSize;
     ret = xmlSecBufferSetSize(data, bufSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, bufSize);
         goto done;
     }
     buf = xmlSecBufferGetData(data);
-    xmlSecAssert2(buf != NULL, 0);
+    xmlSecAssert2(buf != NULL, -1);
 
     /* write components */
     xmlSecAssert2((rLen + sLen) <= 2 * signHalfLen, -1);
     memset(buf, 0, bufSize);
-    BN_bn2bin(rr, buf + signHalfLen - rLen);
-    BN_bn2bin(ss, buf + 2 * signHalfLen - sLen);
+    ret = BN_bn2bin(rr, buf + signHalfLen - rLen);
+    if(ret <= 0) {
+        xmlSecOpenSSLError("BN_bn2bin(rr)", NULL);
+        goto done;
+    }
+    ret = BN_bn2bin(ss, buf + 2 * signHalfLen - sLen);
+    if(ret <= 0) {
+        xmlSecOpenSSLError("BN_bn2bin(ss)", NULL);
+        goto done;
+    }
 
     /* success */
     res = 0;
@@ -2488,7 +2590,7 @@ xmlSecOpenSSLTransformMLDSANodeRead(
 
     xmlSecAssert2(xmlSecOpenSSLEvpSignatureCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLEvpSignatureSize), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLEvpSignatureGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -2497,13 +2599,13 @@ xmlSecOpenSSLTransformMLDSANodeRead(
     /* set max size to make sure we have non-NULL buffer for OpenSSL params */
     ctx->contextString = xmlSecBufferCreate(XMLSEC_MLDSA_MAX_SIZE);
     if (ctx->contextString == NULL) {
-        xmlSecInternalError("xmlSecBufferCreate()",  xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecBufferCreate()", xmlSecTransformGetName(transform));
         return(-1);
     }
 
     ret = xmlSecTransformMLDSAReadContextString(node, ctx->contextString);
     if (ret < 0) {
-        xmlSecInternalError("xmlSecTransformMLDSAReadContextString()",  xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecTransformMLDSAReadContextString()", xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -2571,7 +2673,7 @@ xmlSecOpenSSLTransformSLHDSANodeRead(
 
     xmlSecAssert2(xmlSecOpenSSLEvpSignatureCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLEvpSignatureSize), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLEvpSignatureGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -2580,13 +2682,13 @@ xmlSecOpenSSLTransformSLHDSANodeRead(
     /* set max size to make sure we have non-NULL buffer for OpenSSL params */
     ctx->contextString = xmlSecBufferCreate(XMLSEC_SLHDSA_MAX_SIZE);
     if (ctx->contextString == NULL) {
-        xmlSecInternalError("xmlSecBufferCreate()",  xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecBufferCreate()", xmlSecTransformGetName(transform));
         return(-1);
     }
 
     ret = xmlSecTransformSLHDSAReadContextString(node, ctx->contextString);
     if (ret < 0) {
-        xmlSecInternalError("xmlSecTransformSLHDSAReadContextString()",  xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecTransformSLHDSAReadContextString()", xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -2689,7 +2791,7 @@ xmlSecOpenSSLTransformEdDSANodeRead(
 
     xmlSecAssert2(xmlSecOpenSSLEvpSignatureCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLEvpSignatureSize), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLEvpSignatureGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -2698,13 +2800,13 @@ xmlSecOpenSSLTransformEdDSANodeRead(
     /* set max size to make sure we have non-NULL buffer for OpenSSL params */
     ctx->contextString = xmlSecBufferCreate(XMLSEC_EDDSA_MAX_SIZE);
     if (ctx->contextString == NULL) {
-        xmlSecInternalError("xmlSecBufferCreate()",  xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecBufferCreate()", xmlSecTransformGetName(transform));
         return(-1);
     }
 
     ret = xmlSecTransformEdDSAReadContextString(node, ctx->contextString);
     if (ret < 0) {
-        xmlSecInternalError("xmlSecTransformEdDSAReadContextString()",  xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecTransformEdDSAReadContextString()", xmlSecTransformGetName(transform));
         return(-1);
     }
 

@@ -112,9 +112,6 @@ xmlSecGCryptHmacCheckId(xmlSecTransformPtr transform) {
     {
         return(0);
     }
-
-    /* just in case */
-    return(0);
 }
 
 
@@ -170,7 +167,7 @@ xmlSecGCryptHmacInitialize(xmlSecTransformPtr transform) {
 
     /* not found */
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -203,7 +200,7 @@ xmlSecGCryptHmacFinalize(xmlSecTransformPtr transform) {
     if(ctx->digestCtx != NULL) {
         gcry_md_close(ctx->digestCtx);
     }
-    memset(ctx, 0, sizeof(xmlSecGCryptHmacCtx));
+    xmlSecMemCleanse(ctx, sizeof(xmlSecGCryptHmacCtx));
 }
 
 static int
@@ -215,7 +212,7 @@ xmlSecGCryptHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecGCryptHmacCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGCryptHmacSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGCryptHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -227,14 +224,14 @@ xmlSecGCryptHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
         return(-1);
     }
     xmlSecAssert2(ctx->dgstSizeInBits > 0, -1);
-    xmlSecAssert2(XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(ctx->dgstSizeInBits) < XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
+    xmlSecAssert2(XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits) <= XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
 
     return(0);
 }
 
 
 static int
-xmlSecGCryptHmacSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecGCryptHmacSetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecGCryptHmacCtxPtr ctx;
 
     xmlSecAssert2(xmlSecGCryptHmacCheckId(transform), -1);
@@ -282,6 +279,7 @@ xmlSecGCryptHmacSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
         xmlSecInvalidZeroKeyDataSizeError(xmlSecTransformGetName(transform));
         return(-1);
     }
+    xmlSecAssert2(xmlSecBufferGetData(buffer) != NULL, -1);
 
     err = gcry_md_setkey(ctx->digestCtx, xmlSecBufferGetData(buffer),
                         xmlSecBufferGetSize(buffer));
@@ -305,12 +303,20 @@ xmlSecGCryptHmacVerify(xmlSecTransformPtr transform,
     xmlSecAssert2(transform->operation == xmlSecTransformOperationVerify, -1);
     xmlSecAssert2(transform->status == xmlSecTransformStatusFinished, -1);
     xmlSecAssert2(data != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGCryptHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->digestCtx != NULL, -1);
     xmlSecAssert2(ctx->dgstSizeInBits > 0, -1);
+
+    /* the digest to verify must not be empty */
+    if(dataSize <= 0) {
+        xmlSecInvalidSizeError("HMAC digest", dataSize,
+                               XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits),
+                               xmlSecTransformGetName(transform));
+        return(-1);
+    }
 
     /* Returns 1 for match, 0 for no match, <0 for errors. */
     ret = xmlSecTransformHmacVerify(data, dataSize, ctx->dgst, ctx->dgstSizeInBits, sizeof(ctx->dgst));
@@ -356,6 +362,8 @@ xmlSecGCryptHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransformC
 
         inSize = xmlSecBufferGetSize(in);
         if(inSize > 0) {
+            /* gcry_md_write() returns void (no error code), so there is
+             * nothing to check. */
             gcry_md_write(ctx->digestCtx, xmlSecBufferGetData(in), inSize);
 
             ret = xmlSecBufferRemoveHead(in, inSize);
@@ -368,25 +376,40 @@ xmlSecGCryptHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransformC
         }
         if(last) {
             xmlSecSize dgstSize;
+            gcry_error_t err;
 
             /* get the final digest */
-            gcry_md_final(ctx->digestCtx);
-            dgst = gcry_md_read(ctx->digestCtx, ctx->digest);
-            if(dgst == NULL) {
-                xmlSecGCryptError("gcry_md_read", (gcry_error_t)GPG_ERR_NO_ERROR,
-                                  xmlSecTransformGetName(transform));
+            err = gcry_md_final(ctx->digestCtx);
+            if(err != GPG_ERR_NO_ERROR) {
+                xmlSecGCryptError("gcry_md_final", err, xmlSecTransformGetName(transform));
                 return(-1);
             }
-            /* gcry_md_read returns only the digest's own bytes, so copy that
-             * many; dgstSizeInBits is just the (possibly larger) truncation
-             * length requested via HMACOutputLength and must not drive the copy */
+            dgst = gcry_md_read(ctx->digestCtx, ctx->digest);
+            if(dgst == NULL) {
+                xmlSecInternalError("gcry_md_read", xmlSecTransformGetName(transform));
+                return(-1);
+            }
             dgstSize = gcry_md_get_algo_dlen(ctx->digest);
+            xmlSecAssert2(dgstSize > 0, -1);
             xmlSecAssert2(dgstSize <= sizeof(ctx->dgst), -1);
             memcpy(ctx->dgst, dgst, dgstSize);
 
+            /* check/set the result digest size */
+            if(ctx->dgstSizeInBits == 0) {
+                ctx->dgstSizeInBits = dgstSize * 8; /* no dgst size specified, use all we have */
+            }
+
+            /* HMACOutputLength can only truncate the digest, not extend it past the bytes we have */
+            if(XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits) > dgstSize) {
+                xmlSecInvalidSizeMoreThanError("HMAC output length",
+                    XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits), dgstSize,
+                    xmlSecTransformGetName(transform));
+                return(-1);
+            }
+
             /* write results if needed */
             if(transform->operation == xmlSecTransformOperationSign) {
-                ret = xmlSecTransformHmacWriteOutput(ctx->dgst, ctx->dgstSizeInBits, XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, out);
+                ret = xmlSecTransformHmacWriteOutput(ctx->dgst, ctx->dgstSizeInBits, dgstSize, out);
                 if(ret < 0) {
                     xmlSecInternalError("xmlSecTransformHmacWriteOutput", xmlSecTransformGetName(transform));
                     return(-1);
@@ -398,7 +421,7 @@ xmlSecGCryptHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransformC
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -426,7 +449,7 @@ static xmlSecTransformKlass xmlSecGCryptHmacSha1Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecGCryptHmacSetKeyReq,                  /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     xmlSecGCryptHmacSetKey,                     /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecGCryptHmacVerify,                     /* xmlSecTransformValidateMethod validate; */
+    xmlSecGCryptHmacVerify,                     /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -469,7 +492,7 @@ static xmlSecTransformKlass xmlSecGCryptHmacSha256Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecGCryptHmacSetKeyReq,                  /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     xmlSecGCryptHmacSetKey,                     /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecGCryptHmacVerify,                     /* xmlSecTransformValidateMethod validate; */
+    xmlSecGCryptHmacVerify,                     /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -512,7 +535,7 @@ static xmlSecTransformKlass xmlSecGCryptHmacSha384Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecGCryptHmacSetKeyReq,                  /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     xmlSecGCryptHmacSetKey,                     /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecGCryptHmacVerify,                     /* xmlSecTransformValidateMethod validate; */
+    xmlSecGCryptHmacVerify,                     /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -555,7 +578,7 @@ static xmlSecTransformKlass xmlSecGCryptHmacSha512Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecGCryptHmacSetKeyReq,                  /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     xmlSecGCryptHmacSetKey,                     /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecGCryptHmacVerify,                     /* xmlSecTransformValidateMethod validate; */
+    xmlSecGCryptHmacVerify,                     /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -599,7 +622,7 @@ static xmlSecTransformKlass xmlSecGCryptHmacRipemd160Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecGCryptHmacSetKeyReq,                  /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     xmlSecGCryptHmacSetKey,                     /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecGCryptHmacVerify,                     /* xmlSecTransformValidateMethod validate; */
+    xmlSecGCryptHmacVerify,                     /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -642,7 +665,7 @@ static xmlSecTransformKlass xmlSecGCryptHmacMd5Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecGCryptHmacSetKeyReq,                  /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     xmlSecGCryptHmacSetKey,                     /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecGCryptHmacVerify,                     /* xmlSecTransformValidateMethod validate; */
+    xmlSecGCryptHmacVerify,                     /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -664,5 +687,9 @@ xmlSecGCryptTransformHmacMd5GetKlass(void) {
 }
 #endif /* XMLSEC_NO_MD5 */
 
+#else /* XMLSEC_NO_HMAC */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_HMAC */

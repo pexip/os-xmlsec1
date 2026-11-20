@@ -6,16 +6,17 @@
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * @brief XML Security Library unit tests helpers.
+ * @brief XML Security Library unit test helpers and per-group test runners.
  */
-#ifndef __XMLSEC_UNIT_TESTS_H__
-#define __XMLSEC_UNIT_TESTS_H__
+#ifndef XMLSEC_UNIT_TESTS_H
+#define XMLSEC_UNIT_TESTS_H
 
-#define XMLSEC_PRIVATE 1
+#ifndef XMLSEC_PRIVATE
+#define XMLSEC_PRIVATE
+#endif /* XMLSEC_PRIVATE */
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/errors.h>
-#include "../src/cast_helpers.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,27 +25,31 @@ extern "C" {
 
 /* helper functions */
 void testGroupStart(const char * name);
-int  testGroupFinished(void);
+int testGroupFinished(void);
 
 void testStart(const char * name);
 void testFinishedSuccess(void);
 void testFinishedFailure(void);
 #ifdef __GNUC__
-void testLog(const char* fmt, ...) __attribute__ ((format (printf, 1, 2)));
+void testLog(const char * fmt, ...) __attribute__ ((format (printf, 1, 2)));
 #else /* __GNUC__ */
-void testLog(const char* fmt, ...);
+void testLog(const char * fmt, ...);
 #endif /* __GNUC__ */
 
 
 /* tests */
+int test_xmlsec(void);
 int test_base64(void);
 int test_bn(void);
 int test_buffer(void);
+int test_cast_helpers(void);
 int test_list(void);
 int test_transform_helpers(void);
 int test_xmlSecX509EscapedStringRead(void);
 int test_xmlSecX509AttrValueStringRead(void);
 int test_xmlSecX509NameRead(void);
+int test_xmlSecX509SerialNumberRead(void);
+int test_xmlSecKeyDataX509XmlRead(void);
 int test_nodeset(void);
 int test_xmltree(void);
 int test_templates(void);
@@ -53,7 +58,4 @@ int test_templates(void);
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_UNIT_TESTS_H__ */
-
-
-
+#endif /* XMLSEC_UNIT_TESTS_H */

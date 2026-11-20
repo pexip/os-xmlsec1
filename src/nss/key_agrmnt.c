@@ -33,9 +33,12 @@
 #include "../keysdata_helpers.h"
 #include "../transform_helpers.h"
 
+#if !defined(XMLSEC_NO_EC) || !defined(XMLSEC_NO_XDH)
+
+
 /*
  * NSS uses CKM_ECDH1_DERIVE (0x00001050) for key agreement on all elliptic-curve
- * types, including Montgomery-curve keys (X25519, X448).  The PKCS#11 v3.0 constant
+ * types, including Montgomery-curve keys (X25519).  The PKCS#11 v3.0 constant
  * CKM_XEDDH (0x00001044) is NOT defined by NSS and, worse, its numeric value
  * conflicts with CKM_ECDSA_SHA256 in NSS's own pkcs11t.h header, causing
  * SEC_ERROR_INVALID_ALGORITHM at runtime.  Use CKM_ECDH1_DERIVE instead.
@@ -43,8 +46,9 @@
 
 /******************************************************************************
  *
- * XDH KeyAgreement context (X25519 and X448, RFC 7748)
- * - XMLDSig spec: https://www.w3.org/2021/04/xmldsig-more
+ * Key Agreement context (ECDH and XDH)
+ * - ECDH spec: https://www.w3.org/TR/xmlenc-core1/#sec-ECDH-ES
+ * - XDH spec: https://www.w3.org/2021/04/xmldsig-more (X25519, RFC 7748)
  *
   *****************************************************************************/
 
@@ -180,7 +184,7 @@ xmlSecNssKeyAgreementSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKeyAgreementSize), -1);
     xmlSecAssert2(key != NULL, -1);
 
-    /* key agreement uses two keys from ctxTransform->extraKeyData (KAM key data) */
+    /* key agreement uses two keys from transformCtx->extraKeyData (KAM key data) */
     return(0);
 }
 
@@ -220,7 +224,6 @@ xmlSecNssKeyAgreementNodeWrite(xmlSecTransformPtr transform, xmlNodePtr node, xm
     ctx = xmlSecNssKeyAgreementGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
 
-
     ret = xmlSecTransformKAMWrite(&(ctx->params), node, transform, transformCtx);
     if(ret < 0) {
         xmlSecInternalError("xmlSecTransformKAMWrite", xmlSecTransformGetName(transform));
@@ -238,6 +241,7 @@ xmlSecNssKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
     int ret;
 
     xmlSecAssert2(xmlSecTransformIsValid(transform), -1);
+    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKeyAgreementSize), -1);
     xmlSecAssert2(((transform->operation == xmlSecTransformOperationEncrypt) ||
                    (transform->operation == xmlSecTransformOperationDecrypt)), -1);
     xmlSecAssert2(transformCtx != NULL, -1);
@@ -257,11 +261,14 @@ xmlSecNssKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
     } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
         xmlSecBuffer secret;
 
-        ret = xmlSecBufferInitialize(&secret, 64);
+        /* 128 covers the largest supported ECDH secret (P-521: 66 bytes);
+         * the buffer grows automatically if a larger secret is produced */
+        ret = xmlSecBufferInitialize(&secret, 128);
         if(ret < 0) {
             xmlSecInternalError("xmlSecBufferInitialize", xmlSecTransformGetName(transform));
             return(-1);
         }
+        xmlSecBufferMakeSecure(&secret);
 
         /* Step 1: derive shared secret using NSS ECDH derive support */
         kamKeyData = xmlSecTransformCtxExtraKeyDataGet(transformCtx, xmlSecKeyDataKAMId);
@@ -273,7 +280,6 @@ xmlSecNssKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
         ret = xmlSecNssKeyAgreementGenerateSecret(ctx, transform->operation, kamKeyData, &secret);
         if(ret < 0) {
             xmlSecInternalError("xmlSecNssKeyAgreementGenerateSecret", xmlSecTransformGetName(transform));
-            xmlSecBufferEmpty(&secret);
             xmlSecBufferFinalize(&secret);
             return(-1);
         }
@@ -283,12 +289,10 @@ xmlSecNssKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
             transform->expectedOutputSize, transformCtx);
         if(ret < 0) {
             xmlSecInternalError("xmlSecTransformKAMExecuteKdf", xmlSecTransformGetName(transform));
-            xmlSecBufferEmpty(&secret);
             xmlSecBufferFinalize(&secret);
             return(-1);
         }
-
-        xmlSecBufferEmpty(&secret);
+        /* automatically cleansed on finalize */
         xmlSecBufferFinalize(&secret);
 
         transform->status = xmlSecTransformStatusFinished;
@@ -297,7 +301,7 @@ xmlSecNssKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -318,6 +322,8 @@ xmlSecNssKeyAgreementGenerateSecret(xmlSecNssKeyAgreementCtxPtr ctx,
     SECItem *keyData = NULL;
     SECStatus rv;
     xmlSecSize secretSize;
+    xmlSecSize expectedSecretLen;
+    unsigned int keyStrength;
     int ret;
     int res = -1;
 
@@ -325,6 +331,7 @@ xmlSecNssKeyAgreementGenerateSecret(xmlSecNssKeyAgreementCtxPtr ctx,
     xmlSecAssert2(kamKeyData != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(kamKeyData, xmlSecKeyDataKAMId), -1);
     xmlSecAssert2(secret != NULL, -1);
+    xmlSecAssert2(xmlSecBufferIsSecure(secret), -1); /* we expect secure buffer for the secret */
 
     kamData = (xmlSecKeyDataKAM*)kamKeyData;
     xmlSecAssert2(kamData != NULL, -1);
@@ -364,9 +371,25 @@ xmlSecNssKeyAgreementGenerateSecret(xmlSecNssKeyAgreementCtxPtr ctx,
         goto done;
     }
 
+    /* determine the expected shared-secret length. X25519 always yields 32
+     * bytes (set in Initialize); ECDH depends on the curve, so derive the
+     * field size in bytes from the peer's public key (SECKEY_PublicKeyStrength
+     * returns 0 for unknown curve OIDs, which keeps the check disabled). This
+     * catches token providers that strip leading zero bytes from the X9.63
+     * shared secret, which xmlenc-core1 forbids (fixed-width, left-padded). */
+    expectedSecretLen = ctx->expected_secret_len;
+    if(expectedSecretLen == 0) {
+        keyStrength = SECKEY_PublicKeyStrength(otherPubKey);
+        if(keyStrength > 0) {
+            XMLSEC_SAFE_CAST_UINT_TO_SIZE(keyStrength, expectedSecretLen, goto done, NULL);
+        }
+    }
+
     /* derive shared secret via PKCS#11 CKM_ECDH1_DERIVE; NSS routes this to the
-     * correct ECDH operation for both regular EC and Montgomery-curve (X25519/X448)
-     * keys based on the key type, not the mechanism alone. */
+     * correct ECDH operation for both regular EC and Montgomery-curve (X25519)
+     * keys based on the key type, not the mechanism alone. Note: routing of
+     * ecMontKey (X25519) keys through this path requires a recent NSS (added
+     * after 3.102); on older NSS the X25519 key agreement fails at runtime. */
     symKey = PK11_PubDeriveWithKDF(
         myPrivKey, otherPubKey,
         PR_FALSE,       /* isSender: not relevant for ECDH-type */
@@ -375,7 +398,7 @@ xmlSecNssKeyAgreementGenerateSecret(xmlSecNssKeyAgreementCtxPtr ctx,
         CKM_ECDH1_DERIVE, /* derive mechanism (also works for ecMontKey in NSS) */
         CKM_GENERIC_SECRET_KEY_GEN, /* target mechanism */
         CKA_DERIVE,     /* operation */
-        0,              /* keySize: 0 = use mechanism default (32 or 56 bytes) */
+        0,              /* keySize: 0 = use mechanism default (curve-dependent for ECDH; 32 bytes for X25519) */
         CKD_NULL,       /* no PKCS#11-level KDF; ConcatKDF is applied above */
         NULL,           /* sharedData */
         NULL            /* wincx */
@@ -389,16 +412,28 @@ xmlSecNssKeyAgreementGenerateSecret(xmlSecNssKeyAgreementCtxPtr ctx,
      * prohibits extraction, move it to the software slot first */
     rv = PK11_ExtractKeyValue(symKey);
     if(rv != SECSuccess) {
-        PK11SlotInfo *internalSlot = PK11_GetInternalSlot();
-        if(internalSlot != NULL) {
-            PK11SymKey *movedKey = PK11_MoveSymKey(internalSlot, CKA_DERIVE, 0, PR_FALSE, symKey);
-            PK11_FreeSlot(internalSlot);
-            if(movedKey != NULL) {
-                PK11_FreeSymKey(symKey);
-                symKey = movedKey;
-                rv = PK11_ExtractKeyValue(symKey);
-            }
+        PK11SlotInfo *internalSlot;
+        PK11SymKey *movedKey;
+
+        internalSlot = PK11_GetInternalSlot();
+        if(internalSlot == NULL) {
+            xmlSecNssError("PK11_GetInternalSlot", NULL);
+            goto done;
         }
+        /* PK11_MoveSymKey does not destroy the original key, so free it
+         * explicitly on success; on failure symKey remains valid and is
+         * freed in the done block */
+        movedKey = PK11_MoveSymKey(internalSlot, CKA_DERIVE, 0, PR_FALSE, symKey);
+        if(movedKey == NULL) {
+            xmlSecNssError("PK11_MoveSymKey", NULL);
+            PK11_FreeSlot(internalSlot);
+            goto done;
+        }
+        PK11_FreeSlot(internalSlot);
+        PK11_FreeSymKey(symKey);
+        symKey = movedKey;
+
+        rv = PK11_ExtractKeyValue(symKey);
     }
     if(rv != SECSuccess) {
         xmlSecNssError("PK11_ExtractKeyValue", NULL);
@@ -413,9 +448,16 @@ xmlSecNssKeyAgreementGenerateSecret(xmlSecNssKeyAgreementCtxPtr ctx,
 
     /* validate secret length */
     XMLSEC_SAFE_CAST_UINT_TO_SIZE(keyData->len, secretSize, goto done, NULL);
-    if((ctx->expected_secret_len != 0) && (secretSize != ctx->expected_secret_len)) {
+    if((expectedSecretLen != 0) && (secretSize != expectedSecretLen)) {
+        char expectedLenStr[32];
+
+        ret = xmlStrPrintf(BAD_CAST expectedLenStr, sizeof(expectedLenStr), XMLSEC_SIZE_FMT, expectedSecretLen);
+        if(ret < 0) {
+            xmlSecInternalError("xmlStrPrintf", NULL);
+            goto done;
+        }
         xmlSecInvalidSizeDataError("PK11_GetKeyData secret size",
-            secretSize, "expected", NULL);
+            secretSize, expectedLenStr, NULL);
         goto done;
     }
 
@@ -434,7 +476,7 @@ done:
         /* securely wipe the key material before freeing */
         SECItem *kd = PK11_GetKeyData(symKey);
         if(kd != NULL && kd->data != NULL) {
-            memset(kd->data, 0, kd->len);
+            xmlSecMemCleanse(kd->data, kd->len);
         }
         PK11_FreeSymKey(symKey);
     }
@@ -444,9 +486,7 @@ done:
     if(otherPubKey != NULL) {
         SECKEY_DestroyPublicKey(otherPubKey);
     }
-    if((res != 0) && (secret != NULL)) {
-        xmlSecBufferEmpty(secret);
-    }
+
     return(res);
 }
 
@@ -515,3 +555,9 @@ xmlSecNssTransformX25519GetKlass(void) {
     return(&xmlSecNssX25519Klass);
 }
 #endif /* XMLSEC_NO_XDH */
+
+#else
+
+typedef int make_iso_compilers_happy;
+
+#endif /* !defined(XMLSEC_NO_EC) || !defined(XMLSEC_NO_XDH) */

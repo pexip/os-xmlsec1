@@ -3,11 +3,11 @@ index 74701fa..0f1d9aa 100755
 --- a/tests/testrun.sh
 +++ b/tests/testrun.sh
 @@ -1,4 +1,4 @@
--#!/bin/sh -x
-+#!/bin/bash -x
+-#!/bin/sh
++#!/bin/bash
  
  OS_ARCH=`uname -o 2>/dev/null || echo ""`
- OS_KERNEL=`uname -s`
+ 
 @@ -769,7 +769,7 @@ execEncTest() {
  rm -rf $tmpfile $tmpfile.2 $tmpfile.3
  

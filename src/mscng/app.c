@@ -34,7 +34,79 @@
 #include "private.h"
 
 /* config info for the mscng keysstore */
-static LPTSTR gXmlSecMSCngAppCertStoreName = NULL;
+static LPTSTR gXmlSecMSCngAppCurrentUserCertStoreName = NULL;
+static LPTSTR gXmlSecMSCngAppLocalMachineCertStoreName = NULL;
+
+static int
+xmlSecMSCngAppParseConfig(const char* config, LPTSTR* pCurrentUserStoreName, LPTSTR* pLocalMachineStoreName)
+{
+    const char* colonPos;
+
+    xmlSecAssert2(config != NULL, -1);
+    xmlSecAssert2(pCurrentUserStoreName != NULL, -1);
+    xmlSecAssert2(pLocalMachineStoreName != NULL, -1);
+
+    *pCurrentUserStoreName = NULL;
+    *pLocalMachineStoreName = NULL;
+
+    colonPos = strchr(config, ':');
+    if(colonPos == NULL) {
+        /* single name: use for both current user and local machine */
+        if(strlen(config) > 0) {
+            *pCurrentUserStoreName = xmlSecWin32ConvertUtf8ToTstr((const xmlChar*)config);
+            if(*pCurrentUserStoreName == NULL) {
+                xmlSecInternalError2("xmlSecWin32ConvertUtf8ToTstr(currentUser)", NULL,
+                    "config=%s", xmlSecErrorsSafeString(config));
+                return(-1);
+            }
+            *pLocalMachineStoreName = xmlSecWin32ConvertUtf8ToTstr((const xmlChar*)config);
+            if(*pLocalMachineStoreName == NULL) {
+                xmlSecInternalError2("xmlSecWin32ConvertUtf8ToTstr(localMachine)", NULL,
+                    "config=%s", xmlSecErrorsSafeString(config));
+                xmlFree(*pCurrentUserStoreName);
+                *pCurrentUserStoreName = NULL;
+                return(-1);
+            }
+        }
+    } else {
+        /* two-part format: <current-user>:<local-machine> */
+        xmlSecSize currentUserLen;
+        const char* localMachinePart = colonPos + 1;
+
+        XMLSEC_SAFE_CAST_PTRDIFF_TO_SIZE((colonPos - config), currentUserLen, return(-1), NULL);
+
+        if(currentUserLen > 0) {
+            char* tmp = (char*)xmlMalloc(currentUserLen + 1);
+            if(tmp == NULL) {
+                xmlSecMallocError(currentUserLen + 1, NULL);
+                return(-1);
+            }
+            memcpy(tmp, config, currentUserLen);
+            tmp[currentUserLen] = '\0';
+
+            *pCurrentUserStoreName = xmlSecWin32ConvertUtf8ToTstr((const xmlChar*)tmp);
+            xmlFree(tmp);
+            if(*pCurrentUserStoreName == NULL) {
+                xmlSecInternalError("xmlSecWin32ConvertUtf8ToTstr(currentUser)", NULL);
+                return(-1);
+            }
+        }
+
+        if(strlen(localMachinePart) > 0) {
+            *pLocalMachineStoreName = xmlSecWin32ConvertUtf8ToTstr((const xmlChar*)localMachinePart);
+            if(*pLocalMachineStoreName == NULL) {
+                xmlSecInternalError("xmlSecWin32ConvertUtf8ToTstr(localMachine)", NULL);
+                if(*pCurrentUserStoreName != NULL) {
+                    xmlFree(*pCurrentUserStoreName);
+                    *pCurrentUserStoreName = NULL;
+                }
+                return(-1);
+            }
+        }
+    }
+
+    return(0);
+}
 
 /**
  * @brief Initializes the MSCng crypto engine.
@@ -42,27 +114,27 @@ static LPTSTR gXmlSecMSCngAppCertStoreName = NULL;
  * by the XMLSec command-line utility and is called before the
  * #xmlSecInit function.
  *
- * @param config the path to MSCng configuration (unused).
+ * @param config the cert store name (or a &lt;user&gt;:&lt;machine&gt; pair of names)
+ *         parsed by xmlSecMSCngAppParseConfig, or NULL.
  * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCngAppInit(const char* config) {
+    int ret;
+
     /* initialize MSCng crypto engine */
 
-    /* config parameter is an ms cert store name */
+    /* config parameter is an ms cert store name (or pair of names) */
     if(config != NULL && strlen(config) > 0) {
-        if(gXmlSecMSCngAppCertStoreName != NULL) {
+        if(gXmlSecMSCngAppCurrentUserCertStoreName != NULL || gXmlSecMSCngAppLocalMachineCertStoreName != NULL) {
             /* deny double initialization */
-            xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_CONFIG, NULL,
-                "config=%s, config already set",
-                xmlSecErrorsSafeString(config));
+            xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_CONFIG, NULL, "config=%s, config already set", xmlSecErrorsSafeString(config));
             return(-1);
         }
 
-        gXmlSecMSCngAppCertStoreName = xmlSecWin32ConvertUtf8ToTstr((const xmlChar*)config);
-        if(gXmlSecMSCngAppCertStoreName == NULL) {
-            xmlSecInternalError2("xmlSecWin32ConvertUtf8ToTstr", NULL,
-                "config=%s", xmlSecErrorsSafeString(config));
+        ret = xmlSecMSCngAppParseConfig(config, &gXmlSecMSCngAppCurrentUserCertStoreName, &gXmlSecMSCngAppLocalMachineCertStoreName);
+        if(ret < 0) {
+            xmlSecInternalError2("xmlSecMSCngAppParseConfig", NULL, "config=%s", xmlSecErrorsSafeString(config));
             return(-1);
         }
     }
@@ -81,49 +153,72 @@ xmlSecMSCngAppInit(const char* config) {
 int
 xmlSecMSCngAppShutdown(void) {
     /* shutdown MSCng crypto engine */
-    if(gXmlSecMSCngAppCertStoreName != NULL) {
-        xmlFree(gXmlSecMSCngAppCertStoreName);
-        gXmlSecMSCngAppCertStoreName = NULL;
+    if(gXmlSecMSCngAppCurrentUserCertStoreName != NULL) {
+        xmlFree(gXmlSecMSCngAppCurrentUserCertStoreName);
+        gXmlSecMSCngAppCurrentUserCertStoreName = NULL;
+    }
+    if(gXmlSecMSCngAppLocalMachineCertStoreName != NULL) {
+        xmlFree(gXmlSecMSCngAppLocalMachineCertStoreName);
+        gXmlSecMSCngAppLocalMachineCertStoreName = NULL;
     }
     return(0);
 }
 
 /**
- * @brief Gets the MSCng certs store name.
- * @details Gets the MS Cng certs store name set by #xmlSecMSCngAppInit function.
+ * @brief Gets the MSCng cert store name for the current user.
  *
- * @return the MS Cng certs name used by xmlsec-mscng.
+ * @return the cert store name set by #xmlSecMSCngAppInit or NULL if it was
+ * not set. The returned string is owned by the library and is freed by
+ * #xmlSecMSCngAppShutdown; do not free it. Copy it before shutdown if it
+ * is needed afterwards.
  */
 LPCTSTR
-xmlSecMSCngAppGetCertStoreName(void) {
-    return(gXmlSecMSCngAppCertStoreName);
+xmlSecMSCngAppGetCurrentUserCertStoreName(void) {
+    return(gXmlSecMSCngAppCurrentUserCertStoreName);
 }
+
+/**
+ * @brief Gets the MSCng cert store name for the local machine.
+ *
+ * @return the cert store name set by #xmlSecMSCngAppInit or NULL if it was
+ * not set. The returned string is owned by the library and is freed by
+ * #xmlSecMSCngAppShutdown; do not free it. Copy it before shutdown if it
+ * is needed afterwards.
+ */
+LPCTSTR
+xmlSecMSCngAppGetLocalMachineCertStoreName(void) {
+    return(gXmlSecMSCngAppLocalMachineCertStoreName);
+}
+
 
 /**
  * @brief Reads a key from a file.
  * @param filename the key filename.
- * @param type the expected key type.
+ * @param type the expected key type. Not used by the MSCng back-end and ignored.
  * @param format the key file format.
  * @param pwd the key file password.
- * @param pwdCallback the key password callback.
- * @param pwdCallbackCtx the user context for password callback.
+ * @param pwdCallback the key password callback. Not supported by the MSCng
+ * back-end and ignored; the password must be supplied via @p pwd.
+ * @param pwdCallbackCtx the user context for password callback. Not supported
+ * by the MSCng back-end and ignored.
  * @return pointer to the key or NULL if an error occurs.
  */
-
-
 xmlSecKeyPtr
-xmlSecMSCngAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED, xmlSecKeyDataFormat format,
+xmlSecMSCngAppKeyLoadEx(const char *filename, xmlSecKeyDataType type, xmlSecKeyDataFormat format,
     const char *pwd, void* pwdCallback, void* pwdCallbackCtx
 ) {
     xmlSecBuffer buffer;
     xmlSecKeyPtr key = NULL;
+    const xmlSecByte* bufferData;
+    xmlSecSize bufferSize;
     int ret;
 
     xmlSecAssert2(filename != NULL, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     switch(format) {
+#ifndef XMLSEC_NO_X509
     case xmlSecKeyDataFormatPkcs12:
         key = xmlSecMSCngAppPkcs12Load(filename, pwd, pwdCallback,
             pwdCallbackCtx);
@@ -132,6 +227,7 @@ xmlSecMSCngAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTR
             return(NULL);
         }
         break;
+#endif /* XMLSEC_NO_X509 */
     case xmlSecKeyDataFormatCertDer:
         ret = xmlSecBufferInitialize(&buffer, 0);
         if(ret < 0) {
@@ -147,9 +243,16 @@ xmlSecMSCngAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTR
             return (NULL);
         }
 
-        key = xmlSecMSCngAppKeyLoadMemory(xmlSecBufferGetData(&buffer),
-                                        xmlSecBufferGetSize(&buffer), format,
-                                        pwd, pwdCallback, pwdCallbackCtx);
+        bufferData = xmlSecBufferGetData(&buffer);
+        bufferSize = xmlSecBufferGetSize(&buffer);
+        if((bufferData == NULL) || (bufferSize == 0)) {
+            xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+                "empty file: %s", xmlSecErrorsSafeString(filename));
+            xmlSecBufferFinalize(&buffer);
+            return(NULL);
+        }
+
+        key = xmlSecMSCngAppKeyLoadMemory(bufferData, bufferSize, format, pwd, pwdCallback, pwdCallbackCtx);
         if(key == NULL) {
             xmlSecInternalError("xmlSecMSCngAppKeyLoadMemory", NULL);
             xmlSecBufferFinalize(&buffer);
@@ -159,8 +262,6 @@ xmlSecMSCngAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTR
         break;
     case xmlSecKeyDataFormatDer: {
         xmlSecKeyDataPtr keyData = NULL;
-        xmlSecSize bufSize;
-        DWORD dwDataSize = 0;
 
         ret = xmlSecBufferInitialize(&buffer, 0);
         if(ret < 0) {
@@ -174,13 +275,24 @@ xmlSecMSCngAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTR
             xmlSecBufferFinalize(&buffer);
             return(NULL);
         }
-        bufSize = xmlSecBufferGetSize(&buffer);
-        XMLSEC_SAFE_CAST_SIZE_TO_ULONG(bufSize, dwDataSize, {xmlSecBufferFinalize(&buffer); return(NULL);}, NULL);
 
-        /* try to read private key first and if no luck, try public key */
-        keyData = xmlSecMSCngAppKeyReadPrivKeyFromDer(xmlSecBufferGetData(&buffer), dwDataSize);
+        bufferData = xmlSecBufferGetData(&buffer);
+        bufferSize = xmlSecBufferGetSize(&buffer);
+        if((bufferData == NULL) || (bufferSize == 0)) {
+            xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+                "empty file: %s", xmlSecErrorsSafeString(filename));
+            xmlSecBufferFinalize(&buffer);
+            return(NULL);
+        }
+        
+        /* Try to read private key first and if no luck, try public key
+         *
+         * Note: xmlSecMSCngAppKeyReadPrivKeyFromDer() only supports DH and X25519 PKCS#8
+         * private keys; other private key types (RSA/EC/DSA) are not supported in DER form
+         * by this backend. Public-key DER files are handled by xmlSecMSCngAppKeyReadPubKeyFromDer(). */
+        keyData = xmlSecMSCngAppKeyReadPrivKeyFromDer(bufferData, bufferSize);
         if(keyData == NULL) {
-            keyData = xmlSecMSCngAppKeyReadPubKeyFromDer(xmlSecBufferGetData(&buffer), dwDataSize);
+            keyData = xmlSecMSCngAppKeyReadPubKeyFromDer(bufferData, bufferSize);
         }
         if(keyData == NULL) {
             xmlSecInternalError("xmlSecMSCngAppKeyReadPrivKeyFromDer and xmlSecMSCngAppKeyReadPubKeyFromDer", NULL);
@@ -188,6 +300,7 @@ xmlSecMSCngAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTR
             return(NULL);
         }
         xmlSecBufferFinalize(&buffer);
+        
         key = xmlSecKeyCreate();
         if(key == NULL) {
             xmlSecInternalError("xmlSecKeyCreate", NULL);
@@ -207,7 +320,6 @@ xmlSecMSCngAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTR
         xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
             "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
         return(NULL);
-        break;
     }
 
     return(key);
@@ -219,13 +331,16 @@ xmlSecMSCngAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTR
  * @param dataSize the key binary data size.
  * @param format the key data format.
  * @param pwd the key data password.
- * @param pwdCallback the key password callback.
- * @param pwdCallbackCtx the user context for password callback.
+ * @param pwdCallback the key password callback. Not supported by the MSCng
+ * back-end and ignored; the password must be supplied via @p pwd.
+ * @param pwdCallbackCtx the user context for password callback. Not supported
+ * by the MSCng back-end and ignored.
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecMSCngAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format,
                             const char *pwd, void* pwdCallback, void* pwdCallbackCtx) {
+#ifndef XMLSEC_NO_X509
     PCCERT_CONTEXT pCert = NULL;
     PCCERT_CONTEXT pKeyCert = NULL;
     xmlSecKeyDataPtr x509Data = NULL;
@@ -237,10 +352,14 @@ xmlSecMSCngAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecK
 
     xmlSecAssert2(data != NULL, NULL);
     xmlSecAssert2(dataSize > 0, NULL);
-    xmlSecAssert2(format == xmlSecKeyDataFormatCertDer, NULL);
-    UNREFERENCED_PARAMETER(pwd);
-    UNREFERENCED_PARAMETER(pwdCallback);
-    UNREFERENCED_PARAMETER(pwdCallbackCtx);
+    if(format != xmlSecKeyDataFormatCertDer) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        return(NULL);
+    }
+    XMLSEC_UNREFERENCED(pwd);
+    XMLSEC_UNREFERENCED(pwdCallback);
+    XMLSEC_UNREFERENCED(pwdCallbackCtx);
 
     /* read cert and make a copy for keyCert */
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(dataSize, dwDataSize, goto done, NULL);
@@ -258,8 +377,7 @@ xmlSecMSCngAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecK
     /* create key */
     key = xmlSecKeyCreate();
     if(key == NULL) {
-        xmlSecInternalError("xmlSecKeyCreate",
-            xmlSecKeyDataGetName(x509Data));
+        xmlSecInternalError("xmlSecKeyCreate", NULL);
         goto done;
     }
 
@@ -289,7 +407,7 @@ xmlSecMSCngAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecK
         xmlSecInternalError("xmlSecMSCngKeyDataX509AdoptKeyCert", NULL);
         goto done;
     }
-    pKeyCert = NULL; /* owned by x509Data data now */
+    pKeyCert = NULL; /* owned by x509Data now */
 
     ret = xmlSecKeyAdoptData(key, x509Data);
     if(ret < 0) {
@@ -320,6 +438,23 @@ done:
     }
 
     return(res);
+#else  /* XMLSEC_NO_X509 */
+
+    xmlSecAssert2(data != NULL, NULL);
+    xmlSecAssert2(dataSize > 0, NULL);
+    if(format != xmlSecKeyDataFormatCertDer) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        return(NULL);
+    }
+    XMLSEC_UNREFERENCED(pwd);
+    XMLSEC_UNREFERENCED(pwdCallback);
+    XMLSEC_UNREFERENCED(pwdCallbackCtx);
+
+    xmlSecNotImplementedError("X509 support is disabled during compilation");
+    return(NULL);
+
+#endif /* XMLSEC_NO_X509 */
 }
 
 
@@ -334,14 +469,53 @@ done:
  * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecMSCngAppKeyCertLoad(xmlSecKeyPtr key, const char* filename,
-                          xmlSecKeyDataFormat format) {
+xmlSecMSCngAppKeyCertLoad(
+    xmlSecKeyPtr key,
+    const char* filename,
+    xmlSecKeyDataFormat format
+) {
+    xmlSecBuffer buffer;
+    const xmlSecByte* bufferData;
+    xmlSecSize bufferSize;
+    int ret;
+
     xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(filename != NULL, -1);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
-    xmlSecNotImplementedError("MSCNG doesn't support loading X509 certificates at runtime");
-    return(-1);
+    ret = xmlSecBufferInitialize(&buffer, 0);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecBufferInitialize", NULL);
+        return(-1);
+    }
+
+    ret = xmlSecBufferReadFile(&buffer, filename);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecBufferReadFile", NULL,
+            "filename=%s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
+        return(-1);
+    }
+
+    bufferData = xmlSecBufferGetData(&buffer);
+    bufferSize = xmlSecBufferGetSize(&buffer);
+    if((bufferData == NULL) || (bufferSize == 0)) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "empty file: %s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
+        return(-1);
+    }
+
+    ret = xmlSecMSCngAppKeyCertLoadMemory(key, bufferData, bufferSize, format);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMSCngAppKeyCertLoadMemory", NULL);
+        xmlSecBufferFinalize(&buffer);
+        return(-1);
+    }
+
+    /* done */
+    xmlSecBufferFinalize(&buffer);
+    return(0);
 }
 
 /**
@@ -357,13 +531,75 @@ xmlSecMSCngAppKeyCertLoad(xmlSecKeyPtr key, const char* filename,
 int
 xmlSecMSCngAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSecSize dataSize,
                                 xmlSecKeyDataFormat format) {
+    PCCERT_CONTEXT pCert = NULL;
+    PCCERT_CONTEXT pKeyCert = NULL;
+    xmlSecKeyDataPtr kdata;
+    DWORD dwDataSize;
+    int ret;
+
     xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(dataSize > 0, -1);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
-    xmlSecNotImplementedError("MSCNG doesn't support loading X509 certificates at runtime");
-    return(-1);
+    kdata = xmlSecKeyEnsureData(key, xmlSecMSCngKeyDataX509Id);
+    if(kdata == NULL) {
+        xmlSecInternalError("xmlSecKeyEnsureData(xmlSecMSCngKeyDataX509Id)", NULL);
+        return(-1);
+    }
+
+    /* For now only DER certificates are supported */
+    switch(format) {
+    case xmlSecKeyDataFormatDer:
+    case xmlSecKeyDataFormatCertDer:
+        XMLSEC_SAFE_CAST_SIZE_TO_ULONG(dataSize, dwDataSize, return(-1), NULL);
+
+        /* read cert and make a copy for key cert */
+        pCert = CertCreateCertificateContext(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, data, dwDataSize);
+        if(pCert == NULL) {
+            xmlSecMSCngLastError("CertCreateCertificateContext", xmlSecKeyDataGetName(kdata));
+            return(-1);
+        }
+        pKeyCert = CertDuplicateCertificateContext(pCert);
+        if(pKeyCert == NULL) {
+            xmlSecMSCngLastError("CertDuplicateCertificateContext", xmlSecKeyDataGetName(kdata));
+            CertFreeCertificateContext(pCert);
+            return(-1);
+        }
+
+        /* add cert to the chain */
+        ret = xmlSecMSCngKeyDataX509AdoptCert(kdata, pCert);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecMSCngKeyDataX509AdoptCert", xmlSecKeyDataGetName(kdata));
+            CertFreeCertificateContext(pCert);
+            CertFreeCertificateContext(pKeyCert);
+            return(-1);
+        }
+        pCert = NULL; /* owned by kdata */
+
+        /* set the key cert only if the key does not have one yet; otherwise
+         * keep the existing key cert and add this cert to the chain only */
+        if(xmlSecMSCngKeyDataX509GetKeyCert(kdata) == NULL) {
+            ret = xmlSecMSCngKeyDataX509AdoptKeyCert(kdata, pKeyCert);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecMSCngKeyDataX509AdoptKeyCert", xmlSecKeyDataGetName(kdata));
+                CertFreeCertificateContext(pKeyCert);
+                return(-1);
+            }
+            pKeyCert = NULL; /* owned by kdata */
+        } else {
+            CertFreeCertificateContext(pKeyCert);
+            pKeyCert = NULL;
+        }
+
+        break;
+    default:
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, xmlSecKeyDataGetName(kdata),
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        return(-1);
+    }
+
+    return(0);
 }
 
 /**
@@ -373,14 +609,18 @@ xmlSecMSCngAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSec
  * in format=xmlSecKeyDataFormatPkcs12.
  *
  * @param filename the PKCS12 key filename.
- * @param pwd the PKCS12 file password.
- * @param pwdCallback the password callback.
- * @param pwdCallbackCtx the user context for password callback.
+ * @param pwd the PKCS12 file password (UTF-8 encoded).
+ * @param pwdCallback the password callback. Not supported by the MSCng
+ * back-end and ignored; the password must be supplied via @p pwd.
+ * @param pwdCallbackCtx the user context for password callback. Not supported
+ * by the MSCng back-end and ignored.
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
-xmlSecMSCngAppPkcs12Load(const char *filename,
-    const char *pwd, void* pwdCallback, void* pwdCallbackCtx
+xmlSecMSCngAppPkcs12Load(
+    const char *filename,
+    const char *pwd,
+    void* pwdCallback, void* pwdCallbackCtx
 ) {
     xmlSecBuffer buffer;
     xmlSecByte* data;
@@ -388,7 +628,11 @@ xmlSecMSCngAppPkcs12Load(const char *filename,
     int ret;
 
     xmlSecAssert2(filename != NULL, NULL);
-    xmlSecAssert2(pwd != NULL, NULL);
+    if(pwd == NULL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "password is required; password callbacks are not supported by the MSCng back-end");
+        return(NULL);
+    }
 
     ret = xmlSecBufferInitialize(&buffer, 0);
     if(ret < 0) {
@@ -398,14 +642,14 @@ xmlSecMSCngAppPkcs12Load(const char *filename,
 
     ret = xmlSecBufferReadFile(&buffer, filename);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecBufferReadFile", NULL, "filename=%s",
-            xmlSecErrorsSafeString(filename));
+        xmlSecInternalError2("xmlSecBufferReadFile", NULL, "filename=%s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
         return(NULL);
     }
 
     data = xmlSecBufferGetData(&buffer);
-    if(data == NULL) {
-        xmlSecInternalError("xmlSecBufferGetData", NULL);
+    if((data == NULL) || (xmlSecBufferGetSize(&buffer) == 0)) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "empty file: %s", xmlSecErrorsSafeString(filename));
         xmlSecBufferFinalize(&buffer);
         return(NULL);
     }
@@ -427,12 +671,27 @@ xmlSecMSCngIsPrivateKeyCert(PCCERT_CONTEXT cert, BOOL isPersistentKey) {
     xmlSecAssert2(cert != NULL, FALSE);
 
     if (isPersistentKey) {
+        /* CERT_KEY_SPEC_PROP_ID is a derived property: it returns the key spec from
+         * CERT_KEY_CONTEXT_PROP_ID if that property exists, otherwise from
+         * CERT_KEY_PROV_INFO_PROP_ID
+         * (https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certgetcertificatecontextproperty).
+         * Hence it is set for a certificate with an associated private key whether or not
+         * the key is persistent, and the key handle itself is resolved later by
+         * xmlSecMSCngKeyDataCertGetPrivkey(). Verified on Windows 11 (build 26200) with a
+         * PKCS12_ALWAYS_CNG_KSP import: CERT_KEY_SPEC_PROP_ID is TRUE for both a persistent
+         * key (dwKeySpec=AT_KEYEXCHANGE) and a PKCS12_NO_PERSIST_KEY import
+         * (dwKeySpec=CERT_NCRYPT_KEY_SPEC, CERT_KEY_CONTEXT_PROP_ID set). */
         DWORD dwData = 0;
         DWORD dwDataLen = sizeof(dwData);
         return(CertGetCertificateContextProperty(cert, CERT_KEY_SPEC_PROP_ID, &dwData, &dwDataLen));
     } else {
         CERT_KEY_CONTEXT ckc;
         DWORD dwDataLen = sizeof(ckc);
+        /* Only the presence of CERT_KEY_CONTEXT_PROP_ID is checked here; the CNG key
+         * context it points to is validated later by xmlSecMSCngKeyDataCertGetPrivkey()
+         * (which requires ckc.hNCryptKey != 0). A CAPI-only context cannot arise from the
+         * CNG PKCS12 import used by this backend.
+         * See https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_context_property_id */
         return CertGetCertificateContextProperty(cert, CERT_KEY_CONTEXT_PROP_ID, &ckc, &dwDataLen);
     }
 }
@@ -445,20 +704,25 @@ xmlSecMSCngIsPrivateKeyCert(PCCERT_CONTEXT cert, BOOL isPersistentKey) {
  *
  * @param data the key binary data.
  * @param dataSize the key binary data size.
- * @param pwd the PKCS12 password.
- * @param pwdCallback the password callback.
- * @param pwdCallbackCtx the user context for password callback.
+ * @param pwd the PKCS12 password (UTF-8 encoded).
+ * @param pwdCallback the password callback. Not supported by the MSCng
+ * back-end and ignored; the password must be supplied via @p pwd.
+ * @param pwdCallbackCtx the user context for password callback. Not supported
+ * by the MSCng back-end and ignored.
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
-xmlSecMSCngAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const char *pwd,
-                               void *pwdCallback,
-                               void* pwdCallbackCtx) {
-    UNREFERENCED_PARAMETER(pwdCallback);
-    UNREFERENCED_PARAMETER(pwdCallbackCtx);
+xmlSecMSCngAppPkcs12LoadMemory(
+    const xmlSecByte* data, xmlSecSize dataSize,
+    const char *pwd,
+    void *pwdCallback, void* pwdCallbackCtx
+) {
+    XMLSEC_UNREFERENCED(pwdCallback);
+    XMLSEC_UNREFERENCED(pwdCallbackCtx);
     CRYPT_DATA_BLOB pfx;
     xmlSecKeyPtr key = NULL;
     WCHAR* pwdWideChar = NULL;
+    DWORD pwdWideCharLen = 0;
     HCERTSTORE certStore = NULL;
     xmlSecKeyDataPtr keyData = NULL;
     xmlSecKeyDataPtr privKeyData = NULL;
@@ -468,8 +732,12 @@ xmlSecMSCngAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, cons
     int ret;
 
     xmlSecAssert2(data != NULL, NULL);
-    xmlSecAssert2(dataSize > 1, NULL);
-    xmlSecAssert2(pwd != NULL, NULL);
+    xmlSecAssert2(dataSize > 0, NULL);
+    if(pwd == NULL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "password is required; password callbacks are not supported by the MSCng back-end");
+        return(NULL);
+    }
 
     memset(&pfx, 0, sizeof(pfx));
     pfx.pbData = (BYTE *)data;
@@ -481,11 +749,13 @@ xmlSecMSCngAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, cons
         return(NULL);
     }
 
-    pwdWideChar = xmlSecWin32ConvertLocaleToUnicode(pwd);
+    pwdWideChar = xmlSecWin32ConvertUtf8ToUnicode((const xmlChar*)pwd);
     if(pwdWideChar == NULL) {
-        xmlSecInternalError("xmlSecWin32ConvertLocaleToUnicode", NULL);
+        xmlSecInternalError("xmlSecWin32ConvertUtf8ToUnicode", NULL);
         goto cleanup;
     }
+    /* remember the exact wide-string size so cleanup can wipe the plaintext password */
+    pwdWideCharLen = (DWORD)MultiByteToWideChar(CP_UTF8, 0, (LPCCH)pwd, -1, NULL, 0);
 
     ret = PFXVerifyPassword(&pfx, pwdWideChar, 0);
     if(ret == FALSE) {
@@ -509,7 +779,8 @@ xmlSecMSCngAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, cons
         goto cleanup;
     }
 
-    /* enumerate over certifiates in the store */
+    /* enumerate over certificates in the store: CertEnumCertificatesInStore automatically frees the previous certificate context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore) */
     while((cert = CertEnumCertificatesInStore(certStore, cert)) != NULL) {
         /* multiple private keys, use the first one */
         if ((privKeyData == NULL) && (xmlSecMSCngIsPrivateKeyCert(cert, xmlSecImportGetPersistKey()) == TRUE)) {
@@ -555,7 +826,7 @@ xmlSecMSCngAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, cons
 
             ret = xmlSecMSCngKeyDataX509AdoptCert(keyData, certDuplicate);
             if (ret < 0) {
-                xmlSecInternalError("xmlSecMSCngKeyDataX509AdoptKeyCert", NULL);
+                xmlSecInternalError("xmlSecMSCngKeyDataX509AdoptCert", NULL);
                 goto cleanup;
             }
             certDuplicate = NULL;
@@ -564,7 +835,7 @@ xmlSecMSCngAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, cons
 
     /* at this point we should have a private key */
     if(privKeyData == NULL) {
-        xmlSecInternalError("privKeyData is NULL", NULL);
+        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "private key not found in PKCS12 file");
         goto cleanup;
     }
 
@@ -597,15 +868,17 @@ xmlSecMSCngAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, cons
         if (ret < 0) {
             xmlSecInternalError("xmlSecKeySetName", NULL);
             xmlSecKeyDestroy(key);
+            key = NULL;
             goto cleanup;
         }
     }
 
 cleanup:
-    if(certStore != NULL) {
-        CertCloseStore(certStore, 0);
-    }
     if(pwdWideChar != NULL) {
+        /* wipe the plaintext password before releasing the buffer */
+        if(pwdWideCharLen > 0) {
+            SecureZeroMemory(pwdWideChar, pwdWideCharLen * sizeof(WCHAR));
+        }
         xmlFree(pwdWideChar);
     }
     if (keyName != NULL) {
@@ -623,6 +896,11 @@ cleanup:
     if(certDuplicate != NULL) {
         CertFreeCertificateContext(certDuplicate);
     }
+    if(certStore != NULL) {
+        if(!CertCloseStore(certStore, 0)) {
+            xmlSecMSCngLastError("CertCloseStore", NULL);
+        }
+    }
     return(key);
 }
 
@@ -634,8 +912,8 @@ cleanup:
  * @param mngr the keys manager.
  * @param filename the certificate file.
  * @param format the certificate file format.
- * @param type the flag that indicates is the certificate in @p filename
- *                      trusted or not.
+ * @param type the flag that indicates if the certificate in @p filename
+ *                      is trusted or not.
  * @return 0 on success or a negative value otherwise.
  */
 int
@@ -663,6 +941,13 @@ xmlSecMSCngAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
         return(-1);
     }
 
+    if((xmlSecBufferGetData(&buffer) == NULL) || (xmlSecBufferGetSize(&buffer) == 0)) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "empty file: %s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
+        return(-1);
+    }
+
     ret = xmlSecMSCngAppKeysMngrCertLoadMemory(mngr, xmlSecBufferGetData(&buffer),
         xmlSecBufferGetSize(&buffer), format, type);
     if(ret < 0) {
@@ -684,7 +969,7 @@ xmlSecMSCngAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
  * @param mngr the pointer to keys manager.
  * @param data the certificate data.
  * @param dataSize the certificate data size.
- * @param format the certificate format (PEM or DER).
+ * @param format the certificate format (DER).
  * @param type the certificate type (trusted/untrusted).
  * @return 0 on success or a negative value otherwise.
  */
@@ -699,6 +984,7 @@ xmlSecMSCngAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* d
 
     xmlSecAssert2(mngr != NULL, -1);
     xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(dataSize > 0, -1);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
     x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecMSCngX509StoreId);
@@ -711,12 +997,13 @@ xmlSecMSCngAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* d
 
     switch (format) {
         case xmlSecKeyDataFormatDer:
+        case xmlSecKeyDataFormatCertDer:
             pCert = CertCreateCertificateContext(
                 X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
                 data,
                 dwDataSize);
             if(pCert == NULL) {
-                xmlSecMSCngLastError("CertCreateCertificateContext", NULL)
+                xmlSecMSCngLastError("CertCreateCertificateContext", NULL);
                 return(-1);
             }
             break;
@@ -726,7 +1013,6 @@ xmlSecMSCngAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* d
             return(-1);
     }
 
-    xmlSecAssert2(pCert != NULL, -1);
     ret = xmlSecMSCngX509StoreAdoptCert(x509Store, pCert, type);
     if(ret < 0) {
         xmlSecInternalError("xmlSecMSCngX509StoreAdoptCert", NULL);
@@ -749,6 +1035,8 @@ xmlSecMSCngAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* d
 int
 xmlSecMSCngAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSecKeyDataFormat format) {
     xmlSecBuffer buffer;
+    const xmlSecByte* bufferData;
+    xmlSecSize bufferSize;
     int ret;
 
     xmlSecAssert2(mngr != NULL, -1);
@@ -769,8 +1057,16 @@ xmlSecMSCngAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlS
         return(-1);
     }
 
-    ret = xmlSecMSCngAppKeysMngrCrlLoadMemory(mngr, xmlSecBufferGetData(&buffer),
-        xmlSecBufferGetSize(&buffer), format);
+    bufferData = xmlSecBufferGetData(&buffer);
+    bufferSize = xmlSecBufferGetSize(&buffer);
+    if((bufferData == NULL) || (bufferSize == 0)) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "empty file: %s", xmlSecErrorsSafeString(filename));
+        xmlSecBufferFinalize(&buffer);
+        return(-1);
+    }
+
+    ret = xmlSecMSCngAppKeysMngrCrlLoadMemory(mngr, bufferData, bufferSize, format);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecMSCngAppKeysMngrCrlLoadMemory", NULL,
                              "filename=%s", xmlSecErrorsSafeString(filename));
@@ -820,15 +1116,21 @@ xmlSecMSCngReadCrlFromBuffer(const xmlSecByte* data, xmlSecSize dataSize,
  *
  * @param mngr the keys manager.
  * @param filename the CRL filename.
- * @param format the CRL format (PEM or DER).
+ * @param format the CRL format (DER).
  * @param keyInfoCtx the key info context for verification parameters.
  * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecMSCngAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *filename,
-    xmlSecKeyDataFormat format, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+xmlSecMSCngAppKeysMngrCrlLoadAndVerify(
+    xmlSecKeysMngrPtr mngr,
+    const char *filename,
+    xmlSecKeyDataFormat format,
+    xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
     xmlSecKeyDataStorePtr x509Store;
     xmlSecBuffer buffer;
+    const xmlSecByte* bufferData;
+    xmlSecSize bufferSize;
     PCCRL_CONTEXT pCrl = NULL;
     int ret;
     int res = -1;
@@ -856,7 +1158,14 @@ xmlSecMSCngAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *filen
         goto done;
     }
 
-    pCrl = xmlSecMSCngReadCrlFromBuffer(xmlSecBufferGetData(&buffer), xmlSecBufferGetSize(&buffer), format);
+    bufferData = xmlSecBufferGetData(&buffer);
+    bufferSize = xmlSecBufferGetSize(&buffer);
+    if((bufferData == NULL) || (bufferSize == 0)) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "empty file: %s", xmlSecErrorsSafeString(filename));
+        goto done;
+    }
+
+    pCrl = xmlSecMSCngReadCrlFromBuffer(bufferData, bufferSize, format);
     if(pCrl == NULL) {
         xmlSecInternalError2("xmlSecMSCngReadCrlFromBuffer", NULL, "filename=%s", xmlSecErrorsSafeString(filename));
         goto done;
@@ -894,7 +1203,7 @@ done:
  * @param mngr the pointer to keys manager.
  * @param data the CRL data.
  * @param dataSize the CRL data size.
- * @param format the CRL format (PEM or DER).
+ * @param format the CRL format (DER).
  * @return 0 on success or a negative value otherwise.
  */
 int
@@ -920,7 +1229,6 @@ xmlSecMSCngAppKeysMngrCrlLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* da
         return(-1);
     }
 
-    xmlSecAssert2(pCrl != NULL, -1);
     ret = xmlSecMSCngX509StoreAdoptCrl(x509Store, pCrl);
     if(ret < 0) {
         xmlSecInternalError("xmlSecMSCngX509StoreAdoptCrl", NULL);
@@ -1010,13 +1318,10 @@ xmlSecMSCngAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key) 
 
 /**
  * @brief Verifies @p key using the keys manager.
- * @details Verifies @p key with the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * @details Verifies @p key with the keys manager @p mngr created with #xmlSecMSCngAppDefaultKeysMngrInit
  * function:
  * - Checks that key certificate is present
  * - Checks that key certificate is valid
- *
- * Adds @p key to the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
- * function.
  *
  * @param mngr the pointer to keys manager.
  * @param key the pointer to key.
@@ -1123,6 +1428,7 @@ xmlSecMSCngAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename, 
  */
 void*
 xmlSecMSCngAppGetDefaultPwdCallback(void) {
-    /* TODO: MSCNG doesn't support password callback */
+    /* The MSCng backend does not support password callbacks; the password (if any)
+     * must be supplied explicitly via the pwd parameter of the load functions. */
     return(NULL);
 }

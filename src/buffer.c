@@ -9,11 +9,17 @@
  * @addtogroup xmlsec_core_buffer
  * @brief Binary memory buffer functions.
  */
+
+/* Required for xmlSecMemCleanse when compiled with -std=c99 or -std=c23 (also see configure.ac) */
+#if defined(__GNUC__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif /* defined(__GNUC__) && !defined(_GNU_SOURCE) */
+
 #include "globals.h"
+
 
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 
 #include <libxml/tree.h>
 
@@ -22,8 +28,28 @@
 #include <xmlsec/base64.h>
 #include <xmlsec/buffer.h>
 #include <xmlsec/errors.h>
+#include <xmlsec/exports.h>
 
 #include "cast_helpers.h"
+
+/* SecureZeroMemory() is declared in <windows.h>, this must be included
+ * after xmlsec/exports.h file that defines XMLSEC_WINDOWS . */
+#if defined(XMLSEC_WINDOWS)
+#include <windows.h>
+#endif /* defined(XMLSEC_WINDOWS) */
+
+
+
+/**
+ * @brief Wipe the buffer data with xmlSecMemCleanse() on release.
+ * @details If this flag is set then the buffer data is wiped using
+ * xmlSecMemCleanse() (which cannot be optimized away by the compiler)
+ * instead of memset(0) when the buffer is emptied, shrunk, or finalized;
+ * when the buffer is grown, the newly allocated area is always zeroed
+ * with memset(0), regardless of this flag.
+ */
+#define XMLSEC_BUFFER_FLAG_SECURE                0x0001
+
 
 /******************************************************************************
  *
@@ -33,11 +59,26 @@
 static xmlSecAllocMode gAllocMode = xmlSecAllocModeDouble;
 static xmlSecSize gInitialSize = 1024;
 
+static void
+xmlSecBufferWipe(xmlSecBufferPtr buf, xmlSecByte* data, xmlSecSize size) {
+    xmlSecAssert(buf != NULL);
+
+    if((data == NULL) || (size == 0)) {
+        return;
+    }
+
+    if((buf->flags & XMLSEC_BUFFER_FLAG_SECURE) != 0) {
+        xmlSecMemCleanse(data, size);
+    } else {
+        memset(data, 0, size);
+    }
+}
+
 /**
  * @brief Sets the default buffer allocation mode.
- * @details Sets new global default allocation mode and minimal intial size.
+ * @details Sets new global default allocation mode and minimal initial size.
  * @param defAllocMode the new default buffer allocation mode.
- * @param defInitialSize the new default buffer minimal intial size.
+ * @param defInitialSize the new default buffer minimal initial size.
  */
 void
 xmlSecBufferSetDefaultAllocMode(xmlSecAllocMode defAllocMode, xmlSecSize defInitialSize) {
@@ -52,7 +93,7 @@ xmlSecBufferSetDefaultAllocMode(xmlSecAllocMode defAllocMode, xmlSecSize defInit
  * @details Allocates and initializes new memory buffer with given size.
  * Caller is responsible for calling #xmlSecBufferDestroy function
  * to free the buffer.
- * @param size the intial size.
+ * @param size the initial size.
  * @return pointer to newly allocated buffer or NULL if an error occurs.
  */
 xmlSecBufferPtr
@@ -103,6 +144,7 @@ xmlSecBufferInitialize(xmlSecBufferPtr buf, xmlSecSize size) {
     buf->data = NULL;
     buf->size = buf->maxSize = 0;
     buf->allocMode = gAllocMode;
+    buf->flags = 0;
 
     return(xmlSecBufferSetMaxSize(buf, size));
 }
@@ -124,8 +166,34 @@ xmlSecBufferFinalize(xmlSecBufferPtr buf) {
     }
     buf->data = NULL;
     buf->size = buf->maxSize = 0;
+    buf->flags = 0;
 }
 
+/**
+ * @brief Marks the buffer as secure to ensure memory is cleansed on release.
+ * @details Sets the XMLSEC_BUFFER_FLAG_SECURE flag for the buffer.
+ * @param buf the pointer to buffer object.
+ */
+void
+xmlSecBufferMakeSecure(xmlSecBufferPtr buf) {
+    xmlSecAssert(buf != NULL);
+
+    buf->flags |= XMLSEC_BUFFER_FLAG_SECURE;
+}
+
+
+/**
+ * @brief Checks if the buffer is marked as secure.
+ * @details Checks if the XMLSEC_BUFFER_FLAG_SECURE flag is set for the buffer.
+ * @param buf the pointer to buffer object.
+ * @return 1 if the buffer is secure or 0 otherwise.
+ */
+int
+xmlSecBufferIsSecure(xmlSecBufferPtr buf) {
+    xmlSecAssert2(buf != NULL, 0);
+
+    return((buf->flags & XMLSEC_BUFFER_FLAG_SECURE) ? 1 : 0);
+}
 /**
  * @brief Empties the buffer.
  * @param buf the pointer to buffer object.
@@ -136,7 +204,7 @@ xmlSecBufferEmpty(xmlSecBufferPtr buf) {
 
     if(buf->data != 0) {
         xmlSecAssert(buf->maxSize > 0);
-        memset(buf->data, 0, buf->maxSize);
+        xmlSecBufferWipe(buf, buf->data, buf->maxSize);
     }
     buf->size = 0;
 }
@@ -167,7 +235,7 @@ xmlSecBufferGetData(xmlSecBufferPtr buf) {
 /**
  * @brief Sets the value of the buffer to @p data.
  * @param buf the pointer to buffer object.
- * @param data the data.
+ * @param data the data (can be NULL).
  * @param size the data size.
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -176,21 +244,19 @@ xmlSecBufferSetData(xmlSecBufferPtr buf, const xmlSecByte* data, xmlSecSize size
     int ret;
 
     xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2((data != NULL) || (size == 0), -1);
 
     xmlSecBufferEmpty(buf);
-    if(size > 0) {
-        xmlSecAssert2(data != NULL, -1);
-
+    if((data != NULL) && (size > 0)) {
         ret = xmlSecBufferSetMaxSize(buf, size);
         if(ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetMaxSize", NULL, "size=" XMLSEC_SIZE_FMT, size);
             return(-1);
         }
-
         memcpy(buf->data, data, size);
     }
 
-    buf->size = size;
+    buf->size = (data != NULL) ? size : 0;
     return(0);
 }
 
@@ -228,7 +294,7 @@ xmlSecBufferSetSize(xmlSecBufferPtr buf, xmlSecSize size) {
 
     if(size < buf->size) {
         xmlSecAssert2(buf->data != NULL, -1);
-        memset(buf->data + size, 0, buf->size - size);
+        xmlSecBufferWipe(buf, buf->data + size, buf->size - size);
     }
 
     buf->size = size;
@@ -265,38 +331,62 @@ xmlSecBufferSetMaxSize(xmlSecBufferPtr buf, xmlSecSize size) {
         return(0);
     }
 
+    /* determine the new buffer size based on the allocation mode */
     switch(buf->allocMode) {
-        case xmlSecAllocModeExact:
-            newSize = size + 8;
-            break;
-        case xmlSecAllocModeDouble:
-            newSize = 2 * size + 32;
-            break;
+    case xmlSecAllocModeExact:
+        if(size > XMLSEC_SIZE_MAX - 8) {
+            xmlSecInvalidSizeError("size", size, (XMLSEC_SIZE_MAX - 8), NULL);
+            return(-1);
+        }
+        newSize = size + 8;
+        break;
+    case xmlSecAllocModeDouble:
+        if(size > ((XMLSEC_SIZE_MAX - 32) / 2)) {
+            xmlSecInvalidSizeError("size", size, ((XMLSEC_SIZE_MAX - 32) / 2), NULL);
+            return(-1);
+        }
+        newSize = 2 * size + 32;
+        break;
+    default:
+        xmlSecUnsupportedEnumValueError("alloc mode", buf->allocMode, NULL);
+        return(-1);
     }
-
     if(newSize < gInitialSize) {
         newSize = gInitialSize;
     }
 
-
-    if(buf->data != NULL) {
+    /* allocate or reallocate the buffer to the new size */
+    if(buf->data == NULL) {
+        newData = (xmlSecByte*)xmlMalloc(newSize);
+    } else if((buf->flags & XMLSEC_BUFFER_FLAG_SECURE) == 0) {
         newData = (xmlSecByte*)xmlRealloc(buf->data, newSize);
     } else {
+        /* perform alloc+memcpy+cleanse+free */
         newData = (xmlSecByte*)xmlMalloc(newSize);
+        if(newData != NULL) {
+            if(buf->size > 0) {
+                memcpy(newData, buf->data, buf->size);
+            }
+            if(buf->maxSize > 0) {
+                xmlSecMemCleanse(buf->data, buf->maxSize);
+            }
+            xmlFree(buf->data);
+        }
     }
     if(newData == NULL) {
         xmlSecMallocError(newSize, NULL);
         return(-1);
     }
-
     buf->data = newData;
     buf->maxSize = newSize;
 
+    /* zero out the newly allocated area */
     if(buf->size < buf->maxSize) {
         xmlSecAssert2(buf->data != NULL, -1);
         memset(buf->data + buf->size, 0, buf->maxSize - buf->size);
     }
 
+    /* success */
     return(0);
 }
 
@@ -316,6 +406,7 @@ xmlSecBufferSwap(xmlSecBufferPtr buf1, xmlSecBufferPtr buf2) {
     SWAP(xmlSecSize,        buf1->size, buf2->size);
     SWAP(xmlSecSize,        buf1->maxSize, buf2->maxSize);
     SWAP(xmlSecAllocMode,   buf1->allocMode, buf2->allocMode);
+    SWAP(int,               buf1->flags, buf2->flags);
 }
 
 /**
@@ -334,6 +425,10 @@ xmlSecBufferAppend(xmlSecBufferPtr buf, const xmlSecByte* data, xmlSecSize size)
 
     if(size > 0) {
         xmlSecAssert2(data != NULL, -1);
+        if(buf->size > XMLSEC_SIZE_MAX - size) {
+            xmlSecInvalidSizeError("size", size, (XMLSEC_SIZE_MAX - buf->size), NULL);
+            return(-1);
+        }
 
         ret = xmlSecBufferSetMaxSize(buf, buf->size + size);
         if(ret < 0) {
@@ -365,6 +460,10 @@ xmlSecBufferPrepend(xmlSecBufferPtr buf, const xmlSecByte* data, xmlSecSize size
 
     if(size > 0) {
         xmlSecAssert2(data != NULL, -1);
+        if(buf->size > XMLSEC_SIZE_MAX - size) {
+            xmlSecInvalidSizeError("size", size, (XMLSEC_SIZE_MAX - buf->size), NULL);
+            return(-1);
+        }
 
         ret = xmlSecBufferSetMaxSize(buf, buf->size + size);
         if(ret < 0) {
@@ -402,7 +501,7 @@ xmlSecBufferRemoveHead(xmlSecBufferPtr buf, xmlSecSize size) {
     }
     if(buf->size < buf->maxSize) {
         xmlSecAssert2(buf->data != NULL, -1);
-        memset(buf->data + buf->size, 0, buf->maxSize - buf->size);
+        xmlSecBufferWipe(buf, buf->data + buf->size, buf->maxSize - buf->size);
     }
     return(0);
 }
@@ -425,7 +524,7 @@ xmlSecBufferRemoveTail(xmlSecBufferPtr buf, xmlSecSize size) {
     }
     if(buf->size < buf->maxSize) {
         xmlSecAssert2(buf->data != NULL, -1);
-        memset(buf->data + buf->size, 0, buf->maxSize - buf->size);
+        xmlSecBufferWipe(buf, buf->data + buf->size, buf->maxSize - buf->size);
     }
     return(0);
 }
@@ -474,7 +573,6 @@ int
 xmlSecBufferReadFile(xmlSecBufferPtr buf, const char* filename) {
     xmlSecByte buffer[1024];
     FILE* f = NULL;
-    xmlSecSize size;
     size_t len;
     int ret;
     int res = -1;
@@ -485,7 +583,9 @@ xmlSecBufferReadFile(xmlSecBufferPtr buf, const char* filename) {
 #ifndef _MSC_VER
     f = fopen(filename, "rb");
 #else
-    fopen_s(&f, filename, "rb");
+    if(fopen_s(&f, filename, "rb") != 0) {
+        f = NULL;
+    }
 #endif /* _MSC_VER */
     if(f == NULL) {
         xmlSecIOError("fopen", filename, NULL);
@@ -499,8 +599,7 @@ xmlSecBufferReadFile(xmlSecBufferPtr buf, const char* filename) {
             goto done;
         }
 
-        XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(len, size, goto done, NULL);
-        ret = xmlSecBufferAppend(buf, buffer, size);
+        ret = xmlSecBufferAppend(buf, buffer, len);
         if(ret < 0) {
             xmlSecInternalError2("xmlSecBufferAppend", NULL, "size=" XMLSEC_SIZE_T_FMT, len);
             goto done;
@@ -512,7 +611,11 @@ xmlSecBufferReadFile(xmlSecBufferPtr buf, const char* filename) {
 
 done:
     if(f != NULL) {
-        fclose(f);
+        ret = fclose(f);
+        if(ret != 0) {
+            xmlSecIOError("fclose", filename, NULL);
+            /* ignore the error */
+        }
     }
     return(res);
 }
@@ -537,7 +640,17 @@ xmlSecBufferBase64NodeContentRead(xmlSecBufferPtr buf, xmlNodePtr node) {
 
     content = xmlSecGetNodeContentAndTrim(node);
     if(content == NULL) {
-        xmlSecInvalidNodeContentError(node, NULL, "empty");
+        xmlSecInternalError("xmlSecGetNodeContentAndTrim", NULL);
+        goto done;
+    }
+    if(xmlSecStrlen(content) == 0) {
+        /* empty string is valid base64 for zero-length data */
+        ret = xmlSecBufferSetSize(buf, 0);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecBufferSetSize", NULL);
+            goto done;
+        }
+        res = 0;
         goto done;
     }
 
@@ -582,18 +695,42 @@ done:
  */
 int
 xmlSecBufferBase64NodeContentWrite(xmlSecBufferPtr buf, xmlNodePtr node, int columns) {
+    static const xmlSecByte empty[] = { 0 };
+    const xmlSecByte* data;
+    xmlSecSize size;
     xmlChar* content;
 
     xmlSecAssert2(buf != NULL, -1);
     xmlSecAssert2(node != NULL, -1);
 
-    content = xmlSecBase64Encode(xmlSecBufferGetData(buf), xmlSecBufferGetSize(buf), columns);
+    data = xmlSecBufferGetData(buf);
+    size = xmlSecBufferGetSize(buf);
+    if((size > 0) && (data == NULL)) {
+        xmlSecInternalError("xmlSecBufferGetData", NULL);
+        return(-1);
+    }
+
+    /* xmlSecBase64Encode() requires a non-NULL input pointer */
+    content = xmlSecBase64Encode(
+        ((data != NULL) ? data : empty),
+        ((data != NULL) ? size : 0),
+        columns
+    );
     if(content == NULL) {
         xmlSecInternalError("xmlSecBase64Encode", NULL);
         return(-1);
     }
 
+#if LIBXML_VERSION >= 21300
+    if(xmlNodeAddContent(node, content) < 0) {
+        xmlSecXmlError("xmlNodeAddContent", node);
+        xmlFree(content);
+        return(-1);
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
     xmlNodeAddContent(node, content);
+#endif /* LIBXML_VERSION >= 21300 */
     xmlFree(content);
 
     return(0);
@@ -646,12 +783,14 @@ xmlSecBufferHexRead(xmlSecBufferPtr buf, const xmlChar* hexStr) {
         ch2 = *(hexStr++);
         if(!xmlSecIsHex(ch1) || !xmlSecIsHex(ch2)) {
             xmlSecInvalidDataError("Unexpected character (not hex)", NULL);
+            /* do not leave the buffer in a partially-decoded, resized state */
+            xmlSecBufferEmpty(buf);
             return (-1);
         }
         (*data) = xmlSecFromHex2(ch1, ch2);
     }
 
-    /* sucess */
+    /* success */
     return(0);
 }
 
@@ -673,6 +812,7 @@ xmlSecBufferDebugHexDump(xmlSecBufferPtr buf, FILE* output) {
     size = xmlSecBufferGetSize(buf);
 
     for(ii = 0; ii < size; ++ii) {
+        xmlSecAssert(data != NULL);
         fprintf(output, "%02x", data[ii]);
         if((ii + 1) % 32 == 0) {
             fprintf(output, "\n");
@@ -700,6 +840,8 @@ static int      xmlSecBufferIOClose                             (xmlSecBufferPtr
  */
 xmlOutputBufferPtr
 xmlSecBufferCreateOutputBuffer(xmlSecBufferPtr buf) {
+    xmlSecAssert2(buf != NULL, NULL);
+
     return(xmlOutputBufferCreateIO((xmlOutputWriteCallback)xmlSecBufferIOWrite,
                                      (xmlOutputCloseCallback)xmlSecBufferIOClose,
                                      buf,
@@ -764,4 +906,41 @@ xmlSecMemEqual(const xmlSecByte* buf1, const xmlSecByte* buf2, xmlSecSize size) 
     }
 
     return((diff == 0) ? 1 : 0);
+}
+
+
+/**
+ * @brief Securely wipes (zeroes) a block of memory.
+ * @details Overwrites @p size bytes starting at @p data with zeros, using a
+ * platform-specific secure zeroing routine that the compiler cannot optimize
+ * away. Use this to clear sensitive data (keys, secrets, intermediate key
+ * material) before it is freed or reused.
+ * @param data the pointer to the memory to wipe.
+ * @param size the number of bytes to wipe.
+ */
+void
+xmlSecMemCleanse(void* data, xmlSecSize size) {
+    if((data == NULL) || (size == 0)) {
+        return;
+    }
+
+#if defined(XMLSEC_WINDOWS)
+    SecureZeroMemory(data, size);
+#elif defined(HAVE_MEMSET_EXPLICIT) && defined(HAVE_DECL_MEMSET_EXPLICIT) && (HAVE_DECL_MEMSET_EXPLICIT == 1)
+    memset_explicit(data, 0, size);
+#elif defined(HAVE_EXPLICIT_BZERO) && defined(HAVE_DECL_EXPLICIT_BZERO) && (HAVE_DECL_EXPLICIT_BZERO == 1)
+    explicit_bzero(data, size);
+#elif defined(HAVE_MEMSET_S) && defined(HAVE_DECL_MEMSET_S) && (HAVE_DECL_MEMSET_S == 1)
+    (void)memset_s(data, size, 0, size);
+#else
+    /* Fallback: zero through a volatile pointer so the compiler cannot
+     * optimize the write away. */
+    {
+        volatile unsigned char* p = (volatile unsigned char*)data;
+        while(size > 0) {
+            *p++ = 0;
+            size--;
+        }
+    }
+#endif
 }

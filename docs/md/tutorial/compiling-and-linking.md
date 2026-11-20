@@ -19,7 +19,7 @@ or more of the following files:
   shutdown functions;
 - `xmlsec/xmldsig.h` - XML Digital Signature functions;
 - `xmlsec/xmlenc.h` - XML Encryption functions;
-- `xmlsec/xmltree.h` - helper functions for XML documents manipulation;
+- `xmlsec/xmltree.h` - helper functions for XML document manipulation;
 - `xmlsec/templates.h` - helper functions for creating dynamic XML
 	Digital Signature and XML Encryption templates;
 - `xmlsec/crypto.h` - automatic XML Security Crypto Library selection.
@@ -60,7 +60,7 @@ to select a crypto engine either at link time or at run time.
 dnl
 dnl Check for xmlsec and friends
 dnl
-PKG_CHECK_MODULES(XMLSEC, xmlsec1-openssl >= 1.3.0 xml2 libxslt,,exit)
+PKG_CHECK_MODULES(XMLSEC, xmlsec1-openssl >= 1.3.0 libxml-2.0 libxslt,,exit)
 CFLAGS="$CFLAGS $XMLSEC_CFLAGS"
 CPPFLAGS="$CPPFLAGS $XMLSEC_CFLAGS"
 LDFLAGS="$LDFLAGS $XMLSEC_LIBS"
@@ -72,7 +72,7 @@ LDFLAGS="$LDFLAGS $XMLSEC_LIBS"
 dnl
 dnl Check for xmlsec and friends
 dnl
-PKG_CHECK_MODULES(XMLSEC, xmlsec1 >= 1.3.0 xml2 libxslt,,exit)
+PKG_CHECK_MODULES(XMLSEC, xmlsec1 >= 1.3.0 libxml-2.0 libxslt,,exit)
 CFLAGS="$CFLAGS $XMLSEC_CFLAGS"
 CPPFLAGS="$CPPFLAGS $XMLSEC_CFLAGS"
 LDFLAGS="$LDFLAGS $XMLSEC_LIBS"
@@ -118,6 +118,13 @@ clean:
 	@rm -rf $(PROGRAM)
 ```
 
+Note: the `xmlsec1` pkg-config package enables dynamic loading of the
+crypto library only when the XML Security Library itself is built with
+dynamic crypto library loading enabled. When built without it, `xmlsec1.pc`
+is a symlink to the `xmlsec1-<default-crypto>.pc` file, so the application
+is linked directly against the default crypto backend (and no dynamic
+loading takes place).
+
 ### xmlsec1-config script
 
 #### Example: xmlsec1-config to select GnuTLS at link time
@@ -126,9 +133,9 @@ clean:
 PROGRAM = test
 PROGRAM_FILES = test.c
 
-CFLAGS	+= -g $(shell xmlsec1-config --crypto gnutls --cflags)
+CFLAGS	+= -g $(shell xmlsec1-config --crypto=gnutls --cflags)
 LDFLAGS	+= -g
-LIBS 	+= $(shell xmlsec1-config --crypto gnutls --libs)
+LIBS 	+= $(shell xmlsec1-config --crypto=gnutls --libs)
 
 all: $(PROGRAM)
 
@@ -174,6 +181,7 @@ If you want to use automatic crypto library configuration with the
 #define XMLSEC_CRYPTO_GNUTLS
 #define XMLSEC_CRYPTO_NSS
 #define XMLSEC_CRYPTO_MSCRYPTO
+#define XMLSEC_CRYPTO_GCRYPT
 ```
 
 You will also need to define all configuration parameters used when
@@ -202,13 +210,13 @@ application:
 #define XMLSEC_STATIC
 ```
 
-### Setting include and library paths.
+### Setting include and library paths
 
 As usual, you need the correct include and library paths for XMLSec,
 LibXML, LibXSLT, OpenSSL, or any other library used by your
 application.
 
-### Selecting correct Windows runtime libraries.
+### Selecting correct Windows runtime libraries
 
 Microsoft Visual Studio provides several C runtimes for different
 combinations of single-threaded vs multi-threaded mode, static vs
@@ -216,8 +224,9 @@ dynamic linking, and debug vs release builds. The
 rule is simple: ***exactly the same runtime MUST be used throughout
 the application (including all dependencies)***.
 
-By default, `configure.ps1` uses the `/MD` (non-debug version of 
-the multithreaded DLL runtime) runtime libraries. 
-Use `cruntime=<new runtime>` option to change it (see the XML Security
+By default, `configure.ps1` uses the `/MD` (non-debug version of
+the multithreaded DLL runtime) runtime libraries, or `/MDd` for
+debug builds.
+Use the `cruntime=<new runtime>` option to change it (see the XML Security
 Library [installation tutorial](install.md) for more details).
 

@@ -31,7 +31,7 @@
 #include "../transform_helpers.h"
 
 
-/* XMLSEC_GNUTLS_BLOCK_CIPHER_MAX_IV_SIZE must be greater or equal than XMLSEC_CHACHA20_IV_SIZE */
+/* XMLSEC_GNUTLS_BLOCK_CIPHER_MAX_IV_SIZE must be greater than or equal to XMLSEC_CHACHA20_IV_SIZE */
 #define XMLSEC_GNUTLS_BLOCK_CIPHER_MAX_IV_SIZE                32
 #define XMLSEC_GNUTLS_BLOCK_CIPHER_MAX_BLOCK_SIZE             32
 #define XMLSEC_GNUTLS_BLOCK_CIPHER_PAD_SIZE                   (2 * XMLSEC_GNUTLS_BLOCK_CIPHER_MAX_BLOCK_SIZE)
@@ -55,7 +55,7 @@ struct _xmlSecGnuTLSBlockCipherCtx {
 
     gnutls_cipher_hd_t          cipher;
     int                         ctxInitialized;
-    int                         ivInitialized;  /* for stream ciphers: 1 if IV was pre-set from XML params */
+    int                         ivInitialized;  /* 1 if IV is set (pre-set from XML params, read from input, or randomly generated) */
     xmlSecByte                  iv[XMLSEC_GNUTLS_BLOCK_CIPHER_MAX_IV_SIZE];
     xmlSecByte                  pad[XMLSEC_GNUTLS_BLOCK_CIPHER_PAD_SIZE];
 };
@@ -127,7 +127,7 @@ xmlSecGnuTLSBlockCipherCtxInit(xmlSecGnuTLSBlockCipherCtxPtr ctx, xmlSecBufferPt
             return(-1);
         }
 
-        /* read iv from the output */
+        /* read iv from the input */
         if(ctx->isIvPrepended != 0) {
             /* Block cipher: read IV from the beginning of the ciphertext stream */
             if(xmlSecBufferGetSize(in) < ctx->ivSize) {
@@ -191,13 +191,13 @@ xmlSecGnuTLSBlockCipherCtxUpdateBlock(xmlSecGnuTLSBlockCipherCtxPtr ctx, const x
     if(encrypt) {
         err = gnutls_cipher_encrypt2(ctx->cipher, in, inSize, outBuf, inSize);
         if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_cipher_encrypt2", err,  xmlSecErrorsSafeString(cipherName));
+            xmlSecGnuTLSError("gnutls_cipher_encrypt2", err, xmlSecErrorsSafeString(cipherName));
             return(-1);
         }
     } else {
         err = gnutls_cipher_decrypt2(ctx->cipher, in, inSize, outBuf, inSize);
         if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_cipher_decrypt2", err,  xmlSecErrorsSafeString(cipherName));
+            xmlSecGnuTLSError("gnutls_cipher_decrypt2", err, xmlSecErrorsSafeString(cipherName));
             return(-1);
         }
     }
@@ -236,20 +236,24 @@ xmlSecGnuTLSBlockCipherCtxUpdate(xmlSecGnuTLSBlockCipherCtxPtr ctx, xmlSecBuffer
         xmlSecAssert2(inBlocksSize >= ctx->blockSize, -1);
         inBlocksSize -= ctx->blockSize; /* ensure we keep the last block around for Final() call to add/check/remove padding */
     }
+    if(inBlocksSize == 0) {
+        /* nothing to process: the single block is kept in the input for the Final() call */
+        return(0);
+    }
 
     inBuf = xmlSecBufferGetData(in);
     xmlSecAssert2(inBuf != NULL, -1);
 
     ret = xmlSecGnuTLSBlockCipherCtxUpdateBlock(ctx, inBuf, inBlocksSize, out, encrypt, cipherName);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecGnuTLSBlockCipherCtxUpdateBlock",  xmlSecErrorsSafeString(cipherName));
+        xmlSecInternalError("xmlSecGnuTLSBlockCipherCtxUpdateBlock", xmlSecErrorsSafeString(cipherName));
         return(-1);
     }
 
     /* remove the processed block from input */
     ret = xmlSecBufferRemoveHead(in, inBlocksSize);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecBufferRemoveHead",  xmlSecErrorsSafeString(cipherName),
+        xmlSecInternalError2("xmlSecBufferRemoveHead", xmlSecErrorsSafeString(cipherName),
             "size=" XMLSEC_SIZE_FMT, inBlocksSize);
         return(-1);
     }
@@ -275,6 +279,13 @@ xmlSecGnuTLSBlockCipherCtxFinal(xmlSecGnuTLSBlockCipherCtxPtr ctx, xmlSecBufferP
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(out != NULL, -1);
 
+    /* ensure the buffer has enough space so that inBuf is non-NULL even for empty input */
+    ret = xmlSecBufferSetMaxSize(in, ctx->blockSize);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecBufferSetMaxSize", xmlSecErrorsSafeString(cipherName),
+            "size=" XMLSEC_SIZE_FMT, ctx->blockSize);
+        return(-1);
+    }
     inBuf = xmlSecBufferGetData(in);
     xmlSecAssert2(inBuf != NULL, -1);
     inSize = xmlSecBufferGetSize(in);
@@ -341,8 +352,13 @@ xmlSecGnuTLSBlockCipherCtxFinal(xmlSecGnuTLSBlockCipherCtxPtr ctx, xmlSecBufferP
             return(-1);
         }
     } else {
-        /* update the last one block with padding */
+        /* update the last block with padding */
+        if(inSize < ctx->blockSize) {
+            xmlSecInvalidDataError("not enough data to decrypt the last block", xmlSecErrorsSafeString(cipherName));
+            return(-1);
+        }
         xmlSecAssert2(inSize == ctx->blockSize, -1);
+
         ret = xmlSecGnuTLSBlockCipherCtxUpdateBlock(ctx, inBuf, inSize, out, encrypt, cipherName);
         if(ret < 0) {
             xmlSecInternalError("xmlSecGnuTLSBlockCipherCtxUpdateBlock", xmlSecErrorsSafeString(cipherName));
@@ -358,9 +374,12 @@ xmlSecGnuTLSBlockCipherCtxFinal(xmlSecGnuTLSBlockCipherCtxPtr ctx, xmlSecBufferP
 
         /* get the pad length from the last byte */
         padSize = outBuf[outSize - 1];
+        if(padSize == 0) {
+            xmlSecInvalidDataError("invalid padding size: zero", xmlSecErrorsSafeString(cipherName));
+            return(-1);
+        }
         if(padSize > ctx->blockSize) {
-            xmlSecInvalidSizeMoreThanError("Input pad size",
-                    padSize, ctx->blockSize, xmlSecErrorsSafeString(cipherName));
+            xmlSecInvalidSizeMoreThanError("Input pad size", padSize, ctx->blockSize, xmlSecErrorsSafeString(cipherName));
             return(-1);
         }
         xmlSecAssert2(padSize <= outSize, -1);
@@ -510,12 +529,12 @@ xmlSecGnuTLSBlockCipherInitialize(xmlSecTransformPtr transform) {
         ctx->blockSize      = 1;
         ctx->ivSize         = XMLSEC_CHACHA20_IV_SIZE;
         ctx->isIvPrepended  = 0;
-        ctx->accumulateAll  = 1;  /* GnuTLS ChaCha20: keystream resets on each encrypt2/decrypt2 call */
+        ctx->accumulateAll  = 1;  /* GnuTLS 3.8 does not maintain the ChaCha20 keystream state across encrypt2/decrypt2 calls on the same handle (only the first call produces correct output), so all input must be accumulated and processed in a single call */
     } else
 #endif /* XMLSEC_NO_CHACHA20 */
 
     if(1) {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -523,7 +542,7 @@ xmlSecGnuTLSBlockCipherInitialize(xmlSecTransformPtr transform) {
     if (ctx->blockSize  == 0) {
         ctx->blockSize = gnutls_cipher_get_block_size(ctx->algorithm);
         if(ctx->blockSize <= 0) {
-            xmlSecGnuTLSError("gnutls_cipher_get_block_size", 0, NULL);
+            xmlSecInternalError2("gnutls_cipher_get_block_size", xmlSecTransformGetName(transform), "blockSize=" XMLSEC_SIZE_FMT, ctx->blockSize);
             return(-1);
         }
     }
@@ -532,10 +551,10 @@ xmlSecGnuTLSBlockCipherInitialize(xmlSecTransformPtr transform) {
     if (ctx->ivSize == 0) {
         ctx->ivSize = gnutls_cipher_get_iv_size(ctx->algorithm);
         if(ctx->ivSize <= 0) {
-            xmlSecGnuTLSError("gnutls_cipher_get_iv_size", 0, NULL);
+            xmlSecInternalError2("gnutls_cipher_get_iv_size", xmlSecTransformGetName(transform), "ivSize=" XMLSEC_SIZE_FMT, ctx->ivSize);
             return(-1);
         }
-        xmlSecAssert2(ctx->ivSize < XMLSEC_GNUTLS_BLOCK_CIPHER_MAX_IV_SIZE, -1);
+        xmlSecAssert2(ctx->ivSize <= XMLSEC_GNUTLS_BLOCK_CIPHER_MAX_IV_SIZE, -1);
     }
 
     /* done */
@@ -662,8 +681,9 @@ xmlSecGnuTLSBlockCipherExecute(xmlSecTransformPtr transform, int last, xmlSecTra
     }
     if(transform->status == xmlSecTransformStatusWorking) {
         if(ctx->accumulateAll) {
-            /* Stream cipher (e.g. ChaCha20): GnuTLS resets keystream on each encrypt2/decrypt2 call,
-             * so ALL data must be processed in a single call. Accumulate until last=1. */
+            /* Stream cipher (e.g. ChaCha20): GnuTLS does not maintain the ChaCha20 keystream state across encrypt2/decrypt2 calls
+             * (only the first call on a handle produces correct output), so ALL data must be processed in a single call.
+             * Accumulate until last=1. */
             if(last == 0) {
                 return(0);
             }
@@ -724,10 +744,10 @@ xmlSecGnuTLSBlockCipherExecute(xmlSecTransformPtr transform, int last, xmlSecTra
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else if(transform->status == xmlSecTransformStatusNone) {
-        /* the only way we can get here is if there is no enough data in the input */
+        /* the only way we can get here is if there is not enough data in the input */
         xmlSecAssert2(last == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -902,7 +922,7 @@ xmlSecGnuTLSChaCha20BlockCipherNodeRead(xmlSecTransformPtr transform, xmlNodePtr
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformChaCha20Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSBlockCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSBlockCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -936,7 +956,7 @@ xmlSecGnuTLSChaCha20BlockCipherNodeWrite(xmlSecTransformPtr transform, xmlNodePt
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformChaCha20Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSBlockCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSBlockCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);

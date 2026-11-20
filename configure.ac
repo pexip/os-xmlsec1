@@ -1,6 +1,6 @@
 dnl Process this file with autoconf to produce a configure script.
 AC_PREREQ([2.69])
-AC_INIT([xmlsec1],[1.3.12],[http://www.aleksey.com/xmlsec])
+AC_INIT([xmlsec1],[1.3.13],[http://www.aleksey.com/xmlsec])
 AM_INIT_AUTOMAKE([1.7 tar-ustar subdir-objects -Wno-portability foreign])
 
 dnl Get package and version information from AC_INIT()
@@ -42,13 +42,16 @@ AC_CONFIG_HEADERS([config.h])
 # to make
 m4_ifdef([AM_SILENT_RULES], [AM_SILENT_RULES([yes])])
 
+dnl save the user-provided CFLAGS so we can detect an explicit -std= later
+dnl and not override it with our own choice of the C standard
+XMLSEC_CFLAGS_USER="$CFLAGS"
+
 dnl
 dnl Check the environment
 dnl
 AC_LANG(C)
 AC_CANONICAL_HOST
 AC_PROG_CC
-AC_EGREP_CPP(yes, foo)
 AC_PROG_INSTALL
 LT_INIT
 AC_PROG_EGREP
@@ -57,9 +60,6 @@ AC_PROG_EGREP
 dnl
 dnl Find programs
 dnl
-if test "z$RM" = "z" ; then
-    AC_PATH_PROG(RM, rm, /bin/rm)
-fi
 AC_PATH_PROG(CP,   cp,   /bin/cp)
 AC_PATH_PROG(GREP, grep, /bin/grep)
 AC_PATH_PROG(MV,   mv,   /bin/mv)
@@ -83,12 +83,14 @@ dnl Checks for header files.
 AC_HEADER_DIRENT
 
 
+
 dnl ==========================================================================
 dnl XMLSec configs
 dnl ==========================================================================
 XMLSEC_DEFINES=
 XMLSEC_APP_DEFINES=
 XMLSEC_EXTRA_LDFLAGS=
+XMLSEC_APP_EXTRA_LDFLAGS=
 XMLSEC_CRYPTO_EXTRA_LDFLAGS=
 
 dnl ==========================================================================
@@ -114,6 +116,20 @@ case "${cc_ver}" in
     ;;
 esac
 
+dnl Extract compiler major version for use in flag selection later
+gcc_major_ver=0
+clang_major_ver=0
+if test "z$build_with_gcc" = "zyes" ; then
+    gcc_major_ver=`$CC -dumpversion 2>/dev/null | cut -d. -f1`
+    if test "z$gcc_major_ver" = "z" ; then gcc_major_ver=0 ; fi
+fi
+if test "z$build_with_clang" = "zyes" ; then
+    dnl Note: the square brackets are doubled because m4 treats
+    dnl a single bracket pair as a quote and strips it from output.
+    clang_major_ver=`$CC --version 2>/dev/null | head -1 | $SED 's/.*version \([[0-9]]*\)\..*/\1/'`
+    if test "z$clang_major_ver" = "z" ; then clang_major_ver=0 ; fi
+fi
+
 
 dnl ==========================================================================
 dnl Perform host specific configuration
@@ -125,19 +141,12 @@ build_on_mac=no
 build_on_linux=no
 AC_MSG_CHECKING(for build OS)
 
-dnl Should we separate extra LDFLAGS for the xmlsec and crypto libraries?
-dnl Should we enable --enable-runtime-pseudo-reloc for MinGW and Cygwin?
-if test -n "$shrext"; then
-  XMLSEC_SHLIBSFX="$shrext"
-else
-  dnl changed in libtool (between 1.5.2 and 1.5.14)
-  XMLSEC_SHLIBSFX="$shrext_cmds"
-fi
-
 #
 # Prevent unusual behavior in GCC (see https://news.ycombinator.com/item?id=33770277)
 #
-CFLAGS="$CFLAGS -fno-strict-overflow -fno-strict-aliasing"
+if test "z$build_with_gcc" = "zyes" -o "z$build_with_clang" = "zyes" ; then
+    CFLAGS="$CFLAGS -fno-strict-overflow -fno-strict-aliasing"
+fi
 
 case "${host}" in
   *aix* )
@@ -152,7 +161,7 @@ case "${host}" in
     dnl instead libxmlsec1-NN.dll, where NN is a number.
     XMLSEC_EXTRA_LDFLAGS="$XMLSEC_EXTRA_LDFLAGS -no-undefined -avoid-version"
     XMLSEC_CRYPTO_EXTRA_LDFLAGS="$XMLSEC_CRYPTO_EXTRA_LDFLAGS -no-undefined -avoid-version"
-    XMLSEC_SHLIBSFX=".dll.a"
+    XMLSEC_APP_EXTRA_LDFLAGS="$XMLSEC_APP_EXTRA_LDFLAGS -mconsole"
 
     build_on_windows=yes
     AC_MSG_RESULT("Windows (MinGW)")
@@ -165,8 +174,6 @@ case "${host}" in
     AC_MSG_RESULT("Windows (Cygwin)")
     ;;
   *-*-darwin*)
-    XMLSEC_SHLIBSFX=".dylib"
-
     build_on_mac=yes
     AC_MSG_RESULT("MacOSX")
     ;;
@@ -256,10 +263,10 @@ AC_COMPILE_IFELSE([AC_LANG_PROGRAM([],
 	[ac_func_exists=no])
 if test "z$ac_func_exists" = "zyes" ; then
 	AC_MSG_RESULT([__func__])
-	XMLSEC_DEFINES="$XMLSEC_DEFINES -D__XMLSEC_FUNCTION__=__func__"
+	XMLSEC_DEFINES="$XMLSEC_DEFINES -DXMLSEC_FUNCTION=__func__"
 elif test "z$ac_function_exists" = "zyes" ; then
     AC_MSG_RESULT([__FUNCTION__])
-    XMLSEC_DEFINES="$XMLSEC_DEFINES -D__XMLSEC_FUNCTION__=__FUNCTION__"
+    XMLSEC_DEFINES="$XMLSEC_DEFINES -DXMLSEC_FUNCTION=__FUNCTION__"
 else
     AC_MSG_RESULT("no")
 fi
@@ -271,8 +278,17 @@ dnl ==========================================================================
 PKGCONFIG_FOUND="no"
 AC_ARG_ENABLE([pkgconfig], [AS_HELP_STRING([--enable-pkgconfig],[enable pkgconfig for configuration (yes)])])
 if test "z$enable_pkgconfig" != "zno" ; then
-    PKG_PROG_PKG_CONFIG()
-    PKGCONFIG_FOUND="yes"
+    dnl don't abort when pkg-config is not installed or too old: in that case
+    dnl PKG_CONFIG stays empty and PKGCONFIG_FOUND stays "no", so the
+    dnl per-package fallback configuration methods (config scripts, folders
+    dnl search, direct linking) are used instead
+    PKG_PROG_PKG_CONFIG([],
+        AC_MSG_NOTICE([pkg-config not found or too old; will use the fallback configuration methods]))
+    if test "z$PKG_CONFIG" = "z" ; then
+        PKGCONFIG_FOUND="no"
+    else
+        PKGCONFIG_FOUND="yes"
+    fi
 else
     PKGCONFIG_FOUND="no"
 fi
@@ -337,7 +353,12 @@ LIBXML_INCLUDE_PATH=
 LIBXML_LIB_PATH=
 LIBXML_CONFIG_PATH=
 LIBXML_FOUND="no"
+dnl Only set the pkg-config Requires entry when libxml2 is found via
+dnl pkg-config, otherwise the referenced .pc file may not exist on the
+dnl system (see xmlsec.pc.in and the same pattern as OPENSSL_PC_REQUIRES)
+LIBXML_PC_FILE_COND=""
 AC_ARG_WITH([libxml], [AS_HELP_STRING([--with-libxml@<:@=PFX@:>@],[libxml2 location])])
+AC_ARG_WITH([libxml2], [AS_HELP_STRING([--with-libxml2@<:@=PFX@:>@],[libxml2 location])])
 dnl Priority 0: LibXML2 is disabled: hard error.
 if test "z$with_libxml" = "zno" ; then
     LIBXML_FOUND="disabled"
@@ -350,7 +371,7 @@ if test "z$LIBXML_FOUND" = "zno" -a "z$with_libxml" != "z" -a "z$with_libxml" !=
         LIBXML_CONFIG_PATH="$with_libxml/bin/$LIBXML_CONFIG"
         LIBXML_FOUND="yes"
         AC_MSG_RESULT([yes ("$with_libxml/bin/$LIBXML_CONFIG")])
-    elif test [ -f "$with_libxml/include/libxml2/$LIBXML_INCLUDE_MARKER" ] -a [ -f "$with_libxml/lib/$LIBXML_SHARED_LIB_MARKER" -o -f "$with_libxml/lib/$LIBXML_STATIC_LIB_MARKER" ] ; then
+    elif test -f "$with_libxml/include/libxml2/$LIBXML_INCLUDE_MARKER" -a \( -f "$with_libxml/lib/$LIBXML_SHARED_LIB_MARKER" -o -f "$with_libxml/lib/$LIBXML_STATIC_LIB_MARKER" \) ; then
         LIBXML_INCLUDE_PATH="$with_libxml/include/libxml2"
         LIBXML_LIB_PATH="$with_libxml/lib"
         LIBXML_FOUND="yes"
@@ -367,7 +388,7 @@ if test "z$LIBXML_FOUND" = "zno" -a "z$with_libxml2" != "z" -a "z$with_libxml2" 
         LIBXML_CONFIG_PATH="$with_libxml2/bin/$LIBXML_CONFIG"
         LIBXML_FOUND="yes"
         AC_MSG_RESULT([yes ("$with_libxml2/bin/$LIBXML_CONFIG")])
-    elif test [ -f "$with_libxml2/include/libxml2/$LIBXML_INCLUDE_MARKER" ] -a [ -f "$with_libxml2/lib/$LIBXML_SHARED_LIB_MARKER" -o -f "$with_libxml2/lib/$LIBXML_STATIC_LIB_MARKER" ] ; then
+    elif test -f "$with_libxml2/include/libxml2/$LIBXML_INCLUDE_MARKER" -a \( -f "$with_libxml2/lib/$LIBXML_SHARED_LIB_MARKER" -o -f "$with_libxml2/lib/$LIBXML_STATIC_LIB_MARKER" \) ; then
         LIBXML_INCLUDE_PATH="$with_libxml2/include/libxml2"
         LIBXML_LIB_PATH="$with_libxml2/lib"
         LIBXML_FOUND="yes"
@@ -385,7 +406,8 @@ fi
 dnl Priority 4: Guess with pkg_config
 if test "z$LIBXML_FOUND" = "zno" -a "z$PKGCONFIG_FOUND" = "zyes" ; then
     PKG_CHECK_MODULES(LIBXML, libxml-2.0 >= $LIBXML_MIN_VERSION,
-        [LIBXML_FOUND=yes],
+        [LIBXML_FOUND=yes
+         LIBXML_PC_FILE_COND="libxml-2.0 >= $LIBXML_MIN_VERSION"],
         [LIBXML_FOUND=no])
 fi
 
@@ -498,6 +520,7 @@ AC_SUBST(LIBXML_CFLAGS)
 AC_SUBST(LIBXML_LIBS)
 AC_SUBST(LIBXML_CONFIG)
 AC_SUBST(LIBXML_MIN_VERSION)
+AC_SUBST(LIBXML_PC_FILE_COND)
 
 dnl ==========================================================================
 dnl find libxslt
@@ -516,6 +539,10 @@ LIBXSLT_INCLUDE_PATH=
 LIBXSLT_LIB_PATH=
 LIBXSLT_CONFIG_PATH=
 LIBXSLT_FOUND="no"
+dnl Only set the pkg-config Requires entry when libxslt is found via
+dnl pkg-config, otherwise the referenced .pc file may not exist on the
+dnl system (see xmlsec.pc.in and the same pattern as OPENSSL_PC_REQUIRES)
+LIBXSLT_PC_FILE_COND=""
 AC_ARG_WITH([libxslt], [AS_HELP_STRING([--with-libxslt@<:@=PFX@:>@],[libxslt location])])
 
 dnl Priority 0: Check if library is not needed
@@ -530,7 +557,7 @@ if test "z$LIBXSLT_FOUND" = "zno" -a "z$with_libxslt" != "z" -a "z$with_libxslt"
         LIBXSLT_CONFIG_PATH="$with_libxslt/bin/$LIBXSLT_CONFIG"
         LIBXSLT_FOUND="yes"
         AC_MSG_RESULT([yes ($with_libxslt/bin/$LIBXSLT_CONFIG)])
-    elif test [ -f "$with_libxslt/include/$LIBXSLT_INCLUDE_MARKER" ] -a [ -f "$with_libxslt/lib/$LIBXSLT_SHARED_LIB_MARKER" -o -f "$with_libxslt/lib/$LIBXSLT_STATIC_LIB_MARKER" ] ; then
+    elif test -f "$with_libxslt/include/$LIBXSLT_INCLUDE_MARKER" -a \( -f "$with_libxslt/lib/$LIBXSLT_SHARED_LIB_MARKER" -o -f "$with_libxslt/lib/$LIBXSLT_STATIC_LIB_MARKER" \) ; then
         LIBXSLT_INCLUDE_PATH="$with_libxslt/include"
         LIBXSLT_LIB_PATH="$with_libxslt/lib"
         LIBXSLT_FOUND="yes"
@@ -548,7 +575,8 @@ fi
 dnl Priority 3: Guess with pkg_config
 if test "z$LIBXSLT_FOUND" = "zno" -a "z$PKGCONFIG_FOUND" = "zyes" ; then
     PKG_CHECK_MODULES(LIBXSLT, libxslt >= $LIBXSLT_MIN_VERSION,
-        [LIBXSLT_FOUND=yes],
+        [LIBXSLT_FOUND=yes
+         LIBXSLT_PC_FILE_COND="libxslt >= $LIBXSLT_MIN_VERSION"],
         [LIBXSLT_FOUND=no])
 fi
 
@@ -654,10 +682,8 @@ AC_MSG_RESULT([$LIBXSLT_FOUND])
 dnl Finally set variables
 if test "z$LIBXSLT_FOUND" = "zyes" ; then
     XMLSEC_NO_LIBXSLT="0"
-    LIBXSLT_PC_FILE_COND=", libxslt >= $LIBXSLT_MIN_VERSION"
 else
     XMLSEC_NO_LIBXSLT="1"
-    LIBXSLT_PC_FILE_COND=""
     XMLSEC_DEFINES="$XMLSEC_DEFINES -DXMLSEC_NO_XSLT=1"
 fi
 AC_SUBST(XMLSEC_NO_LIBXSLT)
@@ -688,6 +714,7 @@ OPENSSL_LIBS_LIST="-lcrypto"
 
 XMLSEC_NO_OPENSSL="1"
 XMLSEC_OPENSSL_VERSION=""
+OPENSSL_PC_REQUIRES=""
 OPENSSL_INCLUDE_PATH=
 OPENSSL_LIB_PATH=
 OPENSSL_TEST_CONFIG=
@@ -717,7 +744,7 @@ if test "z$OPENSSL_FOUND" = "zno" -a "z$with_openssl" != "z" -a "z$with_openssl"
         OPENSSL_LIB_PATH="$with_openssl/lib"
         OPENSSL_FOUND="yes"
         AC_MSG_RESULT([yes])
-    elif test -f "$with_openssl/include/$OPENSSL_INCLUDE_MARKER" -a -f "$with_openssl/libi64/$OPENSSL_LIB_STATIC_MARKER" ; then
+    elif test -f "$with_openssl/include/$OPENSSL_INCLUDE_MARKER" -a -f "$with_openssl/lib64/$OPENSSL_LIB_STATIC_MARKER" ; then
         OPENSSL_INCLUDE_PATH="$with_openssl/include"
         OPENSSL_LIB_PATH="$with_openssl/lib64"
         OPENSSL_FOUND="yes"
@@ -735,7 +762,8 @@ fi
 dnl Priority 3: Guess with pkg_config
 if test "z$OPENSSL_FOUND" = "zno" -a "z$PKGCONFIG_FOUND" = "zyes" ; then
     PKG_CHECK_MODULES(OPENSSL, openssl >= $OPENSSL_MIN_VERSION,
-        [OPENSSL_FOUND=yes],
+        [OPENSSL_FOUND=yes
+         OPENSSL_PC_REQUIRES="openssl >= $OPENSSL_MIN_VERSION"],
         [OPENSSL_FOUND=no])
 fi
 
@@ -821,7 +849,7 @@ if test "z$OPENSSL_FOUND" = "zyes" ; then
         AC_EGREP_CPP(greater-than-minvers, [
             #include <openssl/opensslv.h>
             #include <openssl/crypto.h>
-            #if OPENSSL_VERSION_NUMBER >= 0x10100010L
+            #if OPENSSL_VERSION_NUMBER >= 0x10101000L
             #ifdef OPENSSL_IS_AWSLC
             greater-than-minvers
             #endif
@@ -841,7 +869,7 @@ if test "z$OPENSSL_FOUND" = "zyes" ; then
         AC_EGREP_CPP(greater-than-minvers, [
             #include <openssl/opensslv.h>
             #include <openssl/crypto.h>
-            #if OPENSSL_VERSION_NUMBER >= 0x10100010L
+            #if OPENSSL_VERSION_NUMBER >= 0x10101000L
             #ifdef OPENSSL_IS_BORINGSSL
             greater-than-minvers
             #endif
@@ -860,7 +888,7 @@ if test "z$OPENSSL_FOUND" = "zyes" ; then
     if test "z$XMLSEC_OPENSSL_VERSION" = "z" ; then
         AC_EGREP_CPP(greater-than-minvers, [
             #include <openssl/opensslv.h>
-            #if OPENSSL_VERSION_NUMBER >= 0x40000000L
+            #if !defined(LIBRESSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x40000000L
             greater-than-minvers
             #endif
         ],[
@@ -874,7 +902,7 @@ if test "z$OPENSSL_FOUND" = "zyes" ; then
     if test "z$XMLSEC_OPENSSL_VERSION" = "z" ; then
         AC_EGREP_CPP(greater-than-minvers, [
             #include <openssl/opensslv.h>
-            #if OPENSSL_VERSION_NUMBER >= 0x30000000L
+            #if !defined(LIBRESSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x30000000L
             greater-than-minvers
             #endif
         ],[
@@ -888,7 +916,7 @@ if test "z$OPENSSL_FOUND" = "zyes" ; then
     if test "z$XMLSEC_OPENSSL_VERSION" = "z" ; then
         AC_EGREP_CPP(greater-than-minvers, [
             #include <openssl/opensslv.h>
-            #if OPENSSL_VERSION_NUMBER >= 0x10100010L
+            #if !defined(LIBRESSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x10101000L
             greater-than-minvers
             #endif
         ],[
@@ -929,15 +957,15 @@ AM_CONDITIONAL(XMLSEC_NO_OPENSSL, test "z$XMLSEC_NO_OPENSSL" = "z1")
 AC_SUBST(XMLSEC_NO_OPENSSL)
 AC_SUBST(OPENSSL_CFLAGS)
 AC_SUBST(OPENSSL_LIBS)
+AC_SUBST(OPENSSL_PC_REQUIRES)
 AC_SUBST(OPENSSL_CRYPTO_LIB)
 AC_SUBST(OPENSSL_TEST_CONFIG)
 AC_SUBST(OPENSSL_MIN_VERSION)
-AC_SUBST(OPENSSL3_MIN_VERSION)
 AC_SUBST(XMLSEC_OPENSSL_VERSION)
 
 dnl See if we should build OpenSSL 3+ with engines support
 AC_ARG_ENABLE([openssl3_engines],[AS_HELP_STRING([--enable-openssl3-engines],[enable engines support for OpenSSL 3+ (no)])])
-if test "z$XMLSEC_OPENSSL_VERSION" = "z3.0.0" ; then
+if test "z$XMLSEC_OPENSSL_VERSION" = "z3.0.0" -o "z$XMLSEC_OPENSSL_VERSION" = "z4.0.0" ; then
     AC_MSG_CHECKING(for OpenSSL 3+ engines support)
     if test "z$enable_openssl3_engines" = "zyes" ; then
         XMLSEC_DEFINES="$XMLSEC_DEFINES -DXMLSEC_OPENSSL3_ENGINES=1"
@@ -980,6 +1008,8 @@ NSS_LIB_MARKER="libnss3$shrext"
 NSS_LIBS_LIST="-lnss3 -lsmime3 -lnssutil3"
 
 XMLSEC_NO_NSS="1"
+NSS_PC_REQUIRES=""
+NSPR_PC_REQUIRES=""
 NSPR_INCLUDE_PATH=
 NSPR_LIB_PATH=
 NSS_INCLUDE_PATH=
@@ -1038,35 +1068,41 @@ dnl     nspr and nss
 if test "z$NSPR_FOUND" = "zno" -a "z$PKGCONFIG_FOUND" = "zyes" -a "z$with_mozilla_ver" = "z" ; then
     if test "z$NSPR_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(NSPR, mozilla-nspr >= $MOZILLA_MIN_VERSION,
-           [NSPR_FOUND=yes NSPR_PACKAGE=mozilla-nspr],
-           [NSPR_FOUND=no])
+            [NSPR_FOUND=yes NSPR_PACKAGE=mozilla-nspr
+                NSPR_PC_REQUIRES="mozilla-nspr >= $MOZILLA_MIN_VERSION"],
+            [NSPR_FOUND=no])
     fi
     if test "z$NSPR_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(NSPR, xulrunner-nspr >= $NSPR_MIN_VERSION,
-           [NSPR_FOUND=yes NSPR_PACKAGE=xulrunner-nspr],
-           [NSPR_FOUND=no])
+            [NSPR_FOUND=yes NSPR_PACKAGE=xulrunner-nspr
+                NSPR_PC_REQUIRES="xulrunner-nspr >= $NSPR_MIN_VERSION"],
+            [NSPR_FOUND=no])
     fi
     if test "z$NSPR_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(NSPR, nspr >= $NSPR_MIN_VERSION,
-           [NSPR_FOUND=yes NSPR_PACKAGE=nspr],
-           [NSPR_FOUND=no])
+            [NSPR_FOUND=yes NSPR_PACKAGE=nspr
+                NSPR_PC_REQUIRES="nspr >= $NSPR_MIN_VERSION"],
+            [NSPR_FOUND=no])
     fi
 fi
 if test "z$NSS_FOUND" = "zno" -a "z$PKGCONFIG_FOUND" = "zyes" -a "z$with_mozilla_ver" = "z" ; then
     if test "z$NSS_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(NSS, mozilla-nss >= $MOZILLA_MIN_VERSION,
-    	   [NSS_FOUND=yes NSS_PACKAGE=mozilla-nss],
-	       [NSS_FOUND=no])
+            [NSS_FOUND=yes NSS_PACKAGE=mozilla-nss
+                NSS_PC_REQUIRES="mozilla-nss >= $MOZILLA_MIN_VERSION"],
+            [NSS_FOUND=no])
     fi
     if test "z$NSS_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(NSS, xulrunner-nss >= $NSS_MIN_VERSION,
-    	   [NSS_FOUND=yes NSS_PACKAGE=xulrunner-nss],
-	       [NSS_FOUND=no])
+            [NSS_FOUND=yes NSS_PACKAGE=xulrunner-nss
+                NSS_PC_REQUIRES="xulrunner-nss >= $NSS_MIN_VERSION"],
+            [NSS_FOUND=no])
     fi
     if test "z$NSS_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(NSS, nss >= $NSS_MIN_VERSION,
-    	   [NSS_FOUND=yes NSS_PACKAGE=nss],
-	       [NSS_FOUND=no])
+            [NSS_FOUND=yes NSS_PACKAGE=nss
+                NSS_PC_REQUIRES="nss >= $NSS_MIN_VERSION"],
+            [NSS_FOUND=no])
     fi
 fi
 
@@ -1197,7 +1233,20 @@ if test "z$NSPR_FOUND" = "zyes" ; then
     ],[
         NSPR_FOUND=yes
     ],[
-        NSPR_FOUND=no
+        dnl prinit.h was not found with the recorded include paths (e.g. NSPR
+        dnl was found by the last-resort link test, which does not record
+        dnl include paths); retry with the subdirectory include form used
+        dnl by that test
+        AC_EGREP_CPP(greater-than-minvers, [
+            #include <nspr/prinit.h>
+            #if ((PR_VMAJOR * 100 + PR_VMINOR) * 100 + PR_VPATCH) >= $minvers
+            greater-than-minvers
+            #endif
+        ],[
+            NSPR_FOUND=yes
+        ],[
+            NSPR_FOUND=no
+        ])
     ])
     CPPFLAGS="$OLD_CPPFLAGS"
 fi
@@ -1216,7 +1265,19 @@ if test "z$NSS_FOUND" = "zyes" ; then
     ],[
         NSS_FOUND=yes
     ],[
-        NSS_FOUND=no
+        dnl nss.h was not found with the recorded include paths (e.g. NSS was
+        dnl found by the last-resort link test, which does not record include
+        dnl paths); retry with the subdirectory include form used by that test
+        AC_EGREP_CPP(greater-than-minvers, [
+            #include <nss/nss.h>
+            #if ((NSS_VMAJOR * 100 + NSS_VMINOR) * 100 + NSS_VPATCH) >= $minvers
+            greater-than-minvers
+            #endif
+        ],[
+            NSS_FOUND=yes
+        ],[
+            NSS_FOUND=no
+        ])
     ])
     CPPFLAGS="$OLD_CPPFLAGS"
 fi
@@ -1244,6 +1305,8 @@ AM_CONDITIONAL(XMLSEC_NO_NSS, test "z$XMLSEC_NO_NSS" = "z1")
 AC_SUBST(XMLSEC_NO_NSS)
 AC_SUBST(NSPR_PACKAGE)
 AC_SUBST(NSS_PACKAGE)
+AC_SUBST(NSS_PC_REQUIRES)
+AC_SUBST(NSPR_PC_REQUIRES)
 AC_SUBST(NSS_CFLAGS)
 AC_SUBST(NSS_LIBS)
 AC_SUBST(NSS_CRYPTO_LIB)
@@ -1261,11 +1324,16 @@ GNUTLS_INCLUDE_MARKER="gnutls/gnutls.h"
 GNUTLS_LIB_MARKER="libgnutls$shrext"
 GNUTLS_CRYPTO_LIB="$XMLSEC_PACKAGE-gnutls"
 GNUTLS_LIBS_LIST="-lgnutls"
+GNUTLS_PACKAGE=gnutls
 
 XMLSEC_NO_GNUTLS="1"
 GNUTLS_INCLUDE_PATH=
 GNUTLS_LIB_PATH=
 GNUTLS_FOUND="no"
+dnl Only set the pkg-config Requires entry when gnutls is found via pkg-config,
+dnl otherwise the referenced .pc file may not exist on the system (see
+dnl xmlsec-gnutls.pc.in and the same pattern as OPENSSL_PC_REQUIRES)
+GNUTLS_PC_REQUIRES=""
 AC_ARG_WITH([gnutls], [AS_HELP_STRING([--with-gnutls@<:@=PFX@:>@],[gnutls location])])
 
 dnl Priority 0: Check if library is not needed
@@ -1282,7 +1350,7 @@ if test "z$GNUTLS_FOUND" = "zno" -a "z$with_gnutls" != "z" -a "z$with_gnutls" !=
         GNUTLS_FOUND="yes"
         AC_MSG_RESULT([yes])
     else
-        AC_MSG_ERROR([not found: "$with_gnutls/bin/$GNUTLS_CONFIG" tool, or "$with_gnutls/include/$GNUTLS_INCLUDE_MARKER" and/or "$with_gnutls/lib/$GNUTLS_LIB_MARKER"])
+        AC_MSG_ERROR([not found: "$with_gnutls/include/$GNUTLS_INCLUDE_MARKER" and/or "$with_gnutls/lib/$GNUTLS_LIB_MARKER"])
     fi
 fi
 
@@ -1295,12 +1363,14 @@ dnl Priority 3: Guess with pkg_config
 if test "z$GNUTLS_FOUND" = "zno" -a "z$PKGCONFIG_FOUND" = "zyes" ; then
     if test "z$GNUTLS_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(GNUTLS, gnutls >= $GNUTLS_MIN_VERSION,
-            [GNUTLS_FOUND=yes],
+            [GNUTLS_FOUND=yes GNUTLS_PACKAGE=gnutls
+             GNUTLS_PC_REQUIRES="gnutls >= $GNUTLS_MIN_VERSION"],
             [GNUTLS_FOUND=no])
     fi
     if test "z$GNUTLS_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(GNUTLS, libgnutls >= $GNUTLS_MIN_VERSION,
-            [GNUTLS_FOUND=yes],
+            [GNUTLS_FOUND=yes GNUTLS_PACKAGE=libgnutls
+             GNUTLS_PC_REQUIRES="libgnutls >= $GNUTLS_MIN_VERSION"],
             [GNUTLS_FOUND=no])
     fi
 fi
@@ -1397,6 +1467,8 @@ AC_SUBST(GNUTLS_CFLAGS)
 AC_SUBST(GNUTLS_LIBS)
 AC_SUBST(GNUTLS_CRYPTO_LIB)
 AC_SUBST(GNUTLS_MIN_VERSION)
+AC_SUBST(GNUTLS_PACKAGE)
+AC_SUBST(GNUTLS_PC_REQUIRES)
 
 
 dnl ==========================================================================
@@ -1409,7 +1481,7 @@ MSCNG_LIBS_LIST="-lcrypt32 -lbcrypt -lncrypt"
 
 XMLSEC_NO_MSCNG="1"
 MSCNG_FOUND="no"
-AC_ARG_ENABLE([mscng], [AS_HELP_STRING([--enable-mscng],[enable mscng (no)])])
+AC_ARG_ENABLE([mscng], [AS_HELP_STRING([--enable-mscng],[enable mscng (yes)])])
 AC_MSG_CHECKING(for mscng)
 
 dnl Priority 0: Check if library is not needed
@@ -1475,23 +1547,9 @@ AC_SUBST(MSCNG_CRYPTO_LIB)
 dnl ==========================================================================
 dnl See if we can find MSCrypto
 dnl ==========================================================================
+MSCRYPTO_XMLSEC_DEFINES=
+MSCRYPTO_LIBS_LIST="-lcrypt32"
 MSCRYPTO_CRYPTO_LIB="$XMLSEC_PACKAGE-mscrypto"
-case $host in
-*-w64-mingw*)
-    MSCRYPTO_XMLSEC_DEFINES=
-    MSCRYPTO_LIBS_LIST="-lcrypt32"
-    ;;
-*-*-mingw*)
-    dnl use own def-file and header as mingw.org crypt32
-    dnl is limited (library and header)
-    MSCRYPTO_XMLSEC_DEFINES="-DXMLSEC_CUSTOM_CRYPT32=1"
-    MSCRYPTO_LIBS_LIST="-Wl,$(srcdir)/mingw-crypt32.def"
-    ;;
-*)
-    MSCRYPTO_XMLSEC_DEFINES=
-    MSCRYPTO_LIBS_LIST="-lcrypt32"
-    ;;
-esac
 
 XMLSEC_NO_MSCRYPTO="1"
 MSCRYPTO_FOUND="no"
@@ -1568,12 +1626,17 @@ GCRYPT_INCLUDE_MARKER="gcrypt.h"
 GCRYPT_LIB_MARKER="libgcrypt$shrext"
 GCRYPT_CRYPTO_LIB="$XMLSEC_PACKAGE-gcrypt"
 GCRYPT_LIBS_LIST="-lgcrypt"
+GCRYPT_PACKAGE=libgcrypt
 
 XMLSEC_NO_GCRYPT="1"
 GCRYPT_VERSION=
 GCRYPT_INCLUDE_PATH=
 GCRYPT_LIB_PATH=
 GCRYPT_FOUND="no"
+dnl Only set the pkg-config Requires entry when gcrypt is found via pkg-config,
+dnl otherwise the referenced .pc file may not exist on the system (see
+dnl xmlsec-gcrypt.pc.in and the same pattern as OPENSSL_PC_REQUIRES)
+GCRYPT_PC_REQUIRES=""
 AC_ARG_WITH([gcrypt], [AS_HELP_STRING([--with-gcrypt@<:@=PFX@:>@],[gcrypt location (no,deprecated)])])
 
 dnl Priority 0: Check if library is not needed
@@ -1607,22 +1670,26 @@ dnl Priority 3: Guess with pkg_config
 if test "z$GCRYPT_FOUND" = "zno" -a "z$PKGCONFIG_FOUND" = "zyes" ; then
     if test "z$GCRYPT_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(GCRYPT, gcrypt >= $GCRYPT_MIN_VERSION,
-            [GCRYPT_FOUND=yes],
+            [GCRYPT_FOUND=yes GCRYPT_PACKAGE=gcrypt
+             GCRYPT_PC_REQUIRES="gcrypt >= $GCRYPT_MIN_VERSION"],
             [GCRYPT_FOUND=no])
     fi
     if test "z$GCRYPT_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(GCRYPT, libgcrypt20 >= $GCRYPT_MIN_VERSION,
-            [GCRYPT_FOUND=yes],
+            [GCRYPT_FOUND=yes GCRYPT_PACKAGE=libgcrypt20
+             GCRYPT_PC_REQUIRES="libgcrypt20 >= $GCRYPT_MIN_VERSION"],
             [GCRYPT_FOUND=no])
     fi
     if test "z$GCRYPT_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(GCRYPT, libgcrypt11 >= $GCRYPT_MIN_VERSION,
-            [GCRYPT_FOUND=yes],
+            [GCRYPT_FOUND=yes GCRYPT_PACKAGE=libgcrypt11
+             GCRYPT_PC_REQUIRES="libgcrypt11 >= $GCRYPT_MIN_VERSION"],
             [GCRYPT_FOUND=no])
     fi
     if test "z$GCRYPT_FOUND" = "zno" ; then
         PKG_CHECK_MODULES(GCRYPT, libgcrypt >= $GCRYPT_MIN_VERSION,
-            [GCRYPT_FOUND=yes],
+            [GCRYPT_FOUND=yes GCRYPT_PACKAGE=libgcrypt
+             GCRYPT_PC_REQUIRES="libgcrypt >= $GCRYPT_MIN_VERSION"],
             [GCRYPT_FOUND=no])
     fi
 fi
@@ -1739,6 +1806,8 @@ AC_SUBST(GCRYPT_CFLAGS)
 AC_SUBST(GCRYPT_LIBS)
 AC_SUBST(GCRYPT_CRYPTO_LIB)
 AC_SUBST(GCRYPT_MIN_VERSION)
+AC_SUBST(GCRYPT_PACKAGE)
+AC_SUBST(GCRYPT_PC_REQUIRES)
 
 
 dnl ==========================================================================
@@ -1865,7 +1934,7 @@ dnl ==========================================================================
 if test "z$build_on_windows" = "zyes" ; then
     AC_MSG_CHECKING(for Unicode support)
     AC_ARG_ENABLE([unicode], [AS_HELP_STRING([--enable-unicode],[enable Unicode support on Windows (yes)])])
-    if test "z$enable_unicode" = "zyes" -o "z$enable_unicode" = "ztrue" ; then
+    if test "z$enable_unicode" != "zno" ; then
         XMLSEC_DEFINES="$XMLSEC_DEFINES -DUNICODE=1 -D_UNICODE=1"
         case "${host}" in
          *-*-mingw*)
@@ -1949,7 +2018,7 @@ dnl ==========================================================================
 dnl Check if we need RIPEMD-160 support
 dnl ==========================================================================
 AC_MSG_CHECKING(for RIPEMD-160 support)
-AC_ARG_ENABLE([ripemd160], [AS_HELP_STRING([--enable-ripemd160],[enable RIPEMD-160 support (no, deprecated))])])
+AC_ARG_ENABLE([ripemd160], [AS_HELP_STRING([--enable-ripemd160],[enable RIPEMD-160 support (no, deprecated)])])
 if test "z$enable_ripemd160" = "zyes" ; then
     XMLSEC_NO_RIPEMD160="0"
     AC_MSG_RESULT([yes (deprecated)])
@@ -2220,7 +2289,6 @@ fi
 AM_CONDITIONAL(XMLSEC_NO_SLHDSA, test "z$XMLSEC_NO_SLHDSA" = "z1")
 AC_SUBST(XMLSEC_NO_SLHDSA)
 
-
 dnl ==========================================================================
 dnl Check if we need EdDSA support
 dnl ==========================================================================
@@ -2290,7 +2358,7 @@ dnl ==========================================================================
 dnl Check if we need AES support
 dnl ==========================================================================
 AC_MSG_CHECKING(for AES support)
-AC_ARG_ENABLE([aes], [AS_HELP_STRING([--enable-aes],[enable AES support])])
+AC_ARG_ENABLE([aes], [AS_HELP_STRING([--enable-aes],[enable AES support (yes)])])
 if test "z$enable_aes" = "zno" ; then
     XMLSEC_DEFINES="$XMLSEC_DEFINES -DXMLSEC_NO_AES=1"
     XMLSEC_NO_AES="1"
@@ -2491,10 +2559,10 @@ LIBLTDL_LIBS=""
 LIBLTDL_FOUND="no"
 
 AC_ARG_WITH([libltdl], [AS_HELP_STRING([--with-libltdl@<:@=PFX@:>@],[libltdl location])])
-AC_ARG_ENABLE([crypto_dl], [AS_HELP_STRING([--enable-crypto-dl],[enable dynamic loading support for xmlsec-crypto libraries (obsolete, use --with-libltdl)])])
+AC_ARG_ENABLE([crypto_dl], [AS_HELP_STRING([--enable-crypto-dl],[enable dynamic loading support for xmlsec-crypto libraries (deprecated, use --with-libltdl)])])
 
 dnl Priority 0: Check if library is not needed
-if test "z$with_libltdl" = "zno" ||  test "z$enable_crypto_dl" = "zno" ; then
+if test "z$with_libltdl" = "zno" -o "z$enable_crypto_dl" = "zno" ; then
     LIBLTDL_FOUND="disabled"
 fi
 
@@ -2533,26 +2601,25 @@ if test "z$LIBLTDL_FOUND" = "zno" -a "z$build_on_mac" = "zyes" ; then
         LIBLTDL_FOUND="yes"
         AC_MSG_RESULT([yes])
     else
-        AC_MSG_RESULT([not found: "$LIBTOOL_PATH/include/$LIBLTDL_INCLUDE_MARKER" file doesn't exist)])
+        AC_MSG_RESULT([not found: "$LIBTOOL_PATH/include/$LIBLTDL_INCLUDE_MARKER" file doesn't exist])
     fi
 fi
 
 dnl Priority 5: Just try to compile/link and hope for the best
 if test "z$LIBLTDL_FOUND" = "zno" ; then
-    AC_CHECK_HEADER([ltdl.h], [
+    AC_CHECK_HEADERS([ltdl.h], [
        AC_CHECK_LIB(
-    	    [ltdl],
-    	    [lt_dlopenext],
-    	    [LIBLTDL=-lltdl],
-    	    [LIBLTDL=]
-        )
+          [ltdl],
+          [lt_dlopenext],
+          [LIBLTDL=-lltdl],
+          [LIBLTDL=]
+       )
     ], [
         LIBLTDL=
     ])
 
     AC_MSG_CHECKING(for libltdl library installation)
     if test "z$LIBLTDL" != "z" ; then
-        LIBLTDL_CFLAGS="$INCLTDL"
         LIBLTDL_LIBS="$LIBLTDL"
         LIBLTDL_FOUND="yes"
         AC_MSG_RESULT([yes])
@@ -2582,19 +2649,26 @@ dnl ==========================================================================
 dnl check if we need dynamic loading in the xmlsec apps
 dnl ==========================================================================
 AC_MSG_CHECKING(for xmlsec-crypto dynamic loading support in command line tool)
-AC_ARG_ENABLE([apps_crypto_dl], [AS_HELP_STRING([--enable-apps-crypto-dl],[ enable dynamic loading support for xmlsec-crypto libraries in xmlsec command line tool (yes)])])
+AC_ARG_ENABLE([apps_crypto_dl], [AS_HELP_STRING([--enable-apps-crypto-dl],[enable dynamic loading support for xmlsec-crypto libraries in xmlsec command line tool (yes)])])
 if test "z$enable_apps_crypto_dl" = "z" ; then
     enable_apps_crypto_dl="$enable_crypto_dl"
 fi
+
 if test "z$enable_apps_crypto_dl" = "zno" ; then
     XMLSEC_NO_APPS_CRYPTO_DYNAMIC_LOADING="1"
     AC_MSG_RESULT([disabled])
 elif test "z$enable_crypto_dl" = "zno" ; then
-    AC_MSG_RESULT([disabled])
-    AC_MSG_ERROR(xmlsec-crypto libraries dynamic loading support in xmlsec command line tool is requested but no dynamic loading in xmlsec itself is disabled)
+    XMLSEC_NO_APPS_CRYPTO_DYNAMIC_LOADING="1"
+    AC_MSG_RESULT([disabled, dynamic loading was disabled])
+    if test "z$enable_apps_crypto_dl" = "zyes" ; then
+        AC_MSG_ERROR(xmlsec-crypto libraries dynamic loading support in xmlsec command line tool is requested but dynamic loading in xmlsec itself is disabled)
+    fi
 elif test "z$LIBLTDL_FOUND" != "zyes" ; then
-    AC_MSG_RESULT([disabled])
-    AC_MSG_ERROR(xmlsec-crypto libraries dynamic loading support in xmlsec command line tool is requested but no LibLTDL is found)
+    XMLSEC_NO_APPS_CRYPTO_DYNAMIC_LOADING="1"
+    AC_MSG_RESULT([disabled, LibLTDL is not found])
+    if test "z$enable_apps_crypto_dl" = "zyes" ; then
+        AC_MSG_ERROR(xmlsec-crypto libraries dynamic loading support in xmlsec command line tool is requested but LibLTDL was not found)
+    fi
 else
     XMLSEC_APP_DEFINES="$XMLSEC_APP_DEFINES -DXMLSEC_CRYPTO_DYNAMIC_LOADING=1"
     XMLSEC_NO_APPS_CRYPTO_DYNAMIC_LOADING="0"
@@ -2609,7 +2683,7 @@ dnl Where do we want to install docs
 dnl ==========================================================================
 AC_MSG_CHECKING(for docs folder)
 AC_ARG_WITH([docs-dir], [AS_HELP_STRING([--with-docs-dir=PATH],[path to installed docs])])
-if test "z$with_docs_dir" != "z" ; then
+if test "z$with_docs_dir" != "z" -a "z$with_docs_dir" != "zno" -a "z$with_docs_dir" != "zyes" ; then
     XMLSEC_DOCDIR="$with_docs_dir"
 elif test "z$docsdir" != "z" ; then
     XMLSEC_DOCDIR='$(docsdir)'
@@ -2625,7 +2699,7 @@ dnl Where do we want to install man pages
 dnl ==========================================================================
 AC_MSG_CHECKING(for man pages folder)
 AC_ARG_WITH([man-dir], [AS_HELP_STRING([--with-man-dir=PATH],[path to installed man pages])])
-if test "z$with_man_dir" != "z" ; then
+if test "z$with_man_dir" != "z" -a "z$with_man_dir" != "zno" -a "z$with_man_dir" != "zyes" ; then
     XMLSEC_MANDIR="$with_man_dir"
 elif test "z$mandir" != "z" ; then
     XMLSEC_MANDIR='$(mandir)/man1/'
@@ -2635,18 +2709,6 @@ fi
 
 AC_MSG_RESULT([$XMLSEC_MANDIR])
 AC_SUBST(XMLSEC_MANDIR)
-
-dnl ==========================================================================
-dnl Check if we need Simple Keys Manager
-dnl ==========================================================================
-AC_MSG_CHECKING(for Simple Keys Manager testing)
-AC_ARG_ENABLE([skm], [AS_HELP_STRING([--enable-skm],[enable Simple Keys Manager testing (yes)])])
-if test "z$enable_skm" = "zno" ; then
-    XMLSEC_DEFINES="$XMLSEC_DEFINES -DXMLSEC_NO_SKM_TEST=1"
-    AC_MSG_RESULT([disabled])
-else
-    AC_MSG_RESULT([yes])
-fi
 
 dnl ==========================================================================
 dnl Debug
@@ -2691,31 +2753,249 @@ AC_MSG_CHECKING(for pedantic)
 AC_ARG_ENABLE([pedantic], [AS_HELP_STRING([--enable-pedantic],[enable pedantic compilation flags (yes)])])
 if test "z$enable_pedantic" = "zno" ; then
     AC_MSG_RESULT([disabled])
-else
-    CFLAGS="$CFLAGS -O -std=c99 -pedantic -pedantic-errors -W -Wall -Wextra"
-    CFLAGS="$CFLAGS -fno-inline -Wnull-dereference -Wdouble-promotion"
+elif test "z$build_with_gcc" = "zyes" ; then
+    dnl Flags supported since GCC 3.x (always available in any modern GCC)
+    CFLAGS="$CFLAGS -O -pedantic -pedantic-errors -W -Wall -Wextra"
+    CFLAGS="$CFLAGS -fno-inline"
     CFLAGS="$CFLAGS -Wformat=2 -Wformat-security -Wformat-nonliteral"
     CFLAGS="$CFLAGS -Wconversion -Wunused -Wshadow -Wpointer-arith -Wcast-align"
     CFLAGS="$CFLAGS -Wwrite-strings -Wmissing-prototypes"
     CFLAGS="$CFLAGS -Wnested-externs -Wredundant-decls"
 
-    if test "z$build_with_gcc" = "zyes" ; then
-        CFLAGS="$CFLAGS -Wformat-overflow=2 -Wformat-signedness"
+    dnl GCC >= 5: -Wdouble-promotion (added in GCC 4.6; require major >= 5 to
+    dnl           avoid minor-version checks for the ancient GCC 4.x series)
+    dnl GCC >= 5: -Wformat-signedness (added in GCC 5.1)
+    if test "$gcc_major_ver" -ge 5 ; then
+        CFLAGS="$CFLAGS -Wdouble-promotion -Wformat-signedness"
     fi
+
+    dnl GCC >= 6: -Wnull-dereference (added in GCC 6)
+    if test "$gcc_major_ver" -ge 6 ; then
+        CFLAGS="$CFLAGS -Wnull-dereference"
+    fi
+
+    dnl GCC >= 7: -Wformat-overflow=2 (added in GCC 7; not supported by Clang)
+    if test "$gcc_major_ver" -ge 7 ; then
+        CFLAGS="$CFLAGS -Wformat-overflow=2"
+    fi
+
+    AC_MSG_RESULT([yes])
+elif test "z$build_with_clang" = "zyes" ; then
+    dnl Flags supported since Clang 3.x (always available in any modern Clang)
+    CFLAGS="$CFLAGS -O -pedantic -pedantic-errors -W -Wall -Wextra"
+    CFLAGS="$CFLAGS -fno-inline"
+    CFLAGS="$CFLAGS -Wformat=2 -Wformat-security -Wformat-nonliteral"
+    CFLAGS="$CFLAGS -Wconversion -Wunused -Wshadow -Wpointer-arith -Wcast-align"
+    CFLAGS="$CFLAGS -Wwrite-strings -Wmissing-prototypes"
+    CFLAGS="$CFLAGS -Wformat-signedness"
+
+    dnl Clang >= 4: -Wdouble-promotion (added in Clang 3.6; require major >= 4
+    dnl            to avoid minor-version checks for the ancient Clang 3.x series)
+    dnl Clang >= 4: -Wnull-dereference (added in Clang 3.9; same reasoning)
+    if test "$clang_major_ver" -ge 4 ; then
+        CFLAGS="$CFLAGS -Wdouble-promotion -Wnull-dereference"
+    fi
+
+    AC_MSG_RESULT([yes])
+else
+    AC_MSG_RESULT([disabled (unsupported compiler)])
+fi
+
+dnl ==========================================================================
+dnl C standard: use C23 if the compiler (recent GCC or Clang) supports it.
+dnl C23 provides memset_explicit() which xmlSecMemCleanse() prefers for
+dnl secure zeroing of sensitive data.
+dnl ==========================================================================
+AC_MSG_CHECKING([for C23 support])
+case " $XMLSEC_CFLAGS_USER " in
+    *" -std="*)
+        AC_MSG_RESULT([no (custom -std= in CFLAGS)])
+        ;;
+    *)
+        XMLSEC_CFLAGS_SAVE="$CFLAGS"
+        CFLAGS="$CFLAGS -std=c23"
+        AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+            #if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
+            #error "the compiler does not support C23"
+            #endif
+        ]],[[
+            /* compiled as C23 */
+        ]])],
+            [XMLSEC_USE_C23="yes"],
+            [XMLSEC_USE_C23="no"])
+        CFLAGS="$XMLSEC_CFLAGS_SAVE"
+        if test "z$XMLSEC_USE_C23" = "zyes" ; then
+            CFLAGS="$CFLAGS -std=c23"
+            AC_MSG_RESULT([yes])
+        else
+            CFLAGS="$CFLAGS -std=c99"
+            AC_MSG_RESULT([no (use -std=c99)])
+        fi
+        ;;
+esac
+
+dnl ==========================================================================
+dnl Security hardening flags (GCC/Clang only, enabled by default)
+dnl
+dnl Flags are applied only when the compiler version and the target
+dnl architecture support them:
+dnl   - -fstack-protector-strong   GCC >= 5 (added in 4.9), Clang >= 6
+dnl   - -fPIE / -pie               GCC >= 5 (added in 4.9), Clang >= 5,
+dnl                                 GNU ld; not supported on Windows (PE
+dnl                                 images use DYNAMICBASE instead of PIE)
+dnl   - -fcf-protection=full       GCC >= 8, Clang >= 7; x86_64 GNU/Linux
+dnl                                 targets only (Intel Control-flow
+dnl                                 Enforcement Technology)
+dnl   - -fstack-clash-protection   GCC >= 8, Clang >= 11; x86 targets only
+dnl   - -D_FORTIFY_SOURCE=2        GNU/Linux (glibc) only and requires -O1
+dnl                                 or higher in CFLAGS
+dnl   - -Wl,-z,relro -Wl,-z,now    GNU ld only (not supported on Windows)
+dnl ==========================================================================
+AC_MSG_CHECKING(for hardening flags)
+AC_ARG_ENABLE([hardening], [AS_HELP_STRING([--enable-hardening],[enable hardening compilation and linking flags (yes)])])
+if test "z$enable_hardening" = "zno" ; then
+    AC_MSG_RESULT([disabled])
+elif test "z$build_with_gcc" != "zyes" -a "z$build_with_clang" != "zyes" ; then
+    AC_MSG_RESULT([disabled (unsupported compiler)])
+else
+    dnl -fstack-protector-strong:
+    dnl   GCC: added in 4.9 (require major >= 5 to avoid minor-version checks)
+    dnl   Clang: added in 3.1 (require major >= 6 to be conservative)
+    if test "z$build_with_gcc" = "zyes" -a "$gcc_major_ver" -ge 5 ; then
+        CFLAGS="$CFLAGS -fstack-protector-strong"
+    elif test "z$build_with_clang" = "zyes" -a "$clang_major_ver" -ge 6 ; then
+        CFLAGS="$CFLAGS -fstack-protector-strong"
+    fi
+
+    dnl -fPIE: compile all objects as position-independent executable code.
+    dnl Only added when the GNU linker is detected: the matching -pie link flag
+    dnl (added below) is only supported with GNU ld, and compiling PIE objects
+    dnl while linking non-PIE executables is an inconsistent configuration
+    dnl (e.g. on AIX). Not supported on Windows (PE images are ASLR-ready via
+    dnl DYNAMICBASE).
+    dnl   GCC: -fPIE added in 4.9 (require major >= 5 to avoid minor-version checks)
+    dnl   Clang: supported since early versions (require major >= 5)
+    if test "z$build_on_windows" != "zyes" -a "z$with_gnu_ld" = "zyes" ; then
+        if test "z$build_with_gcc" = "zyes" -a "$gcc_major_ver" -ge 5 ; then
+            CFLAGS="$CFLAGS -fPIE"
+        elif test "z$build_with_clang" = "zyes" -a "$clang_major_ver" -ge 5 ; then
+            CFLAGS="$CFLAGS -fPIE"
+        fi
+    fi
+
+    dnl -fcf-protection=full: Intel Control-flow Enforcement Technology (CET).
+    dnl   GCC: added in 8 (x86_64 GNU/Linux targets only)
+    dnl   Clang: added in 7 (x86 targets)
+    case "$host_cpu" in
+        x86_64*)
+            if test "z$build_on_linux" = "zyes" ; then
+                if test "z$build_with_gcc" = "zyes" -a "$gcc_major_ver" -ge 8 ; then
+                    CFLAGS="$CFLAGS -fcf-protection=full"
+                elif test "z$build_with_clang" = "zyes" -a "$clang_major_ver" -ge 7 ; then
+                    CFLAGS="$CFLAGS -fcf-protection=full"
+                fi
+            fi
+            ;;
+    esac
+
+    dnl -fstack-clash-protection:
+    dnl   GCC: added in 8 (x86 targets; AArch64 support was added in 9)
+    dnl   Clang: added in 11 (x86 targets)
+    case "$host_cpu" in
+        x86_64*|i?86)
+            if test "z$build_with_gcc" = "zyes" -a "$gcc_major_ver" -ge 8 ; then
+                CFLAGS="$CFLAGS -fstack-clash-protection"
+            elif test "z$build_with_clang" = "zyes" -a "$clang_major_ver" -ge 11 ; then
+                CFLAGS="$CFLAGS -fstack-clash-protection"
+            fi
+            ;;
+    esac
+
+    dnl -D_FORTIFY_SOURCE=2: glibc compile- and run-time checks for unsafe
+    dnl libc usage. It is only effective when compiling with -O1 or higher,
+    dnl so enable it only if CFLAGS already contain an optimization flag.
+    dnl Note: bare -O is equivalent to -O1 (and the pedantic block above
+    dnl appends exactly that), so match it as well.
+    if test "z$build_on_linux" = "zyes" ; then
+        dnl A bare "-O" means "-O1", so it also satisfies the -O1 requirement.
+        case " $CFLAGS " in
+            *" -O "*|*" -O1 "*|*" -O2 "*|*" -O3 "*|*" -Os "*|*" -Ofast "*|*" -Oz "*)
+                CFLAGS="$CFLAGS -D_FORTIFY_SOURCE=2"
+                ;;
+        esac
+    fi
+
+    dnl -pie: link the executables as position-independent executables.
+    dnl -Wl,-z,relro: mark the GOT and other relocation tables as read-only.
+    dnl -Wl,-z,now: perform all relocations at load time (BIND_NOW).
+    dnl GNU ld only (required for -pie); not supported on Windows (PE linker).
+    if test "z$build_on_windows" != "zyes" -a "z$with_gnu_ld" = "zyes" ; then
+        dnl -pie is only meaningful for dynamic executables. With
+        dnl --enable-static-linking the apps are linked with -static, and
+        dnl toolchains without static-pie support reject "-static -pie"
+        dnl together; skip -pie in that configuration.
+        if test "z$XMLSEC_STATIC_BINARIES" != "z-static" ; then
+            LDFLAGS="$LDFLAGS -pie"
+        fi
+        LDFLAGS="$LDFLAGS -Wl,-z,relro -Wl,-z,now"
+    fi
+
     AC_MSG_RESULT([yes])
 fi
 
 dnl ==========================================================================
-dnl Secure memset
+dnl Secure memset (DEPRECATED in favor of true secure wipe -- see xmlSecMemCleanse)
 dnl ==========================================================================
 AC_MSG_CHECKING(for secure memset)
-AC_ARG_ENABLE([secure-memset], [AS_HELP_STRING([--enable-secure-memset],[enable secure memset compilation flags (yes)])])
+AC_ARG_ENABLE([secure-memset], [AS_HELP_STRING([--enable-secure-memset],[enable secure memset compilation flags (DEPRECATED, yes)])])
 if test "z$enable_secure_memset" != "zno" ; then
-    CFLAGS="$CFLAGS -fno-builtin-memset"
-    AC_MSG_RESULT([yes])
+    if test "z$build_with_gcc" = "zyes" -o "z$build_with_clang" = "zyes" ; then
+        CFLAGS="$CFLAGS -fno-builtin-memset"
+    fi
+    AC_MSG_RESULT([DEPRECATED, yes])
 else
     AC_MSG_RESULT([disabled])
 fi
+
+
+dnl ==========================================================================
+dnl Checks for library functions (using all CFLAGS, etc)
+dnl ==========================================================================
+dnl memset_explicit, explicit_bzero and memset_s may need the _GNU_SOURCE
+dnl feature test macro to be declared (e.g., with -std=c99 and -pedantic-errors
+dnl the plain AC_CHECK_FUNCS test fails to compile); use explicit link checks
+dnl with the same prelude as the AC_CHECK_DECLS below (also see src/buffer.c).
+AC_LINK_IFELSE(
+   [AC_LANG_PROGRAM([[
+#if defined(__GNUC__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+#include <string.h>
+]],[[memset_explicit(NULL, 0, 0);]])],
+   [AC_DEFINE([HAVE_MEMSET_EXPLICIT], [1], [Define to 1 if you have the memset_explicit function.])])
+AC_LINK_IFELSE(
+   [AC_LANG_PROGRAM([[
+#if defined(__GNUC__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+#include <string.h>
+]],[[explicit_bzero(NULL, 0);]])],
+   [AC_DEFINE([HAVE_EXPLICIT_BZERO], [1], [Define to 1 if you have the explicit_bzero function.])])
+AC_LINK_IFELSE(
+   [AC_LANG_PROGRAM([[
+#if defined(__GNUC__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+#include <string.h>
+]],[[(void)memset_s(NULL, 0, 0, 0);]])],
+   [AC_DEFINE([HAVE_MEMSET_S], [1], [Define to 1 if you have the memset_s function.])])
+AC_CHECK_DECLS([memset_explicit, explicit_bzero, memset_s], [], [], [[
+    #if defined(__GNUC__) && !defined(_GNU_SOURCE)
+    #define _GNU_SOURCE
+    #endif
+
+    #include <string.h>
+]])
 
 
 dnl ==========================================================================
@@ -2729,7 +3009,7 @@ else
     XMLSEC_CHECK_CRYPTO_LIST="$XMLSEC_CRYPTO_LIST"
 fi
 
-XMLSEC_CORE_CFLAGS="$XMLSEC_DEFINES -I${includedir}/xmlsec1  $LIBLTDL_CFLAGS"
+XMLSEC_CORE_CFLAGS="$XMLSEC_DEFINES -I${includedir}/xmlsec1 $LIBLTDL_CFLAGS"
 XMLSEC_CORE_LIBS="-lxmlsec1 $LIBLTDL_LIBS "
 AC_SUBST(XMLSEC_CORE_CFLAGS)
 AC_SUBST(XMLSEC_CORE_LIBS)
@@ -2758,13 +3038,13 @@ XMLSEC_NSS_LIBS="-L${libdir} -l$NSS_CRYPTO_LIB $XMLSEC_CORE_LIBS $NSS_LIBS"
 AC_SUBST(XMLSEC_NSS_CFLAGS)
 AC_SUBST(XMLSEC_NSS_LIBS)
 
-dnl No we will not generate pkg-config file for mscrypto !
+dnl No, we will not generate pkg-config file for mscrypto !
 dnl XMLSEC_MSCRYPTO_CFLAGS="$XMLSEC_CORE_CFLAGS $MSCRYPTO_CFLAGS"
 dnl XMLSEC_MSCRYPTO_LIBS="-L${libdir} -l$MSCRYPTO_CRYPTO_LIB $XMLSEC_CORE_LIBS $MSCRYPTO_LIBS";;
 dnl AC_SUBST(XMLSEC_MSCRYPTO_CFLAGS)
 dnl AC_SUBST(XMLSEC_MSCRYPTO_LIBS)
 
-dnl No we will not generate pkg-config file for mscng.
+dnl No, we will not generate pkg-config file for mscng.
 dnl XMLSEC_MSCNG_CFLAGS="$XMLSEC_CORE_CFLAGS $MSCNG_CFLAGS"
 dnl XMLSEC_MSCNG_LIBS="-L${libdir} -l$MSCNG_CRYPTO_LIB $XMLSEC_CORE_LIBS $MSCNG_LIBS";;
 dnl AC_SUBST(XMLSEC_MSCNG_CFLAGS)
@@ -2781,6 +3061,7 @@ AC_SUBST(LDFLAGS)
 AC_SUBST(XMLSEC_DEFINES)
 AC_SUBST(XMLSEC_APP_DEFINES)
 AC_SUBST(XMLSEC_EXTRA_LDFLAGS)
+AC_SUBST(XMLSEC_APP_EXTRA_LDFLAGS)
 AC_SUBST(XMLSEC_CRYPTO_EXTRA_LDFLAGS)
 
 AC_SUBST(XMLSEC_DEFAULT_CRYPTO)
@@ -2799,6 +3080,7 @@ for i in $XMLSEC_CRYPTO_LIST ; do
     XMLSEC_CRYPTO_PC_FILES_LIST="$XMLSEC_CRYPTO_PC_FILES_LIST $XMLSEC_PACKAGE-$i.pc"
 done
 AC_SUBST(XMLSEC_CRYPTO_PC_FILES_LIST)
+
 
 dnl ==========================================================================
 dnl Writing result files
@@ -2829,10 +3111,19 @@ fi
 
 
 if test "z$XMLSEC_NO_CRYPTO_DYNAMIC_LOADING" = "z1" ; then
-($RM -f xmlsec1.pc && $LN_S xmlsec1-$XMLSEC_DEFAULT_CRYPTO.pc xmlsec1.pc)
+    if test "z$XMLSEC_DEFAULT_CRYPTO" = "zmscng" -o "z$XMLSEC_DEFAULT_CRYPTO" = "zmscrypto" ; then
+        dnl No pkg-config file is generated for mscng/mscrypto, so there is
+        dnl nothing to link xmlsec1.pc to; do not create it.
+        XMLSEC_PC_FILE=""
+    else
+        ($RM -f xmlsec1.pc && $LN_S xmlsec1-$XMLSEC_DEFAULT_CRYPTO.pc xmlsec1.pc)
+        XMLSEC_PC_FILE="xmlsec1.pc"
+    fi
 else
-AC_CONFIG_FILES([xmlsec1.pc:xmlsec.pc.in])
+    AC_CONFIG_FILES([xmlsec1.pc:xmlsec.pc.in])
+    XMLSEC_PC_FILE="xmlsec1.pc"
 fi
+AC_SUBST(XMLSEC_PC_FILE)
 
 AC_CONFIG_FILES([
 include/xmlsec/version.h

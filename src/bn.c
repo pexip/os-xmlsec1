@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <limits.h>
 
 #include <libxml/tree.h>
 
@@ -23,6 +24,7 @@
 #include <xmlsec/base64.h>
 #include <xmlsec/bn.h>
 #include <xmlsec/errors.h>
+#include <xmlsec/private.h>
 
 #include "cast_helpers.h"
 
@@ -64,7 +66,7 @@ static const xmlChar xmlSecBnRevLookupTable[XMLSEC_BN_REV_MAX] =
  * @details Creates a new BN object. Caller is responsible for destroying it
  * by calling #xmlSecBnDestroy function.
  * @param size the initial allocated BN size.
- * @return the newly BN or a NULL if an error occurs.
+ * @return the new BN or a NULL if an error occurs.
  */
 xmlSecBnPtr
 xmlSecBnCreate(xmlSecSize size) {
@@ -147,7 +149,11 @@ xmlSecBnZero(xmlSecBnPtr bn) {
 
 /**
  * @brief Reads @p bn from string @p str in given base.
- * @details Reads @p bn from string @p str assuming it has base @p base.
+ * @details Reads @p bn from string @p str assuming it has base @p base. The value is
+ * always treated as an unsigned magnitude; a sign character ('+' or '-') is not
+ * allowed and will be rejected as an invalid digit. The input string length is
+ * hard-limited to XMLSEC_BN_FROM_STRING_MAX_LEN characters (64 by default);
+ * a longer string is rejected with an error.
  * @param bn the pointer to BN.
  * @param str the string with BN.
  * @param base the base for @p str.
@@ -158,8 +164,6 @@ xmlSecBnFromString(xmlSecBnPtr bn, const xmlChar* str, xmlSecSize base) {
     int baseInt, nn;
     xmlSecSize ii, strSize, size;
     xmlSecByte ch;
-    xmlSecByte* data;
-    int positive;
     int ret;
 
     xmlSecAssert2(bn != NULL, -1);
@@ -169,20 +173,29 @@ xmlSecBnFromString(xmlSecBnPtr bn, const xmlChar* str, xmlSecSize base) {
 
     XMLSEC_SAFE_CAST_SIZE_TO_INT(base, baseInt, return(-1), NULL);
 
-    /* trivial case */
-    strSize = xmlSecStrlen(str);
-    if(strSize <= 0) {
-        return(0);
-    }
+    /* reset the buffer just in case */
+    xmlSecBnZero(bn);
+    xmlSecAssert2(xmlSecBufferGetSize(bn) == 0, -1);
 
     /* The result size could not exceed the input string length
      * because each char fits inside a byte in all cases :)
      * In truth, it would be likely less than 1/2 input string length
      * because each byte is represented by 2 chars. If needed,
      * buffer size would be increased by Mul/Add functions.
-     * Finally, we can add one byte for 00 or 10 prefix.
+     * Finally, we can add one byte for the 00 prefix.
      */
-    size = xmlSecBufferGetSize(bn) + strSize / 2 + 1 + 1;
+    strSize = xmlSecStrlen(str);
+    /* bound the input length: the parsing loop below is quadratic in the
+     * number of digits, so the length is capped to keep the CPU cost bounded
+     * for untrusted input (e.g. document content) */
+    if(strSize > XMLSEC_BN_FROM_STRING_MAX_LEN) {
+        xmlSecInvalidSizeMoreThanError("input string length", strSize,
+            XMLSEC_BN_FROM_STRING_MAX_LEN, NULL);
+        return (-1);
+    }
+
+    /* note that the bn was just cleared and has size 0 */
+    size = strSize / 2 + 1 + 1;
     ret = xmlSecBufferSetMaxSize(bn, size);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetMaxSize", NULL,
@@ -190,34 +203,16 @@ xmlSecBnFromString(xmlSecBnPtr bn, const xmlChar* str, xmlSecSize base) {
         return (-1);
     }
 
-    /* figure out if it is positive or negative number */
-    positive = 1; /* no sign, positive by default */
+    /* parse the unsigned number; a sign character is not a valid digit and
+     * will be rejected by the lookup table check below.
+     *
+     * Note: each digit is processed with one multiply and one add, so the
+     * total cost is quadratic in the number of digits. This is acceptable:
+     * the input length is hard-limited by XMLSEC_BN_FROM_STRING_MAX_LEN
+     * (checked above) which keeps the CPU cost bounded even for untrusted
+     * input, and the simple schoolbook algorithm avoids pulling in a full
+     * bignum parser. */
     ii = 0;
-    while(ii < strSize) {
-        ch = str[ii++];
-
-        /* skip spaces */
-        if(isspace(ch)) {
-            continue;
-        }
-
-        /* check if it is + or - */
-        if(ch == '+') {
-            positive = 1;
-            break;
-        } else if(ch == '-') {
-            positive = 0;
-            break;
-        }
-
-        /* otherwise, it must be start of the number, make sure that we will look
-         * at this character in next loop */
-        xmlSecAssert2(ii > 0, -1);
-        --ii;
-        break;
-    }
-
-    /* now parse the number itself */
     while(ii < strSize) {
         ch = str[ii++];
         if(isspace(ch)) {
@@ -226,7 +221,7 @@ xmlSecBnFromString(xmlSecBnPtr bn, const xmlChar* str, xmlSecSize base) {
 
         nn = xmlSecBnLookupTable[ch];
         if((nn < 0) || (nn >= baseInt)) {
-            xmlSecInvalidIntegerDataError2("char", nn, "base", baseInt, "0 <= char < base", NULL);
+            xmlSecInvalidIntegerDataError2("char", ch, "base", baseInt, "0 <= char < base", NULL);
             return (-1);
         }
 
@@ -238,34 +233,18 @@ xmlSecBnFromString(xmlSecBnPtr bn, const xmlChar* str, xmlSecSize base) {
 
         ret = xmlSecBnAdd(bn, nn);
         if(ret < 0) {
-            xmlSecInternalError2("xmlSecBnAdd", NULL, "base=" XMLSEC_SIZE_FMT, base);
+            xmlSecInternalError2("xmlSecBnAdd", NULL, "delta=%d", nn);
             return (-1);
         }
     }
 
-    /* check if we need to add 00 prefix, do this for empty bn too */
-    data = xmlSecBufferGetData(bn);
+    /* ensure the buffer is not empty for a zero value */
     size = xmlSecBufferGetSize(bn);
-    if(((size > 0) && (data[0] > 127)) || (size == 0))  {
+    if(size == 0) {
         ch = 0;
         ret = xmlSecBufferPrepend(bn, &ch, 1);
         if(ret < 0) {
-            xmlSecInternalError2("xmlSecBufferPrepend", NULL, "base=" XMLSEC_SIZE_FMT, base);
-            return (-1);
-        }
-    }
-
-    /* do 2's compliment and add 1 to represent negative value */
-    if(positive == 0) {
-        data = xmlSecBufferGetData(bn);
-        size = xmlSecBufferGetSize(bn);
-        for(ii = 0; ii < size; ++ii) {
-            data[ii] ^= 0xFF;
-        }
-
-        ret = xmlSecBnAdd(bn, 1);
-        if(ret < 0) {
-            xmlSecInternalError2("xmlSecBnAdd", NULL, "base=" XMLSEC_SIZE_FMT, base);
+            xmlSecInternalError("xmlSecBufferPrepend(1)", NULL);
             return (-1);
         }
     }
@@ -275,19 +254,18 @@ xmlSecBnFromString(xmlSecBnPtr bn, const xmlChar* str, xmlSecSize base) {
 
 /**
  * @brief Writes @p bn to string with given base.
- * @details Writes @p bn to string with base @p base. Caller is responsible for
- * freeing returned string with xmlFree.
+ * @details Writes @p bn to string with base @p base. The value is always treated as
+ * an unsigned magnitude, so the result never carries a sign. Caller is responsible
+ * for freeing returned string with xmlFree.
  * @param bn the pointer to BN.
  * @param base the base for returned string.
- * @return the string represenataion if BN or a NULL if an error occurs.
+ * @return the string representation of BN or a NULL if an error occurs.
  */
 xmlChar*
 xmlSecBnToString(xmlSecBnPtr bn, xmlSecSize base) {
     xmlSecBn bn2;
-    int positive = 1;
     xmlChar* res;
     xmlSecSize ii, len, size;
-    xmlSecByte* data;
     int baseInt;
     int ret;
     int nn;
@@ -299,8 +277,7 @@ xmlSecBnToString(xmlSecBnPtr bn, xmlSecSize base) {
 
     XMLSEC_SAFE_CAST_SIZE_TO_INT(base, baseInt, return(NULL), NULL);
 
-    /* copy bn */
-    data = xmlSecBufferGetData(bn);
+    /* copy bn (treated as an unsigned magnitude) */
     size = xmlSecBufferGetSize(bn);
     ret = xmlSecBnInitialize(&bn2, size);
     if(ret < 0) {
@@ -308,31 +285,11 @@ xmlSecBnToString(xmlSecBnPtr bn, xmlSecSize base) {
         return (NULL);
     }
 
-    ret = xmlSecBnSetData(&bn2, data, size);
+    ret = xmlSecBnSetData(&bn2, xmlSecBufferGetData(bn), size);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBnSetData", NULL, "size=" XMLSEC_SIZE_FMT, size);
         xmlSecBnFinalize(&bn2);
         return (NULL);
-    }
-
-    /* check if it is a negative number or not */
-    data = xmlSecBufferGetData(&bn2);
-    size = xmlSecBufferGetSize(&bn2);
-    if((size > 0) && (data[0] > 127)) {
-        /* subtract 1 and do 2's compliment */
-        ret = xmlSecBnAdd(&bn2, -1);
-        if(ret < 0) {
-            xmlSecInternalError2("xmlSecBnAdd", NULL, "size=" XMLSEC_SIZE_FMT, size);
-            xmlSecBnFinalize(&bn2);
-            return (NULL);
-        }
-        for(ii = 0; ii < size; ++ii) {
-            data[ii] ^= 0xFF;
-        }
-
-        positive = 0;
-    } else {
-        positive = 1;
     }
 
     /* Result string len is
@@ -340,7 +297,12 @@ xmlSecBnToString(xmlSecBnPtr bn, xmlSecSize base) {
      * Since the smallest base == 2 then we can get away with
      *      len = 8 * <bn size>
      */
-    len = 8 * size + 1 + 1;
+    if(size > (XMLSEC_SIZE_MAX - 2) / 8) {
+        xmlSecInvalidSizeMoreThanError("size", size, (XMLSEC_SIZE_MAX - 2) / 8, NULL);
+        xmlSecBnFinalize(&bn2);
+        return (NULL);
+    }
+    len = 8 * size + 1;
     res = (xmlChar*)xmlMalloc(len + 1);
     if(res == NULL) {
         xmlSecMallocError(len + 1, NULL);
@@ -366,16 +328,8 @@ xmlSecBnToString(xmlSecBnPtr bn, xmlSecSize base) {
         res[ii++] = '0';
     }
 
-    /* we might have '0' at the beggining, remove it but keep one zero */
-    for(len = ii; (len > 1) && (res[len - 1] == '0'); len--) {
-    }
+    len = ii;
     res[len] = '\0';
-
-    /* add "-" for negative numbers */
-    if(positive == 0) {
-        res[len] = '-';
-        res[++len] = '\0';
-    }
 
     /* swap the string because we wrote it in reverse order */
     for(ii = 0; ii < len / 2; ii++) {
@@ -404,7 +358,7 @@ xmlSecBnFromHexString(xmlSecBnPtr bn, const xmlChar* str) {
  * @details Writes @p bn to hex string. Caller is responsible for
  * freeing returned string with xmlFree.
  * @param bn the pointer to BN.
- * @return the string represenataion if BN or a NULL if an error occurs.
+ * @return the string representation of BN or a NULL if an error occurs.
  */
 xmlChar*
 xmlSecBnToHexString(xmlSecBnPtr bn) {
@@ -427,7 +381,7 @@ xmlSecBnFromDecString(xmlSecBnPtr bn, const xmlChar* str) {
  * @details Writes @p bn to decimal string. Caller is responsible for
  * freeing returned string with xmlFree.
  * @param bn the pointer to BN.
- * @return the string represenataion if BN or a NULL if an error occurs.
+ * @return the string representation of BN or a NULL if an error occurs.
  */
 xmlChar*
 xmlSecBnToDecString(xmlSecBnPtr bn) {
@@ -436,6 +390,7 @@ xmlSecBnToDecString(xmlSecBnPtr bn) {
 
 /**
  * @brief Multiplies @p bn with @p multiplier.
+ * @details @p multiplier must be a positive value.
  * @param bn the pointer to BN.
  * @param multiplier the multiplier.
  * @return 0 on success or a negative value if an error occurs.
@@ -443,7 +398,7 @@ xmlSecBnToDecString(xmlSecBnPtr bn) {
 int
 xmlSecBnMul(xmlSecBnPtr bn, int multiplier) {
     xmlSecByte* data;
-    int over;
+    unsigned long long over;
     xmlSecSize ii;
     xmlSecByte ch;
     int ret;
@@ -461,7 +416,7 @@ xmlSecBnMul(xmlSecBnPtr bn, int multiplier) {
     while(ii > 0) {
         xmlSecAssert2(data != NULL, -1);
 
-        over     = over + multiplier * data[--ii];
+        over     = over + (unsigned long long)multiplier * data[--ii];
         data[ii] = (xmlSecByte)(over % 256);
         over     = over / 256;
     }
@@ -483,6 +438,7 @@ xmlSecBnMul(xmlSecBnPtr bn, int multiplier) {
 /**
  * @brief Divides @p bn by @p divider.
  * @details Divides @p bn by @p divider and places modulus into @p mod.
+ * @p divider must be a positive value.
  * @param bn the pointer to BN.
  * @param divider the divider
  * @param mod the pointer for modulus result.
@@ -490,7 +446,8 @@ xmlSecBnMul(xmlSecBnPtr bn, int multiplier) {
  */
 int
 xmlSecBnDiv(xmlSecBnPtr bn, int divider, int* mod) {
-    int over;
+    unsigned long long over;
+    unsigned long long dividerULL;
     xmlSecSize ii, size;
     xmlSecByte* data;
     int ret;
@@ -503,6 +460,7 @@ xmlSecBnDiv(xmlSecBnPtr bn, int divider, int* mod) {
         (*mod) = 0;
         return(0);
     }
+    dividerULL = (unsigned long long)divider;
 
     data = xmlSecBufferGetData(bn);
     size = xmlSecBufferGetSize(bn);
@@ -510,10 +468,10 @@ xmlSecBnDiv(xmlSecBnPtr bn, int divider, int* mod) {
         xmlSecAssert2(data != NULL, -1);
 
         over     = over * 256 + data[ii];
-        data[ii] = (xmlSecByte)(over / divider);
-        over     = over % divider;
+        data[ii] = (xmlSecByte)(over / dividerULL);
+        over     = over % dividerULL;
     }
-    (*mod) = over;
+    XMLSEC_SAFE_CAST_ULLONG_TO_INT(over, (*mod), return(-1), NULL);
 
     /* remove leading zeros */
     for(ii = 0; ii < size; ii++) {
@@ -531,20 +489,26 @@ xmlSecBnDiv(xmlSecBnPtr bn, int divider, int* mod) {
             return (-1);
         }
     }
+
+    /* done */
     return(0);
 }
 
 /**
  * @brief Adds @p delta to @p bn.
+ * @details The value is treated as an unsigned magnitude. A negative @p delta
+ * performs a subtraction; if the result would go below zero an error is returned.
+ * On error, the value of @p bn is undefined and must not be used.
  * @param bn the pointer to BN.
  * @param delta the delta.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecBnAdd(xmlSecBnPtr bn, int delta) {
-    int over, tmp, byteDelta;
+    unsigned int over, byteDelta;
+    unsigned int tmp;
     xmlSecByte* data;
-    xmlSecSize ii;
+    xmlSecSize ii, size;
     xmlSecByte ch;
     int ret;
 
@@ -556,10 +520,10 @@ xmlSecBnAdd(xmlSecBnPtr bn, int delta) {
 
     data = xmlSecBufferGetData(bn);
     if(delta > 0) {
-        for(over = delta, ii = xmlSecBufferGetSize(bn); (ii > 0) && (over > 0) ;) {
+        for(over = (unsigned int)delta, ii = xmlSecBufferGetSize(bn); (ii > 0) && (over > 0) ;) {
             xmlSecAssert2(data != NULL, -1);
             tmp      = data[--ii];
-            over    += tmp;
+            over    += (unsigned int)tmp;
             data[ii] = (xmlSecByte)(over % 256);
             over     = over / 256;
         }
@@ -575,17 +539,47 @@ xmlSecBnAdd(xmlSecBnPtr bn, int delta) {
             }
         }
     } else {
-        for(over = -delta, ii = xmlSecBufferGetSize(bn); (ii > 0) && (over > 0);) {
+        unsigned int absDelta;
+
+        /* avoid undefined behavior from negating INT_MIN */
+        absDelta = (delta == INT_MIN) ? (((unsigned int)INT_MAX) + 1U) : (unsigned int)(-delta);
+
+        size = xmlSecBufferGetSize(bn);
+
+        /* subtract |delta| from the least significant bytes; a borrow that runs
+         * past the most significant byte (over still non-zero when ii reaches 0)
+         * means the value was smaller than |delta|, i.e. the result would go below
+         * zero which is not representable for an unsigned BN */
+        over = absDelta;
+        for(ii = size; (ii > 0) && (over > 0);) {
             xmlSecAssert2(data != NULL, -1);
             tmp = data[--ii];
             byteDelta = over % 256;
             over = over / 256;
             if(tmp < byteDelta) {
-                data[ii] = (xmlSecByte)(tmp + 256 - byteDelta);
+                data[ii] = (xmlSecByte)((tmp + 256U) - byteDelta);
                 ++over;
             } else {
                 data[ii] = (xmlSecByte)(tmp - byteDelta);
             }
+        }
+
+        if(over > 0) {
+            xmlSecInvalidIntegerDataError("delta", delta, "value >= |delta| (result must not go below zero)", NULL);
+            return (-1);
+        }
+
+        /* trim leading zeros to keep the canonical form, keeping at least one byte */
+        size = xmlSecBufferGetSize(bn);
+        data = xmlSecBufferGetData(bn);
+        while((size > 1) && (data != NULL) && (data[0] == 0x00)) {
+            ret = xmlSecBufferRemoveHead(bn, 1);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecBufferRemoveHead(1)", NULL);
+                return (-1);
+            }
+            size = xmlSecBufferGetSize(bn);
+            data = xmlSecBufferGetData(bn);
         }
     }
     return(0);
@@ -599,6 +593,44 @@ xmlSecBnAdd(xmlSecBnPtr bn, int delta) {
 int
 xmlSecBnReverse(xmlSecBnPtr bn) {
     return(xmlSecBufferReverse(bn));
+}
+
+/**
+ * @brief Prepends a 0x00 byte to @p bn if the most significant bit of the first byte is set.
+ * @details Makes the buffer a valid DER/ASN.1 INTEGER encoding of a non-negative value.
+ * If the most significant bit is not set (or the buffer is empty), the buffer is left unchanged.
+ * @param bn the pointer to BN.
+ * @return 0 on success or a negative value if an error occurs.
+ */
+int
+xmlSecBnPrependZeroIfMsbSet(xmlSecBnPtr bn) {
+    xmlSecByte* data;
+    xmlSecByte ch = 0;
+    xmlSecSize size;
+    int ret;
+
+    xmlSecAssert2(bn != NULL, -1);
+
+    size = xmlSecBufferGetSize(bn);
+    if(size == 0) {
+        /* nothing to do for an empty buffer */
+        return(0);
+    }
+
+    data = xmlSecBufferGetData(bn);
+    xmlSecAssert2(data != NULL, -1);
+    if(data[0] < 0x80) {
+        /* the most significant bit is not set, nothing to do */
+        return(0);
+    }
+
+    ret = xmlSecBufferPrepend(bn, &ch, 1);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecBufferPrepend(1)", NULL);
+        return(-1);
+    }
+
+    return(0);
 }
 
 /**
@@ -619,12 +651,12 @@ xmlSecBnCompare(xmlSecBnPtr bn, const xmlSecByte* data, xmlSecSize dataSize) {
     bnData = xmlSecBnGetData(bn);
     bnSize = xmlSecBnGetSize(bn);
 
-    /* skip zeros in the beggining */
-    while((dataSize > 0) && (data != 0) && (data[0] == 0)) {
+    /* skip zeros in the beginning */
+    while((dataSize > 0) && (data != NULL) && (data[0] == 0)) {
         ++data;
         --dataSize;
     }
-    while((bnSize > 0) && (bnData != 0) && (bnData[0] == 0)) {
+    while((bnSize > 0) && (bnData != NULL) && (bnData[0] == 0)) {
         ++bnData;
         --bnSize;
     }
@@ -667,11 +699,11 @@ xmlSecBnCompareReverse(xmlSecBnPtr bn, const xmlSecByte* data, xmlSecSize dataSi
     bnData = xmlSecBnGetData(bn);
     bnSize = xmlSecBnGetSize(bn);
 
-    /* skip zeros in the beggining */
-    while((dataSize > 0) && (data != 0) && (data[dataSize - 1] == 0)) {
+    /* skip zeros in the beginning */
+    while((dataSize > 0) && (data != NULL) && (data[dataSize - 1] == 0)) {
         --dataSize;
     }
-    while((bnSize > 0) && (bnData != 0) && (bnData[0] == 0)) {
+    while((bnSize > 0) && (bnData != NULL) && (bnData[0] == 0)) {
         ++bnData;
         --bnSize;
     }
@@ -709,7 +741,7 @@ xmlSecBnCompareReverse(xmlSecBnPtr bn, const xmlSecByte* data, xmlSecSize dataSi
  * @param cur the pointer to an XML node.
  * @param format the BN format.
  * @param reverse if set then reverse read buffer after reading.
- * @return 0 on success and a negative values if an error occurs.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecBnGetNodeValue(xmlSecBnPtr bn, xmlNodePtr cur, xmlSecBnFormat format, int reverse) {
@@ -755,6 +787,9 @@ xmlSecBnGetNodeValue(xmlSecBnPtr bn, xmlNodePtr cur, xmlSecBnFormat format, int 
         }
         xmlFree(content);
         break;
+    default:
+        xmlSecInvalidDataError("unsupported BN format", NULL);
+        return(-1);
     }
 
     if(reverse != 0) {
@@ -772,9 +807,14 @@ xmlSecBnGetNodeValue(xmlSecBnPtr bn, xmlNodePtr cur, xmlSecBnFormat format, int 
  * @param bn the pointer to BN.
  * @param cur the pointer to an XML node.
  * @param format the BN format.
- * @param reverse the flag that indicates whether to reverse the buffer before writing.
- * @param addLineBreaks the flag; it is equal to 1 then linebreaks will be added before and after new buffer content.
- * @return 0 on success and a negative values if an error occurs.
+ * @param reverse the flag that indicates if to reverse the buffer before writing.
+ * @param addLineBreaks the flag; if it is equal to 1 then linebreaks will be added before and after new buffer content.
+ *
+ * Note: if @p reverse is non-zero the buffer is reversed in place before it is
+ * written; if a later step fails the BN is left reversed (the reversal is not
+ * undone on the error path).
+ *
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecBnSetNodeValue(xmlSecBnPtr bn, xmlNodePtr cur, xmlSecBnFormat format, int reverse, int addLineBreaks) {
@@ -793,7 +833,15 @@ xmlSecBnSetNodeValue(xmlSecBnPtr bn, xmlNodePtr cur, xmlSecBnFormat format, int 
     }
 
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     switch(format) {
@@ -808,26 +856,54 @@ xmlSecBnSetNodeValue(xmlSecBnPtr bn, xmlNodePtr cur, xmlSecBnFormat format, int 
         content = xmlSecBnToHexString(bn);
         if(content == NULL) {
             xmlSecInternalError("xmlSecBnToHexString", NULL);
+            return(-1);
+        }
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, content) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
             xmlFree(content);
             return(-1);
         }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, content);
+#endif /* LIBXML_VERSION >= 21300 */
         xmlFree(content);
         break;
     case xmlSecBnDec:
         content = xmlSecBnToDecString(bn);
         if(content == NULL) {
             xmlSecInternalError("xmlSecBnToDecString", NULL);
+            return(-1);
+        }
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, content) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
             xmlFree(content);
             return(-1);
         }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, content);
+#endif /* LIBXML_VERSION >= 21300 */
         xmlFree(content);
         break;
+    default:
+        /* invalid format */
+        xmlSecInvalidDataError("unsupported BN format", NULL);
+        return(-1);
     }
 
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     return(0);
@@ -839,11 +915,11 @@ xmlSecBnSetNodeValue(xmlSecBnPtr bn, xmlNodePtr cur, xmlSecBnFormat format, int 
  * @param dataSize the size of BN blob.
  * @param cur the pointer to an XML node.
  * @param format the BN format.
- * @param reverse the flag that indicates whether to reverse the buffer before writing.
+ * @param reverse the flag that indicates if to reverse the buffer before writing.
  * @param addLineBreaks if the flag is equal to 1 then
  *              linebreaks will be added before and after
  *              new buffer content.
- * @return 0 on success and a negative values if an error occurs.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecBnBlobSetNodeValue(const xmlSecByte* data, xmlSecSize dataSize,
@@ -852,7 +928,7 @@ xmlSecBnBlobSetNodeValue(const xmlSecByte* data, xmlSecSize dataSize,
     xmlSecBn bn;
     int ret;
 
-    xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2((data != NULL) || (dataSize == 0), -1);
     xmlSecAssert2(cur != NULL, -1);
 
     ret = xmlSecBnInitialize(&bn, dataSize);

@@ -7,8 +7,8 @@
  */
 /**
  * @addtogroup xmlsec_openssl_crypto
- * @brief Crypto key dat and transforms implementation for OpenSSL.
- * Implementation of keys and tranforms for OpenSSL.
+ * @brief Crypto key data and transforms implementation for OpenSSL.
+ * Implementation of keys and transforms for OpenSSL.
  */
 #include "globals.h"
 
@@ -22,8 +22,6 @@
 #include <xmlsec/private.h>
 #include <xmlsec/transforms.h>
 
-#include <openssl/x509.h>
-#include <openssl/evp.h>
 #include <openssl/rand.h>
 
 #include <xmlsec/openssl/app.h>
@@ -40,18 +38,22 @@ static void             xmlSecOpenSSLErrorsShutdown             (void);
 static xmlSecCryptoDLFunctionsPtr gXmlSecOpenSSLFunctions = NULL;
 static xmlChar* gXmlSecOpenSSLTrustedCertsFolder = NULL;
 
+#ifdef XMLSEC_OPENSSL_API_300
+static OSSL_LIB_CTX* gXmlSecOpenSSLLibCtx = NULL;
+#endif /* XMLSEC_OPENSSL_API_300 */
+
 #if !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_IS_AWSLC) && !defined(OPENSSL_NO_ERR)
 
-#define XMLSEC_OPENSSL_ERRORS_FUNCTION                  0
-
+#define XMLSEC_OPENSSL_ERRORS_FUNCTION              0
+#define XMLSEC_OPENSSL_ERRORS_MAX_NUMBER            1024
 static int gXmlSecOpenSSLErrorsLib = 0;
 static char gXmlSecOpenSSLErrorsLibName[] = "xmlsec lib";
 static char gXmlSecOpenSSLErrorsDefault[] = "xmlsec routines";
 
 static ERR_STRING_DATA xmlSecOpenSSLStrLib[2];
 static ERR_STRING_DATA xmlSecOpenSSLStrDefReason[2];
-static ERR_STRING_DATA xmlSecOpenSSLStrReasons[XMLSEC_ERRORS_MAX_NUMBER + 1];
-#endif /* !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ERR) */
+static ERR_STRING_DATA xmlSecOpenSSLStrReasons[XMLSEC_OPENSSL_ERRORS_MAX_NUMBER + 1];
+#endif /* !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_IS_AWSLC) && !defined(OPENSSL_NO_ERR) */
 
 /**
  * @brief Gets the xmlsec-openssl functions table.
@@ -515,7 +517,7 @@ xmlSecCryptoGetFunctions_openssl(void) {
 #endif /* XMLSEC_NO_X509 */
     gXmlSecOpenSSLFunctions->cryptoAppKeyLoadEx                 = xmlSecOpenSSLAppKeyLoadEx;
     gXmlSecOpenSSLFunctions->cryptoAppKeyLoadMemory             = xmlSecOpenSSLAppKeyLoadMemory;
-    gXmlSecOpenSSLFunctions->cryptoAppDefaultPwdCallback        = (void*)xmlSecOpenSSLAppGetDefaultPwdCallback();
+    gXmlSecOpenSSLFunctions->cryptoAppDefaultPwdCallback        = xmlSecOpenSSLAppGetDefaultPwdCallback();
 
     return(gXmlSecOpenSSLFunctions);
 }
@@ -553,6 +555,12 @@ xmlSecOpenSSLInit (void)  {
  */
 int
 xmlSecOpenSSLShutdown(void) {
+#ifdef XMLSEC_OPENSSL_API_300
+    /* drop the reference to the caller-owned library context so that
+     * it can be safely freed after shutdown */
+    gXmlSecOpenSSLLibCtx = NULL;
+#endif /* XMLSEC_OPENSSL_API_300 */
+
     xmlSecOpenSSLSetDefaultTrustedCertsFolder(NULL);
     xmlSecOpenSSLErrorsShutdown();
     return(0);
@@ -640,7 +648,6 @@ xmlSecOpenSSLGenerateRandomBytes(xmlSecByte* buffer, xmlSecSize size) {
 
     /* done */
     return(0);
-
 }
 
 #endif /* XMLSEC_OPENSSL_API_300 */
@@ -649,7 +656,7 @@ xmlSecOpenSSLGenerateRandomBytes(xmlSecByte* buffer, xmlSecSize size) {
  * @brief Generates random bytes into @p buffer.
  * @details Generates @p size random bytes and puts result in @p buffer.
  * @param buffer the destination buffer.
- * @param size the numer of bytes to generate.
+ * @param size the number of bytes to generate.
  * @return 0 on success or a negative value otherwise.
  */
 int
@@ -668,7 +675,7 @@ xmlSecOpenSSLGenerateRandom(xmlSecBufferPtr buffer, xmlSecSize size) {
     /* get random data */
     ret = xmlSecOpenSSLGenerateRandomBytes(xmlSecBufferGetData(buffer), xmlSecBufferGetSize(buffer));
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecOpenSSLGenerateRandomBytes", NULL, "size =" XMLSEC_SIZE_FMT, size);
+        xmlSecInternalError2("xmlSecOpenSSLGenerateRandomBytes", NULL, "size=" XMLSEC_SIZE_FMT, size);
         return(-1);
     }
 
@@ -681,8 +688,8 @@ xmlSecOpenSSLGenerateRandom(xmlSecBufferPtr buffer, xmlSecSize size) {
  * @param file the error location file name (__FILE__ macro).
  * @param line the error location line number (__LINE__ macro).
  * @param func the error location function name (__FUNCTION__ macro).
- * @param errorObject the error specific error object
- * @param errorSubject the error specific error subject.
+ * @param errorObject the specific error object
+ * @param errorSubject the specific error subject.
  * @param reason the error code.
  * @param msg the additional error message.
  *
@@ -695,7 +702,7 @@ xmlSecOpenSSLErrorsDefaultCallback(const char* file, int line, const char* func,
     ERR_put_error(gXmlSecOpenSSLErrorsLib,
                 XMLSEC_OPENSSL_ERRORS_FUNCTION,
                 reason, file, line);
-#endif /* !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ERR) */
+#endif /* !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_IS_AWSLC) && !defined(OPENSSL_NO_ERR) */
 
     xmlSecErrorsDefaultCallback(file, line, func,
                 errorObject, errorSubject,
@@ -707,8 +714,18 @@ xmlSecOpenSSLErrorsInit(void) {
 #if !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_IS_AWSLC) && !defined(OPENSSL_NO_ERR)
     xmlSecSize pos;
 
-    /* get XMLSec library id */
-    gXmlSecOpenSSLErrorsLib = ERR_get_next_error_library();
+    /*
+     * get the XMLSec library id, reusing the previously allocated id to
+     * avoid consuming a new OpenSSL ERR library id on every init
+     */
+    if(gXmlSecOpenSSLErrorsLib == 0) {
+        gXmlSecOpenSSLErrorsLib = ERR_get_next_error_library();
+        if(gXmlSecOpenSSLErrorsLib <= 0) {
+            xmlSecInternalError("ERR_get_next_error_library", NULL);
+            gXmlSecOpenSSLErrorsLib = 0;
+            return(-1);
+        }
+    }
 
     /* initialize xmlsec lib name array */
     memset(xmlSecOpenSSLStrLib, 0, sizeof(xmlSecOpenSSLStrLib));
@@ -722,18 +739,18 @@ xmlSecOpenSSLErrorsInit(void) {
 
     /* initialize reasons array */
     memset(xmlSecOpenSSLStrReasons, 0, sizeof(xmlSecOpenSSLStrReasons));
-    for(pos = 0; (pos < XMLSEC_ERRORS_MAX_NUMBER) && (xmlSecErrorsGetMsg(pos) != NULL); ++pos) {
+    for(pos = 0; (pos < XMLSEC_OPENSSL_ERRORS_MAX_NUMBER) && (xmlSecErrorsGetMsg(pos) != NULL); ++pos) {
         xmlSecOpenSSLStrReasons[pos].error  = ERR_PACK(gXmlSecOpenSSLErrorsLib, XMLSEC_OPENSSL_ERRORS_FUNCTION, xmlSecErrorsGetCode(pos));
         xmlSecOpenSSLStrReasons[pos].string = xmlSecErrorsGetMsg(pos);
     }
 
-    /* load xmlsec strings in OpenSSL */
-    ERR_load_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrLib); /* define xmlsec lib name */
-    ERR_load_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrDefReason); /* define default reason */
-    ERR_load_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrReasons);
-#endif /* !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ERR) */
+    /* Load xmlsec strings in OpenSSL: this is a best-effort initialization. */
+    (void) ERR_load_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrLib); /* define xmlsec lib name */
+    (void) ERR_load_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrDefReason); /* define default reason */
+    (void) ERR_load_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrReasons);
+#endif /* !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_IS_AWSLC) && !defined(OPENSSL_NO_ERR) */
 
-    /* and set default errors callback for xmlsec to us */
+    /* and set default errors callback for xmlsec to use OpenSSL specific callback */
     xmlSecErrorsSetSystemCallback(xmlSecOpenSSLErrorsDefaultCallback);
 
     return(0);
@@ -746,11 +763,11 @@ xmlSecOpenSSLErrorsShutdown(void) {
     xmlSecErrorsSetSystemCallback(xmlSecErrorsDefaultCallback);
 
 #if !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_IS_AWSLC) && !defined(OPENSSL_NO_ERR)
-    /* unload xmlsec strings from OpenSSL */
-    ERR_unload_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrLib);
-    ERR_unload_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrDefReason);
-    ERR_unload_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrReasons);
-#endif /* !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_NO_ERR) */
+    /* Unload the xmlsec strings from OpenSSL: this is a best-effort cleanup. */
+    (void) ERR_unload_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrLib);
+    (void) ERR_unload_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrDefReason);
+    (void) ERR_unload_strings(gXmlSecOpenSSLErrorsLib, xmlSecOpenSSLStrReasons);
+#endif /* !defined(XMLSEC_OPENSSL_API_300) && !defined(OPENSSL_IS_BORINGSSL) && !defined(OPENSSL_IS_AWSLC) && !defined(OPENSSL_NO_ERR) */
 }
 
 /**
@@ -760,25 +777,33 @@ xmlSecOpenSSLErrorsShutdown(void) {
  */
 int
 xmlSecOpenSSLSetDefaultTrustedCertsFolder(const xmlChar* path) {
-    if(gXmlSecOpenSSLTrustedCertsFolder != NULL) {
-        xmlFree(gXmlSecOpenSSLTrustedCertsFolder);
-        gXmlSecOpenSSLTrustedCertsFolder = NULL;
-    }
+    xmlChar* newPath;
 
+    /*
+     * Duplicate the new path first so that the previously set folder
+     * is preserved if the allocation fails.
+     */
     if(path != NULL) {
-        gXmlSecOpenSSLTrustedCertsFolder = xmlStrdup(BAD_CAST path);
-        if(gXmlSecOpenSSLTrustedCertsFolder == NULL) {
+        newPath = xmlStrdup(BAD_CAST path);
+        if(newPath == NULL) {
             xmlSecStrdupError(BAD_CAST path, NULL);
             return(-1);
         }
+    } else {
+        newPath = NULL;
     }
+
+    if(gXmlSecOpenSSLTrustedCertsFolder != NULL) {
+        xmlFree(gXmlSecOpenSSLTrustedCertsFolder);
+    }
+    gXmlSecOpenSSLTrustedCertsFolder = newPath;
 
     return(0);
 }
 
 /**
  * @brief Gets the default trusted certs folder.
- * @return the default trusted cert folder.
+ * @return the default trusted certs folder.
  */
 const xmlChar*
 xmlSecOpenSSLGetDefaultTrustedCertsFolder(void) {
@@ -787,15 +812,12 @@ xmlSecOpenSSLGetDefaultTrustedCertsFolder(void) {
 
 #ifdef XMLSEC_OPENSSL_API_300
 
-static OSSL_LIB_CTX* gXmlSecOpenSSLLibCtx = NULL;
-
 /**
- * @param libctx the OSSL_LIB_CTX object to be used by xmlsec-openssl
- *                    or NULL to use default.
- *
- * Sets the OSSL_LIB_CTX object to be used by xmlsec-openssl. The caller is
- * responsible for lifetime of this object.
- *
+ * @brief Sets the OpenSSL library context used by xmlsec.
+ * @details The caller retains ownership of @p libctx and must keep it alive for as long as
+ * xmlsec uses it; freeing it while xmlsec still references it is a use-after-free.
+ * The reference is cleared by xmlSecOpenSSLShutdown().
+ * @param libctx the context to be used by the XMLSec library (owned by the caller).
  * @return 0 on success or a negative value if an error occurs.
  */
 int
@@ -805,10 +827,8 @@ xmlSecOpenSSLSetLibCtx(OSSL_LIB_CTX* libctx) {
 }
 
 /**
- * @brief Gets the current OSSL_LIB_CTX object to be used by xmlsec-openssl or
- * NULL if the default one is used.
- *
- * @return the current OSSL_LIB_CTX object or NULL if default is used.
+ * @brief Gets the OpenSSL library context used by xmlsec.
+ * @return a borrowed pointer to the library context; the caller must NOT free it.
  */
 OSSL_LIB_CTX*
 xmlSecOpenSSLGetLibCtx(void) {
@@ -823,9 +843,8 @@ xmlSecOpenSSLGetLibCtx(void) {
   *****************************************************************************/
 
 /**
- * @brief Creates a memory BIO for OpenSSL 3.0.
- * @details Creates a memory BIO using xmlSecOpenSSLGetLibCtx() for OpenSSL 3.0.
- * @return the pointer to BIO object or NULL if an error occurs.
+ * @brief Creates a memory BIO.
+ * @return a new BIO that the caller owns and must free with BIO_free().
  */
 BIO*
 xmlSecOpenSSLCreateMemBio(void) {
@@ -840,13 +859,11 @@ xmlSecOpenSSLCreateMemBio(void) {
 }
 
 /**
- * @brief Creates a read-only memory BIO using xmlSecOpenSSLGetLibCtx() for
+ * @brief Creates a memory-buffer BIO over @p buf.
+ * @details Note that the BIO does not copy the data, so @p buf must remain valid for the lifetime of the BIO.
  * @param buf the data
  * @param bufSize the data size
- *
- * OpenSSL 3.0 containing @p len bytes of data from @p buf.
- *
- * @return the pointer to BIO object or NULL if an error occurs/
+ * @return a new BIO that the caller owns and must free with BIO_free().
  */
 BIO*
 xmlSecOpenSSLCreateMemBufBio(const xmlSecByte *buf, xmlSecSize bufSize) {
@@ -858,20 +875,19 @@ xmlSecOpenSSLCreateMemBufBio(const xmlSecByte *buf, xmlSecSize bufSize) {
     XMLSEC_SAFE_CAST_SIZE_TO_INT(bufSize, bufLen, return(NULL), NULL);
     bio = BIO_new_mem_buf((const void*)buf, bufLen);
     if(bio == NULL) {
-        xmlSecOpenSSLError2("BIO_new_mem_buf", NULL,
-                            "dataSize=%d", bufLen);
+        xmlSecOpenSSLError2("BIO_new_mem_buf", NULL, "dataSize=%d", bufLen);
         return(NULL);
     }
     return(bio);
 }
 
 /**
- * @brief Creates a read-only file BIO using xmlSecOpenSSLGetLibCtx() for
+ * @brief Creates a read-file BIO for @p path.
+ * @details The BIO is created with BIO_new_ex() and the file is opened
+ * with BIO_read_filename(). The caller must free the BIO with BIO_free_all()
+ * to properly close the file and release all underlying resources.
  * @param path the file path
- *
- * OpenSSL 3.0.
- *
- * @return the pointer to BIO object or NULL if an error occurs/
+ * @return a new BIO that the caller owns and must free with BIO_free_all().
  */
 BIO*
 xmlSecOpenSSLCreateReadFileBio(const char* path) {

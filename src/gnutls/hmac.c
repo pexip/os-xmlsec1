@@ -19,6 +19,7 @@
 #include <gnutls/crypto.h>
 
 #include <xmlsec/xmlsec.h>
+#include <xmlsec/buffer.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
@@ -155,17 +156,17 @@ xmlSecGnuTLSHmacInitialize(xmlSecTransformPtr transform) {
 
     /* not found */
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
     /* check hash output size */
     hmacSize = gnutls_hmac_get_len(ctx->hmacAlgo);
-    if(hmacSize <= 0) {
-        xmlSecGnuTLSError("gnutls_hmac_get_len", 0, NULL);
+    if(hmacSize == 0) {
+        xmlSecInternalError2("gnutls_hmac_get_len", xmlSecTransformGetName(transform), "hmacSize=" XMLSEC_SIZE_FMT, hmacSize);
         return(-1);
     }
-    xmlSecAssert2(hmacSize < XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
+    xmlSecAssert2(hmacSize <= XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
     ctx->hmacSizeInBits = 8 * hmacSize;
 
     /* done */
@@ -185,7 +186,7 @@ xmlSecGnuTLSHmacFinalize(xmlSecTransformPtr transform) {
     if(ctx->hmac != NULL) {
         gnutls_hmac_deinit(ctx->hmac, NULL);
     }
-    memset(ctx, 0, sizeof(xmlSecGnuTLSHmacCtx));
+    xmlSecMemCleanse(ctx, sizeof(xmlSecGnuTLSHmacCtx));
 }
 
 static int
@@ -196,8 +197,8 @@ xmlSecGnuTLSHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
     xmlSecAssert2(xmlSecGnuTLSHmacCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSHmacSize), -1);
-    xmlSecAssert2(node!= NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    xmlSecAssert2(node != NULL, -1);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -208,14 +209,14 @@ xmlSecGnuTLSHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
             xmlSecTransformGetName(transform));
         return(-1);
     }
-    xmlSecAssert2(XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(ctx->hmacSizeInBits) <= XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
+    xmlSecAssert2(XMLSEC_BITS_TO_BYTES(ctx->hmacSizeInBits) <= XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
 
     return(0);
 }
 
 
 static int
-xmlSecGnuTLSHmacSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecGnuTLSHmacSetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecGnuTLSHmacCtxPtr ctx;
 
     xmlSecAssert2(xmlSecGnuTLSHmacCheckId(transform), -1);
@@ -226,8 +227,8 @@ xmlSecGnuTLSHmacSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq)
     ctx = xmlSecGnuTLSHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
 
-    keyReq->keyId  = xmlSecGnuTLSKeyDataHmacId;
-    keyReq->keyType= xmlSecKeyDataTypeSymmetric;
+    keyReq->keyId = xmlSecGnuTLSKeyDataHmacId;
+    keyReq->keyType = xmlSecKeyDataTypeSymmetric;
     if(transform->operation == xmlSecTransformOperationSign) {
         keyReq->keyUsage = xmlSecKeyUsageSign;
     } else {
@@ -267,9 +268,17 @@ xmlSecGnuTLSHmacSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
         return(-1);
     }
 
+    xmlSecAssert2(xmlSecBufferGetData(keyBuf) != NULL, -1);
     err = gnutls_hmac_init(&(ctx->hmac), ctx->hmacAlgo, xmlSecBufferGetData(keyBuf), keySize);
     if(err != GNUTLS_E_SUCCESS) {
-        xmlSecGnuTLSError("gnutls_hmac_init", err, NULL);
+        xmlSecGnuTLSError("gnutls_hmac_init", err, xmlSecTransformGetName(transform));
+        /* Do not call gnutls_hmac_deinit() on init failure: GnuTLS leaves the
+         * handle non-NULL with an uninitialized deinit function pointer when
+         * gnutls_hmac_init() fails (verified in GnuTLS 3.8: gnutls_hmac_init()
+         * does not free or reset *dig on error), so calling deinit on it is
+         * undefined behavior. The small handle allocation is leaked on this
+         * rare error path as a deliberate trade-off. */
+        ctx->hmac = NULL;
         return(-1);
     }
 
@@ -289,7 +298,7 @@ xmlSecGnuTLSHmacVerify(xmlSecTransformPtr transform,
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSHmacSize), -1);
     xmlSecAssert2(transform->status == xmlSecTransformStatusFinished, -1);
     xmlSecAssert2(data != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -365,9 +374,9 @@ xmlSecGnuTLSHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransformC
         /* HMACOutputLength can only truncate the digest, not extend it past the bytes we have */
         {
             xmlSecSize dgstSize = (xmlSecSize)gnutls_hmac_get_len(ctx->hmacAlgo);
-            if(XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(ctx->hmacSizeInBits) > dgstSize) {
+            if(XMLSEC_BITS_TO_BYTES(ctx->hmacSizeInBits) > dgstSize) {
                 xmlSecInvalidSizeMoreThanError("HMAC output length",
-                    XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(ctx->hmacSizeInBits), dgstSize,
+                    XMLSEC_BITS_TO_BYTES(ctx->hmacSizeInBits), dgstSize,
                     xmlSecTransformGetName(transform));
                 return(-1);
             }
@@ -387,6 +396,9 @@ xmlSecGnuTLSHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransformC
     if(transform->status == xmlSecTransformStatusFinished) {
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
+    } else if(transform->status != xmlSecTransformStatusWorking) {
+        xmlSecInvalidTransformStatusError(transform);
+        return(-1);
     }
 
     return(0);
@@ -406,7 +418,7 @@ static xmlSecTransformKlass xmlSecGnuTLSHmac ## name ## Klass = {               
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */  \
     xmlSecGnuTLSHmacSetKeyReq,                  /* xmlSecTransformSetKeyReqMethod setKeyReq; */  \
     xmlSecGnuTLSHmacSetKey,                     /* xmlSecTransformSetKeyMethod setKey; */        \
-    xmlSecGnuTLSHmacVerify,                     /* xmlSecTransformValidateMethod validate; */    \
+    xmlSecGnuTLSHmacVerify,                     /* xmlSecTransformVerifyMethod verify; */        \
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */ \
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */      \
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */        \
@@ -510,5 +522,10 @@ xmlSecGnuTLSTransformHmacSha512GetKlass(void) {
     return(&xmlSecGnuTLSHmacSha512Klass);
 }
 #endif /* XMLSEC_NO_SHA512 */
+
+#else /* XMLSEC_NO_HMAC */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_HMAC */

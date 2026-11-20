@@ -35,7 +35,7 @@ decryption.
 ```c
 /**
  * @brief Verifies XML signature in #xml_file.
- * @param mngr the pointer to keys manager.
+ * @param mngr the pointer to a keys manager.
  * @param xml_file the signed XML file name.
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -49,8 +49,13 @@ verify_file(xmlSecKeysMngrPtr mngr, const char* xml_file) {
     assert(mngr);
     assert(xml_file);
 
-    /* load file */
+    /* load file: LIBXML_VERSION encodes major*10000+minor*100+micro,
+     * so 21300 is libxml2 2.13.0, where XML_PARSE_NO_XXE was introduced. */
+#if LIBXML_VERSION >= 21300
+    doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT | XML_PARSE_NO_XXE);
+#else /* LIBXML_VERSION >= 21300 */
     doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
+#endif /* LIBXML_VERSION >= 21300 */
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", xml_file);
         goto done;
@@ -91,7 +96,7 @@ verify_file(xmlSecKeysMngrPtr mngr, const char* xml_file) {
         goto done;
     }
 
-    /* in addition, limit possible key data to valid X509 certificates only */
+    /* in addition, limit possible key data to valid X509 certificates and key names */
     if(xmlSecPtrListAdd(&(dsigCtx->keyInfoReadCtx.enabledKeyData), BAD_CAST xmlSecKeyDataX509Id) < 0) {
         fprintf(stderr,"Error: failed to limit allowed key data\n");
         goto done;
@@ -120,6 +125,7 @@ verify_file(xmlSecKeysMngrPtr mngr, const char* xml_file) {
         fprintf(stdout, "Signature is OK\n");
     } else {
         fprintf(stdout, "Signature is INVALID\n");
+        goto done;
     }
 
     /* success */

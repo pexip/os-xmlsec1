@@ -8,7 +8,7 @@
  */
 /**
  * @addtogroup xmlsec_nss_crypto
- * @brief AES/Camellia Key Transport (RFC 3394) implementation for NSS.
+ * @brief AES/Camellia Key Wrap (RFC 3394) implementation for NSS.
  */
 #include "globals.h"
 
@@ -78,17 +78,18 @@ typedef struct _xmlSecNssKWRfc3394Ctx   xmlSecNssKWRfc3394Ctx,
 struct _xmlSecNssKWRfc3394Ctx {
     xmlSecTransformKWRfc3394Ctx parentCtx;
     PK11SymKey* symKey;
+    CK_ATTRIBUTE_TYPE symKeyOp;
     CK_MECHANISM_TYPE cipherMech;
+    SECItem* secParam;
+    xmlSecByte scratchIn[XMLSEC_KW_RFC3394_BLOCK_SIZE];
 };
 
 static int              xmlSecNssKWRfc3394EnsureKey     (xmlSecNssKWRfc3394CtxPtr ctx,
                                                          xmlSecKeyDataId keyId,
-                                                         int enc);
-static int              xmlSecNssRfc3394CipherOp        (PK11SymKey *symKey,
-                                                         CK_MECHANISM_TYPE cipherMech,
+                                                         CK_ATTRIBUTE_TYPE symKeyOp);
+static int              xmlSecNssKWRfc3394CipherOp      (xmlSecNssKWRfc3394CtxPtr ctx,
                                                          const xmlSecByte *in,
-                                                         xmlSecByte *out,
-                                                         int enc);
+                                                         xmlSecByte *out);
 
 
 /******************************************************************************
@@ -164,7 +165,7 @@ static int
 xmlSecNssKWRfc3394Initialize(xmlSecTransformPtr transform) {
     xmlSecNssKWRfc3394CtxPtr ctx;
     xmlSecKeyDataId keyId = NULL;
-    xmlSecSize keyExpectedSize;
+    xmlSecSize keyExpectedSize = 0;
     int ret;
 
     xmlSecAssert2(xmlSecNssKWRfc3394CheckId(transform), -1);
@@ -207,7 +208,20 @@ xmlSecNssKWRfc3394Initialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_CAMELLIA */
 
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
+        return(-1);
+    }
+
+    xmlSecAssert2(keyExpectedSize > 0, -1);
+
+    /* the cipher mechanism is fixed for the lifetime of the transform, so
+       the mechanism parameter is created once and reused for every block
+       operation; PK11_CreateContextBySymKey copies the parameter into each
+       PKCS#11 context, so it is not modified or freed by NSS */
+    ctx->secParam = PK11_ParamFromIV(ctx->cipherMech, NULL);
+    if(ctx->secParam == NULL) {
+        xmlSecNssError("PK11_ParamFromIV", NULL);
+        xmlSecNssKWRfc3394Finalize(transform);
         return(-1);
     }
 
@@ -238,8 +252,14 @@ xmlSecNssKWRfc3394Finalize(xmlSecTransformPtr transform) {
     if(ctx->symKey != NULL) {
         PK11_FreeSymKey(ctx->symKey);
     }
+    if(ctx->secParam != NULL) {
+        SECITEM_FreeItem(ctx->secParam, PR_TRUE);
+        ctx->secParam = NULL;
+    }
 
     xmlSecTransformKWRfc3394Finalize(transform, &(ctx->parentCtx));
+    xmlSecMemCleanse(ctx->scratchIn, sizeof(ctx->scratchIn));
+
     memset(ctx, 0, sizeof(xmlSecNssKWRfc3394Ctx));
 }
 
@@ -278,6 +298,15 @@ xmlSecNssKWRfc3394SetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
         xmlSecInternalError("xmlSecTransformKWRfc3394SetKey", xmlSecTransformGetName(transform));
         return(-1);
     }
+
+    /* the cached symmetric key was created with the previous key material;
+       release it so it is re-created with the new key on the next block operation */
+    if(ctx->symKey != NULL) {
+        PK11_FreeSymKey(ctx->symKey);
+        ctx->symKey = NULL;
+        ctx->symKeyOp = 0;
+    }
+
     return(0);
 }
 
@@ -289,7 +318,7 @@ xmlSecNssKWRfc3394Execute(xmlSecTransformPtr transform, int last,
 
     xmlSecAssert2(xmlSecNssKWRfc3394CheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKWRfc3394Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecNssKWRfc3394GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -312,7 +341,7 @@ xmlSecNssKWRfc3394BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * 
     xmlSecAssert2(xmlSecNssKWRfc3394CheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKWRfc3394Size), -1);
     xmlSecAssert2(in != NULL, -1);
-    xmlSecAssert2(inSize >= XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
+    xmlSecAssert2(inSize == XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize >= XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
     xmlSecAssert2(outWritten != NULL, -1);
@@ -322,17 +351,18 @@ xmlSecNssKWRfc3394BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * 
     xmlSecAssert2(ctx->parentCtx.keyId != NULL, -1);
 
     /* create key if needed */
-    ret = xmlSecNssKWRfc3394EnsureKey(ctx, ctx->parentCtx.keyId, 1); /* encrypt */
+    ret = xmlSecNssKWRfc3394EnsureKey(ctx, ctx->parentCtx.keyId, CKA_ENCRYPT);
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssKWRfc3394EnsureKey", NULL);
         return(-1);
     }
     xmlSecAssert2(ctx->symKey != NULL, -1);
+    xmlSecAssert2(ctx->symKeyOp == CKA_ENCRYPT, -1);
 
     /* one block */
-    ret = xmlSecNssRfc3394CipherOp(ctx->symKey, ctx->cipherMech, in, out, 1); /* encrypt */
+    ret = xmlSecNssKWRfc3394CipherOp(ctx, in, out);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecNssRfc3394CipherOp", NULL);
+        xmlSecInternalError("xmlSecNssKWRfc3394CipherOp", NULL);
         return(-1);
     }
     (*outWritten) = XMLSEC_KW_RFC3394_BLOCK_SIZE;
@@ -349,7 +379,7 @@ xmlSecNssKWRfc3394BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * 
     xmlSecAssert2(xmlSecNssKWRfc3394CheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKWRfc3394Size), -1);
     xmlSecAssert2(in != NULL, -1);
-    xmlSecAssert2(inSize >= XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
+    xmlSecAssert2(inSize == XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize >= XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
     xmlSecAssert2(outWritten != NULL, -1);
@@ -359,17 +389,18 @@ xmlSecNssKWRfc3394BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * 
     xmlSecAssert2(ctx->parentCtx.keyId != NULL, -1);
 
     /* create key if needed */
-    ret = xmlSecNssKWRfc3394EnsureKey(ctx, ctx->parentCtx.keyId, 0); /* decrypt */
+    ret = xmlSecNssKWRfc3394EnsureKey(ctx, ctx->parentCtx.keyId, CKA_DECRYPT);
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssKWRfc3394EnsureKey", NULL);
         return(-1);
     }
     xmlSecAssert2(ctx->symKey != NULL, -1);
+    xmlSecAssert2(ctx->symKeyOp == CKA_DECRYPT, -1);
 
     /* one block */
-    ret = xmlSecNssRfc3394CipherOp(ctx->symKey, ctx->cipherMech, in, out, 0); /* decrypt */
+    ret = xmlSecNssKWRfc3394CipherOp(ctx, in, out);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecNssRfc3394CipherOp", NULL);
+        xmlSecInternalError("xmlSecNssKWRfc3394CipherOp", NULL);
         return(-1);
     }
     (*outWritten) = XMLSEC_KW_RFC3394_BLOCK_SIZE;
@@ -377,7 +408,7 @@ xmlSecNssKWRfc3394BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * 
 }
 
 static int
-xmlSecNssKWRfc3394EnsureKey(xmlSecNssKWRfc3394CtxPtr ctx, xmlSecKeyDataId keyId, int enc) {
+xmlSecNssKWRfc3394EnsureKey(xmlSecNssKWRfc3394CtxPtr ctx, xmlSecKeyDataId keyId, CK_ATTRIBUTE_TYPE symKeyOp) {
     xmlSecByte* keyData;
     xmlSecSize keySize;
     PK11SlotInfo* slot = NULL;
@@ -388,12 +419,22 @@ xmlSecNssKWRfc3394EnsureKey(xmlSecNssKWRfc3394CtxPtr ctx, xmlSecKeyDataId keyId,
     xmlSecAssert2(keyId != NULL, -1);
     xmlSecAssert2(ctx->parentCtx.keyId != NULL, -1);
     xmlSecAssert2(keyId == ctx->parentCtx.keyId, -1);
-    if(ctx->symKey != NULL) {
+
+    /* the cached symmetric key has the operation (CKA_ENCRYPT/CKA_DECRYPT)
+     * baked in at import time, so it can only be reused for the same
+     * operation */
+    if((ctx->symKey != NULL) && (ctx->symKeyOp == symKeyOp)) {
         return(0);
+    }
+    if(ctx->symKey != NULL) {
+        PK11_FreeSymKey(ctx->symKey);
+        ctx->symKey = NULL;
+        ctx->symKeyOp = 0;
     }
 
     keyData = xmlSecBufferGetData(&(ctx->parentCtx.keyBuffer));
     keySize = xmlSecBufferGetSize(&(ctx->parentCtx.keyBuffer));
+    xmlSecAssert2(keyData != NULL, -1);
     xmlSecAssert2(keySize > 0, -1);
     xmlSecAssert2(keySize == ctx->parentCtx.keyExpectedSize, -1);
 
@@ -404,14 +445,14 @@ xmlSecNssKWRfc3394EnsureKey(xmlSecNssKWRfc3394CtxPtr ctx, xmlSecKeyDataId keyId,
     }
 
     keyItem.data = keyData;
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(keySize, keyItem.len, goto done, -1);
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(keySize, keyItem.len, goto done, NULL);
 
-    ctx->symKey = PK11_ImportSymKey(slot, ctx->cipherMech, PK11_OriginUnwrap,
-        enc ? CKA_ENCRYPT : CKA_DECRYPT, &keyItem, NULL);
+    ctx->symKey = PK11_ImportSymKey(slot, ctx->cipherMech, PK11_OriginUnwrap, symKeyOp, &keyItem, NULL);
     if (ctx->symKey == NULL) {
         xmlSecNssError("PK11_ImportSymKey", NULL);
         goto done;
     }
+    ctx->symKeyOp = symKeyOp;
 
     /* success */
     res = 0;
@@ -423,37 +464,37 @@ done:
     return(res);
 }
 
-/* encrypt/decrypt a block (XMLSEC_KW_RFC3394_BLOCK_SIZE), in and out can overlap */
+/* encrypt/decrypt a block (XMLSEC_KW_RFC3394_BLOCK_SIZE); in and out may be
+   the same buffer (in-place processing is staged through the scratch buffer
+   in the transform context) */
 static int
-xmlSecNssRfc3394CipherOp(PK11SymKey *symKey, CK_MECHANISM_TYPE cipherMech, const xmlSecByte *in, xmlSecByte *out, int enc) {
-    SECItem*           secParam = NULL;
+xmlSecNssKWRfc3394CipherOp(xmlSecNssKWRfc3394CtxPtr ctx, const xmlSecByte *in, xmlSecByte *out) {
     PK11Context*       ctxt = NULL;
     SECStatus          rv;
     int                outlen;
     int                ret = -1;
 
-    xmlSecAssert2(symKey != NULL, -1);
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->symKey != NULL, -1);
+    xmlSecAssert2(ctx->secParam != NULL, -1);
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(out != NULL, -1);
 
-    secParam = PK11_ParamFromIV(cipherMech, NULL);
-    if (secParam == NULL) {
-        xmlSecNssError("PK11_ParamFromIV", NULL);
-        goto done;
-    }
-
-    ctxt = PK11_CreateContextBySymKey(cipherMech, enc ? CKA_ENCRYPT : CKA_DECRYPT,
-        symKey, secParam);
+    /* note: the PKCS#11 context is created per block; RFC 3394 performs many
+       block operations per key and we need new context each time */
+    ctxt = PK11_CreateContextBySymKey(ctx->cipherMech, ctx->symKeyOp, ctx->symKey, ctx->secParam);
     if (ctxt == NULL) {
         xmlSecNssError("PK11_CreateContextBySymKey", NULL);
         goto done;
     }
 
+    /* NSS does not promise in-place (in == out) processing, so stage the
+       block through the scratch buffer in the transform context; it retains
+       the last block until xmlSecNssKWRfc3394Finalize cleanses it */
+    memcpy(ctx->scratchIn, in, sizeof(ctx->scratchIn));
     outlen = 0;
-    rv = PK11_CipherOp(ctxt, out, &outlen,
-                       XMLSEC_KW_RFC3394_BLOCK_SIZE, (unsigned char *)in,
-                       XMLSEC_KW_RFC3394_BLOCK_SIZE);
-    if ((rv != SECSuccess) || (outlen != XMLSEC_KW_RFC3394_BLOCK_SIZE)) {
+    rv = PK11_CipherOp(ctxt, out, &outlen, sizeof(ctx->scratchIn), ctx->scratchIn, sizeof(ctx->scratchIn));
+    if ((rv != SECSuccess) || (outlen != sizeof(ctx->scratchIn))) {
         xmlSecNssError("PK11_CipherOp", NULL);
         goto done;
     }
@@ -468,9 +509,6 @@ xmlSecNssRfc3394CipherOp(PK11SymKey *symKey, CK_MECHANISM_TYPE cipherMech, const
     ret = 0;
 
 done:
-    if (secParam) {
-        SECITEM_FreeItem(secParam, PR_TRUE);
-    }
     if (ctxt) {
         PK11_DestroyContext(ctxt, PR_TRUE);
     }

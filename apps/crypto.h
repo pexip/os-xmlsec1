@@ -6,17 +6,15 @@
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * @brief XML Security Library command line utility tools.
+ * @brief XML Security Library command line utility: crypto and keys manager helpers.
  */
-#ifndef __XMLSEC_APPS_CRYPTO_H__
-#define __XMLSEC_APPS_CRYPTO_H__
+#ifndef XMLSEC_APPS_CRYPTO_H
+#define XMLSEC_APPS_CRYPTO_H
 
-#include <libxml/tree.h>
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/keysmngr.h>
-#include <xmlsec/crypto.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,7 +31,7 @@ xmlSecKeyPtr xmlSecAppCryptoKeyGenerate                         (const char* key
  *
  * Simple keys manager
  *
-  *****************************************************************************/
+*****************************************************************************/
 int     xmlSecAppCryptoSimpleKeysMngrInit                       (xmlSecKeysMngrPtr mngr);
 int     xmlSecAppCryptoSimpleKeysMngrLoad                       (xmlSecKeysMngrPtr mngr,
                                                                  const char* filename);
@@ -83,9 +81,8 @@ int     xmlSecAppCryptoSimpleKeysMngrKeyGenerate                (xmlSecKeysMngrP
                                                                  const char* keyKlassAndSize,
                                                                  const char* name);
 
-
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_APPS_CRYPTO_H__ */
+#endif /* XMLSEC_APPS_CRYPTO_H */

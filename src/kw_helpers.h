@@ -6,17 +6,18 @@
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * @brief Internal helper functions for AES/DES key wrap implementations.
+ * @brief Internal helper functions for AES/DES/Camellia key wrap implementations.
  */
-#ifndef __XMLSEC_KT_AES_DES_H__
-#define __XMLSEC_KT_AES_DES_H__
+#ifndef XMLSEC_KW_HELPERS_H
+#define XMLSEC_KW_HELPERS_H
 
 #ifndef XMLSEC_PRIVATE
-#error "this file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "kw_helpers.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-crypto libraries"
 #endif /* XMLSEC_PRIVATE */
 
 #include <xmlsec/exports.h>
 #include <xmlsec/transforms.h>
+#include "keysdata_helpers.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,13 +26,26 @@ extern "C" {
 #ifndef XMLSEC_NO_DES
 /******************************************************************************
  *
- * KT DES
+ * KW DES
  *
   *****************************************************************************/
 #define XMLSEC_KW_DES3_KEY_LENGTH                   ((xmlSecSize)24)
 #define XMLSEC_KW_DES3_IV_LENGTH                    ((xmlSecSize)8)
 #define XMLSEC_KW_DES3_BLOCK_LENGTH                 ((xmlSecSize)8)
 #define XMLSEC_KW_DES3_SHA_DIGEST_LENGTH            ((xmlSecSize)20)
+
+/* https://www.w3.org/TR/2002/REC-xmlenc-core-20021210/
+ * Check if the length of the cipher text is reasonable given the key type. It must be 40 bytes
+ * for a 168 bit key and either 32, 40, or 48 bytes for a 128, 192, or 256 bit key.
+ */
+
+/* the unwrapped key is at least 16 bytes (a 128-bit key), so the input
+ * must be at least the key plus the 8-byte IV and the 8-byte key checksum (CKS) */
+#define XMLSEC_KW_DES3_MIN_OUTPUT_SIZE              ((xmlSecSize)(16 + XMLSEC_KW_DES3_IV_LENGTH + XMLSEC_KW_DES3_BLOCK_LENGTH))
+
+/* the unwrapped key is at most 32 bytes (a 256-bit key), so the input
+ * must be at most the key plus the 8-byte IV and the 8-byte key checksum (CKS) */
+#define XMLSEC_KW_DES3_MAX_OUTPUT_SIZE              ((xmlSecSize)(32 + XMLSEC_KW_DES3_IV_LENGTH + XMLSEC_KW_DES3_BLOCK_LENGTH))
 
 
 typedef int  (*xmlSecKWDes3Sha1Method)              (xmlSecTransformPtr transform,
@@ -123,24 +137,22 @@ XMLSEC_EXPORT int      xmlSecTransformKWDes3Execute             (xmlSecTransform
  * KW RFC 3394 (AES and Camellia)
  *
   *****************************************************************************/
-#define XMLSEC_KW_RFC3394_IN_SIZE_MULTIPLY              ((xmlSecSize)8)
+#define XMLSEC_KW_RFC3394_IN_SIZE_ALIGNMENT             ((xmlSecSize)8)
 #define XMLSEC_KW_RFC3394_MAGIC_BLOCK_SIZE              ((xmlSecSize)8)
 #define XMLSEC_KW_RFC3394_BLOCK_SIZE                    ((xmlSecSize)16)
 
-#include "keysdata_helpers.h"
-
 typedef int  (*xmlSecKWRfc3394BlockEncryptMethod)       (xmlSecTransformPtr transform,
-                                                     const xmlSecByte * in,
-                                                     xmlSecSize inSize,
-                                                     xmlSecByte * out,
-                                                     xmlSecSize outSize,
-                                                     xmlSecSize * outWritten);
+                                                         const xmlSecByte * in,
+                                                         xmlSecSize inSize,
+                                                         xmlSecByte * out,
+                                                         xmlSecSize outSize,
+                                                         xmlSecSize * outWritten);
 typedef int  (*xmlSecKWRfc3394BlockDecryptMethod)       (xmlSecTransformPtr transform,
-                                                     const xmlSecByte * in,
-                                                     xmlSecSize inSize,
-                                                     xmlSecByte * out,
-                                                     xmlSecSize outSize,
-                                                     xmlSecSize * outWritten);
+                                                         const xmlSecByte * in,
+                                                         xmlSecSize inSize,
+                                                         xmlSecByte * out,
+                                                         xmlSecSize outSize,
+                                                         xmlSecSize * outWritten);
 
 
 struct _xmlSecKWRfc3394Klass {
@@ -155,6 +167,14 @@ struct _xmlSecKWRfc3394Klass {
 typedef const struct _xmlSecKWRfc3394Klass          xmlSecKWRfc3394Klass,
                                                     *xmlSecKWRfc3394Id;
 
+#define xmlSecKWRfc3394CheckId(id) \
+    ( \
+     ((id) != NULL) && \
+     ((id)->encrypt != NULL) && \
+     ((id)->decrypt != NULL) \
+    )
+
+
 /******************************************************************************
  *
  * RFC 3394 KW transforms context (AES and Camellia)
@@ -163,7 +183,7 @@ typedef const struct _xmlSecKWRfc3394Klass          xmlSecKWRfc3394Klass,
 typedef struct _xmlSecTransformKWRfc3394Ctx xmlSecTransformKWRfc3394Ctx,
                                            *xmlSecTransformKWRfc3394CtxPtr;
 struct _xmlSecTransformKWRfc3394Ctx {
-    xmlSecKWRfc3394Id       kwRfc3394Id;
+    xmlSecKWRfc3394Id   kwRfc3394Id;
     xmlSecKeyDataId     keyId;
     xmlSecBuffer        keyBuffer;
     xmlSecSize          keyExpectedSize;
@@ -171,21 +191,21 @@ struct _xmlSecTransformKWRfc3394Ctx {
 
 
 XMLSEC_EXPORT int       xmlSecTransformKWRfc3394Initialize  (xmlSecTransformPtr transform,
-                                                        xmlSecTransformKWRfc3394CtxPtr ctx,
-                                                        xmlSecKWRfc3394Id kwRfc3394Id,
-                                                        xmlSecKeyDataId keyId,
-                                                        xmlSecSize keyExpectedSize);
+                                                             xmlSecTransformKWRfc3394CtxPtr ctx,
+                                                             xmlSecKWRfc3394Id kwRfc3394Id,
+                                                             xmlSecKeyDataId keyId,
+                                                             xmlSecSize keyExpectedSize);
 XMLSEC_EXPORT void      xmlSecTransformKWRfc3394Finalize    (xmlSecTransformPtr transform,
-                                                        xmlSecTransformKWRfc3394CtxPtr ctx);
+                                                             xmlSecTransformKWRfc3394CtxPtr ctx);
 XMLSEC_EXPORT int       xmlSecTransformKWRfc3394SetKeyReq   (xmlSecTransformPtr transform,
-                                                        xmlSecTransformKWRfc3394CtxPtr ctx,
-                                                        xmlSecKeyReqPtr keyReq);
+                                                             xmlSecTransformKWRfc3394CtxPtr ctx,
+                                                             xmlSecKeyReqPtr keyReq);
 XMLSEC_EXPORT int       xmlSecTransformKWRfc3394SetKey      (xmlSecTransformPtr transform,
-                                                        xmlSecTransformKWRfc3394CtxPtr ctx,
-                                                        xmlSecKeyPtr key);
+                                                             xmlSecTransformKWRfc3394CtxPtr ctx,
+                                                             xmlSecKeyPtr key);
 XMLSEC_EXPORT int       xmlSecTransformKWRfc3394Execute     (xmlSecTransformPtr transform,
-                                                        xmlSecTransformKWRfc3394CtxPtr ctx,
-                                                        int last);
+                                                             xmlSecTransformKWRfc3394CtxPtr ctx,
+                                                             int last);
 
 #endif /* !XMLSEC_NO_AES || !XMLSEC_NO_CAMELLIA */
 
@@ -194,4 +214,4 @@ XMLSEC_EXPORT int       xmlSecTransformKWRfc3394Execute     (xmlSecTransformPtr 
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_KT_AES_DES_H__ */
+#endif /* XMLSEC_KW_HELPERS_H */

@@ -11,14 +11,14 @@ SUBDIRS += apps
 endif
 SUBDIRS += man docs
 
-SAFE_VERSION	= @XMLSEC_VERSION_SAFE@
-
 TEST_APP 	    = apps/xmlsec1$(EXEEXT)
 UNIT_TEST_APP 	= apps/xmlsec_unit_tests$(EXEEXT)
 DEFAULT_CRYPTO	= @XMLSEC_DEFAULT_CRYPTO@
+# folder for the test logs (honors the TMPFOLDER environment variable)
+TMPFOLDER	?= /tmp
 
 bin_SCRIPTS 	= xmlsec1-config
-pkgconfig_DATA 	= xmlsec1.pc @XMLSEC_CRYPTO_PC_FILES_LIST@
+pkgconfig_DATA 	= @XMLSEC_PC_FILE@ @XMLSEC_CRYPTO_PC_FILES_LIST@
 pkgconfigdir 	= $(libdir)/pkgconfig
 confexecdir		= $(libdir)
 confexec_DATA 	= xmlsec1Conf.sh
@@ -54,22 +54,19 @@ EXTRA_DIST = \
 	HACKING \
 	README.md \
 	AUTHORS.md \
+	SECURITY.md \
 	xmlsec-openssl.pc.in \
-	xmlsec-nss.pc.in\
+	xmlsec-nss.pc.in \
 	xmlsec-gnutls.pc.in \
 	xmlsec-gcrypt.pc.in \
 	xmlsec-config.in \
 	xmlsecConf.sh.in \
 	xmlsec.spec.in \
 	xmlsec1Conf.sh \
-	xmlsec1.pc @XMLSEC_CRYPTO_PC_FILES_LIST@ \
+	@XMLSEC_PC_FILE@ @XMLSEC_CRYPTO_PC_FILES_LIST@ \
 	xmlsec1-config \
 	xmlsec1.spec \
 	xmlsec1.m4 \
-	$(NULL)
-
-EXTRA_CLEAN = \
-	examples \
 	$(NULL)
 
 ABS_SRCDIR=@abs_srcdir@
@@ -100,18 +97,62 @@ CHECK_CRYPTO_LIST = \
 	$(NULL)
 
 
-.PHONY: all check check-all check-info check-keys check-dsig check-enc docs-build
+.PHONY: all check check-all check-info check-keys check-dsig check-enc check-fuzz \
+	check-unit-tests check-build memcheck memcheck-res perfcheck tar-release cleantar docs-build
 
 all:
 
-check: check-all check-info
+if XMLSEC_APPS
+
+check: check-all check-fuzz check-info
+
+# Build the command line tool, the unit tests and the fuzzers on demand so the
+# check-* / memcheck / perfcheck targets can be run directly in a fresh build
+# dir, before a full 'make' has built the subdirectories. The whole project is
+# built (not just apps/) so the library dependencies in src/ are available.
+# All the on-demand targets share the single 'check-build' phony prerequisite
+# so a parallel 'make -j check' runs the recursive build exactly once.
+.PHONY: check-build
+check-build:
+	$(MAKE) $(AM_MAKEFLAGS) all
+
+$(TEST_APP) $(UNIT_TEST_APP): check-build
 
 check-unit-tests: $(UNIT_TEST_APP)
 	@($(PRECHECK_COMMANDS) && $(ABS_BUILDDIR)/$(UNIT_TEST_APP))
 
+if !XMLSEC_NO_OPENSSL
+FUZZ_TARGETS = \
+	$(ABS_BUILDDIR)/apps/xmlsec_fuzzer$(EXEEXT) \
+	$(ABS_BUILDDIR)/apps/xmlsec_relationship_fuzzer$(EXEEXT) \
+	$(ABS_BUILDDIR)/apps/xmlsec_dsig_verify_fuzzer$(EXEEXT) \
+	$(ABS_BUILDDIR)/apps/xmlsec_keyinfo_fuzzer$(EXEEXT) \
+	$(ABS_BUILDDIR)/apps/xmlsec_keyload_fuzzer$(EXEEXT) \
+	$(ABS_BUILDDIR)/apps/xmlsec_enc_fuzzer$(EXEEXT) \
+	$(NULL)
+else
+FUZZ_TARGETS = \
+	$(ABS_BUILDDIR)/apps/xmlsec_fuzzer$(EXEEXT) \
+	$(ABS_BUILDDIR)/apps/xmlsec_relationship_fuzzer$(EXEEXT) \
+	$(NULL)
+endif
+
+# The fuzzers share the 'check-build' prerequisite with $(TEST_APP) and
+# $(UNIT_TEST_APP) so a parallel 'make -j check' runs the recursive build
+# exactly once.
+$(FUZZ_TARGETS): check-build
+
+check-fuzz: $(FUZZ_TARGETS)
+	@($(PRECHECK_COMMANDS) && \
+	echo "=================== Checking oss-fuzz harnesses =================================" && \
+	for f in $(FUZZ_TARGETS); do \
+		$$f || exit 1 ; \
+	done \
+	)
+
 check-all: $(TEST_APP) check-unit-tests
 	for crypto in $(CHECK_CRYPTO_LIST) ; do \
-		make check-crypto-$$crypto || exit 1 ; \
+		$(MAKE) $(AM_MAKEFLAGS) check-crypto-$$crypto || exit 1 ; \
 	done
 
 check-crypto-%: $(TEST_APP)
@@ -141,9 +182,9 @@ check-crypto-%: $(TEST_APP)
 
 check-info:
 	@echo "---------------------------- ATTENTION -----------------------------------"
-	@echo "--- Some tests use resources hosted on external HTTP servers.        ---"
-	@echo "--- If you lack an Internet connection or an external resource is    ---"
-	@echo "--- unavailable, the test will fail.                                ---"
+	@echo "--- Some tests use resources hosted on external HTTP servers.          ---"
+	@echo "--- If you lack an Internet connection or an external resource is      ---"
+	@echo "--- unavailable, the test will fail.                                   ---"
 	@echo "---------------------------- ATTENTION -----------------------------------"
 
 check-keys: $(TEST_APP)
@@ -177,13 +218,13 @@ check-enc: $(TEST_APP)
 	)
 
 memcheck-res:
-	@$(GREP) -i 'ERROR SUMMARY' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
-	@$(GREP) -i 'in use at exit' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
-	@$(GREP) -i 'definitely lost:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
-	@$(GREP) -i 'indirectly lost:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
-	@$(GREP) -i 'possibly lost:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
-	@$(GREP) -i 'still reachable:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
-	@$(GREP) -i 'used_suppression:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*--.*-- *//' | $(SORT) -u
+	@$(GREP) -i 'ERROR SUMMARY' "$(TMPFOLDER)"/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'in use at exit' "$(TMPFOLDER)"/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'definitely lost:' "$(TMPFOLDER)"/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'indirectly lost:' "$(TMPFOLDER)"/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'possibly lost:' "$(TMPFOLDER)"/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'still reachable:' "$(TMPFOLDER)"/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'used_suppression:' "$(TMPFOLDER)"/xmlsec-test*/*.log | $(SED) 's/.*--.*-- *//' | $(SORT) -u
 
 memcheck: $(TEST_APP)
 	@(export DEBUG_MEMORY=1 && $(MAKE) $(AM_MAKEFLAGS) check && $(MAKE) $(AM_MAKEFLAGS) memcheck-res)
@@ -194,14 +235,29 @@ memcheck-crypto-%: $(TEST_APP)
 perfcheck: $(TEST_APP)
 	@(export PERF_TEST=10 && $(MAKE) $(AM_MAKEFLAGS) check)
 
+else
+
+check:
+	@echo "Error: the test suite requires the xmlsec command line tool." 1>&2
+	@echo "Reconfigure with --enable-apps to build it and run the tests." 1>&2
+	@exit 1
+
+endif
+
 # build docs before running make dist
 tar-release: docs-build
 	@(unset CDPATH && $(MAKE) $(AM_MAKEFLAGS) dist)
 
 cleantar:
-	@($(RM) -f xmlsec*.tar.gz COPYING.LIB)
+	@($(RM) -f xmlsec*.tar.gz)
 
 
+# The man pages are generated from the xmlsec command line tool with help2man,
+# so they can only be built when the apps are configured (--disable-apps omits
+# apps/ from SUBDIRS and the tool is never built). Without the tool, skip the
+# man docs and let the man/Makefile.am dist/install hooks warn about it.
 docs-build: all
+if XMLSEC_APPS
 	@$(MAKE) $(AM_MAKEFLAGS) -C man docs
+endif
 	@$(MAKE) $(AM_MAKEFLAGS) -C docs docs

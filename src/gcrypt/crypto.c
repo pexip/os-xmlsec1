@@ -70,7 +70,7 @@ xmlSecCryptoGetFunctions_gcrypt(void) {
 #endif /* XMLSEC_NO_DSA */
 
 #ifndef XMLSEC_NO_EC
-    gXmlSecGCryptFunctions->keyDataEcGetKlass        = xmlSecGCryptkeyDataEcGetKlass;
+    gXmlSecGCryptFunctions->keyDataEcGetKlass           = xmlSecGCryptKeyDataEcGetKlass;
 #endif /* XMLSEC_NO_EC */
 
 #ifndef XMLSEC_NO_HMAC
@@ -123,27 +123,27 @@ xmlSecCryptoGetFunctions_gcrypt(void) {
 #ifndef XMLSEC_NO_EC
 
 #ifndef XMLSEC_NO_SHA1
-    gXmlSecGCryptFunctions->transformEcdsaSha1GetKlass        = xmlSecGCryptTransformEcdsaSha1GetKlass;
+    gXmlSecGCryptFunctions->transformEcdsaSha1GetKlass          = xmlSecGCryptTransformEcdsaSha1GetKlass;
 #endif /* XMLSEC_NO_SHA1 */
 
 #ifndef XMLSEC_NO_SHA256
-    gXmlSecGCryptFunctions->transformEcdsaSha256GetKlass      = xmlSecGCryptTransformEcdsaSha256GetKlass;
+    gXmlSecGCryptFunctions->transformEcdsaSha256GetKlass        = xmlSecGCryptTransformEcdsaSha256GetKlass;
 #endif /* XMLSEC_NO_SHA256 */
 
 #ifndef XMLSEC_NO_SHA384
-    gXmlSecGCryptFunctions->transformEcdsaSha384GetKlass      = xmlSecGCryptTransformEcdsaSha384GetKlass;
+    gXmlSecGCryptFunctions->transformEcdsaSha384GetKlass        = xmlSecGCryptTransformEcdsaSha384GetKlass;
 #endif /* XMLSEC_NO_SHA384 */
 
 #ifndef XMLSEC_NO_SHA512
-    gXmlSecGCryptFunctions->transformEcdsaSha512GetKlass      = xmlSecGCryptTransformEcdsaSha512GetKlass;
+    gXmlSecGCryptFunctions->transformEcdsaSha512GetKlass        = xmlSecGCryptTransformEcdsaSha512GetKlass;
 #endif /* XMLSEC_NO_SHA512 */
 
 
-#ifndef XMLSEC_NO_SHA256
+#ifndef XMLSEC_NO_SHA3
     gXmlSecGCryptFunctions->transformEcdsaSha3_256GetKlass      = xmlSecGCryptTransformEcdsaSha3_256GetKlass;
     gXmlSecGCryptFunctions->transformEcdsaSha3_384GetKlass      = xmlSecGCryptTransformEcdsaSha3_384GetKlass;
     gXmlSecGCryptFunctions->transformEcdsaSha3_512GetKlass      = xmlSecGCryptTransformEcdsaSha3_512GetKlass;
-#endif /* XMLSEC_NO_SHA512 */
+#endif /* XMLSEC_NO_SHA3 */
 
 #endif /* XMLSEC_NO_EC */
 
@@ -285,13 +285,18 @@ xmlSecCryptoGetFunctions_gcrypt(void) {
     gXmlSecGCryptFunctions->cryptoAppDefaultKeysMngrSave        = xmlSecGCryptAppDefaultKeysMngrSave;
 #ifndef XMLSEC_NO_X509
     gXmlSecGCryptFunctions->cryptoAppKeysMngrCertLoad           = xmlSecGCryptAppKeysMngrCertLoad;
+    gXmlSecGCryptFunctions->cryptoAppKeysMngrCertLoadMemory     = xmlSecGCryptAppKeysMngrCertLoadMemory;
     gXmlSecGCryptFunctions->cryptoAppKeysMngrCrlLoad            = xmlSecGCryptAppKeysMngrCrlLoad;
+    gXmlSecGCryptFunctions->cryptoAppKeysMngrCrlLoadMemory      = xmlSecGCryptAppKeysMngrCrlLoadMemory;
     gXmlSecGCryptFunctions->cryptoAppKeysMngrCrlLoadAndVerify   = xmlSecGCryptAppKeysMngrCrlLoadAndVerify;
     gXmlSecGCryptFunctions->cryptoAppPkcs12Load                 = xmlSecGCryptAppPkcs12Load;
+    gXmlSecGCryptFunctions->cryptoAppPkcs12LoadMemory           = xmlSecGCryptAppPkcs12LoadMemory;
     gXmlSecGCryptFunctions->cryptoAppKeyCertLoad                = xmlSecGCryptAppKeyCertLoad;
+    gXmlSecGCryptFunctions->cryptoAppKeyCertLoadMemory          = xmlSecGCryptAppKeyCertLoadMemory;
 #endif /* XMLSEC_NO_X509 */
     gXmlSecGCryptFunctions->cryptoAppKeyLoadEx                  = xmlSecGCryptAppKeyLoadEx;
-    gXmlSecGCryptFunctions->cryptoAppDefaultPwdCallback         = (void*)xmlSecGCryptAppGetDefaultPwdCallback();
+    gXmlSecGCryptFunctions->cryptoAppKeyLoadMemory              = xmlSecGCryptAppKeyLoadMemory;
+    gXmlSecGCryptFunctions->cryptoAppDefaultPwdCallback         = xmlSecGCryptAppGetDefaultPwdCallback();
 
     return(gXmlSecGCryptFunctions);
 }
@@ -304,6 +309,20 @@ xmlSecCryptoGetFunctions_gcrypt(void) {
  */
 int
 xmlSecGCryptInit (void)  {
+    /* Note: the full libgcrypt initialization (secure memory, etc.) is
+     * performed by xmlSecGCryptAppInit (src/gcrypt/app.c), which the
+     * application invokes through xmlSecCryptoAppInit before calling
+     * xmlSecInit. Applications that skip the app-init step rely on
+     * libgcrypt's self-initialization, which was added in libgcrypt 1.4.3;
+     * the version check below still makes sure that the linked libgcrypt is
+     * at least GCRYPT_MIN_VERSION (configure.ac defines GCRYPT_MIN_VERSION)
+     * and triggers the basic libgcrypt initialization. */
+    if(gcry_check_version(GCRYPT_MIN_VERSION) == NULL) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_CRYPTO_FAILED, NULL,
+                          "gcry_check_version failed; min_version=%s", GCRYPT_MIN_VERSION);
+        return(-1);
+    }
+
     /* Check loaded xmlsec library version */
     if(xmlSecCheckVersionExact() != 1) {
         xmlSecInternalError("xmlSecCheckVersionExact", NULL);
@@ -329,8 +348,9 @@ xmlSecGCryptShutdown(void) {
 }
 
 /**
- * @brief Adds GCrypt specific key data stores.
- * @details Adds GCrypt specific key data stores in keys manager.
+ * @brief Initializes the GCrypt specific parts of the keys manager.
+ * @details The GCrypt backend does not add any key data stores to the keys manager;
+ * this function only validates the keys manager.
  * @param mngr the pointer to keys manager.
  * @return 0 on success or a negative value otherwise.
  */
@@ -344,7 +364,7 @@ xmlSecGCryptKeysMngrInit(xmlSecKeysMngrPtr mngr) {
  * @brief Generates random bytes into @p buffer.
  * @details Generates @p size random bytes and puts result in @p buffer.
  * @param buffer the destination buffer.
- * @param size the numer of bytes to generate.
+ * @param size the number of bytes to generate.
  * @return 0 on success or a negative value otherwise.
  */
 int

@@ -109,7 +109,11 @@ xmlSecTransformIdsInit(void) {
     }
 
 #ifndef XMLSEC_NO_XSLT
-    xmlSecTransformXsltInitialize();
+    ret = xmlSecTransformXsltInitialize();
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecTransformXsltInitialize", NULL);
+        return(-1);
+    }
 #endif /* XMLSEC_NO_XSLT */
 
     return(0);
@@ -117,7 +121,7 @@ xmlSecTransformIdsInit(void) {
 
 /**
  * @brief Shuts down the transform klasses.
- * @details Shuts down the keys data klasses. This function is called from the
+ * @details Shuts down the transform klasses. This function is called from the
  * #xmlSecShutdown function and the application should not call it directly.
  */
 void
@@ -237,8 +241,7 @@ xmlSecTransformIdsRegisterDefault(void) {
  * @param type the expected URI type.
  * @param uri the uri for checking.
  *
- * @return 1 if @p uri matches @p type, 0 if not or a negative value
- * if an error occurs.
+ * @return 1 if @p uri matches @p type, 0 if not.
  */
 int
 xmlSecTransformUriTypeCheck(xmlSecTransformUriType type, const xmlChar* uri) {
@@ -289,7 +292,9 @@ xmlSecTransformCtxGetDefaultBinaryChunkSize(void) {
 void
 xmlSecTransformCtxSetDefaultBinaryChunkSize(xmlSecSize binaryChunkSize) {
     xmlSecAssert(binaryChunkSize > 0);
-    g_xmlSecTransformCtxDefaultBinaryChunkSize = binaryChunkSize;
+    if(binaryChunkSize > 0) {
+        g_xmlSecTransformCtxDefaultBinaryChunkSize = binaryChunkSize;
+    }
 }
 
 
@@ -465,7 +470,7 @@ xmlSecTransformCtxCreate(void) {
     xmlSecTransformCtxPtr ctx;
     int ret;
 
-    /* Allocate a new xmlSecTransform and fill the fields. */
+    /* Allocate a new xmlSecTransformCtx and fill the fields. */
     ctx = (xmlSecTransformCtxPtr)xmlMalloc(sizeof(xmlSecTransformCtx));
     if(ctx == NULL) {
         xmlSecMallocError(sizeof(xmlSecTransformCtx), NULL);
@@ -518,7 +523,9 @@ xmlSecTransformCtxInitialize(xmlSecTransformCtxPtr ctx) {
         return(-1);
     }
 
-    ctx->enabledUris = xmlSecTransformUriTypeAny;
+    /* Allow only empty and same-document URIs. Applications needing remote/local dereference
+    can explicitly opt in. */
+    ctx->enabledUris =  xmlSecTransformUriTypeEmpty | xmlSecTransformUriTypeSameDocument;
     ctx->binaryChunkSize = xmlSecTransformCtxGetDefaultBinaryChunkSize();
     ctx->maxDepth = xmlSecTransformCtxGetDefaultMaxDepth();
 
@@ -595,6 +602,7 @@ xmlSecTransformCtxCopyUserPref(xmlSecTransformCtxPtr dst, xmlSecTransformCtxPtr 
     dst->userData        = src->userData;
     dst->flags           = src->flags;
     dst->maxDepth        = src->maxDepth;
+    dst->binaryChunkSize = src->binaryChunkSize;
     dst->enabledUris     = src->enabledUris;
     dst->preExecCallback = src->preExecCallback;
 
@@ -642,7 +650,7 @@ xmlSecTransformCtxAppend(xmlSecTransformCtxPtr ctx, xmlSecTransformPtr transform
 
 /**
  * @brief Connects a transform to the beginning of the chain in @p ctx.
- * @details Connects the @p transform to the beggining of the chain of transforms in the @p ctx
+ * @details Connects the @p transform to the beginning of the chain of transforms in the @p ctx
  * (see #xmlSecTransformConnect function for details).
  * @param ctx the pointer to transforms chain processing context.
  * @param transform the pointer to new transform.
@@ -711,7 +719,7 @@ xmlSecTransformCtxCreateAndAppend(xmlSecTransformCtxPtr ctx, xmlSecTransformId i
 
 /**
  * @brief Creates a transform and prepends it to the chain in @p ctx.
- * @details Creates new transform and connects it to the end of the chain of
+ * @details Creates new transform and connects it to the beginning of the chain of
  * transforms in the @p ctx (see #xmlSecTransformConnect function for details).
  * @param ctx the pointer to transforms chain processing context.
  * @param id the new transform klass.
@@ -861,10 +869,12 @@ xmlSecTransformCtxNodesListRead(xmlSecTransformCtxPtr ctx, xmlNodePtr node, xmlS
  * (and its applications) modify this node-set to include the element plus
  * all descendants including namespaces and attributes -- but not comments.
  *
+ * Note: in case of failure, the transform context state is undefined until
+ * one of the #xmlSecTransformCtxDestroy or #xmlSecTransformCtxFinalize functions is called.
+ *
  * @param ctx the pointer to transforms chain processing context.
  * @param uri the URI.
- * @param hereNode the pointer to "here" node required by some
- *                      XML transforms (may be NULL).
+ * @param hereNode the pointer to "here" node required by some XML transforms (must not be NULL).
  *
  * @return 0 on success or a negative value otherwise.
  */
@@ -886,7 +896,7 @@ xmlSecTransformCtxSetUri(xmlSecTransformCtxPtr ctx, const xmlChar* uri, xmlNodeP
 
     /* check uri */
     if(xmlSecTransformUriTypeCheck(ctx->enabledUris, uri) != 1) {
-        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_KEY_DATA_SIZE, NULL, "uri=%s", xmlSecErrorsSafeString(uri));
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_URI_TYPE, NULL, "uri=%s", xmlSecErrorsSafeString(uri));
         goto done;
     }
 
@@ -898,7 +908,7 @@ xmlSecTransformCtxSetUri(xmlSecTransformCtxPtr ctx, const xmlChar* uri, xmlNodeP
 
     /* do we have barename or full xpointer? */
     xptr = xmlStrchr(uri, '#');
-    if(xptr == NULL){
+    if(xptr == NULL) {
         ctx->uri = xmlStrdup(uri);
         if(ctx->uri == NULL) {
             xmlSecStrdupError(uri, NULL);
@@ -931,7 +941,7 @@ xmlSecTransformCtxSetUri(xmlSecTransformCtxPtr ctx, const xmlChar* uri, xmlNodeP
         goto done;
     }
 
-    /* do we have barename or full xpointer? */
+    /* just to be sure check it's not null */
     xmlSecAssert2(xptr != NULL, -1);
     if((xmlStrncmp(xptr, BAD_CAST "#xpointer(", 10) == 0) || (xmlStrncmp(xptr, BAD_CAST "#xmlns(", 7) == 0)) {
         ++xptr;
@@ -942,11 +952,17 @@ xmlSecTransformCtxSetUri(xmlSecTransformCtxPtr ctx, const xmlChar* uri, xmlNodeP
         useVisa3DHack = 1;
     } else {
         xmlSecSize size;
-        int len;
+        int len, xptrLen, tmplLen;
 
-        /* we need to add "xpointer(id('..')) because otherwise we have
+        /* we need to add "xpointer(id('..'))" because otherwise we have
          * problems with numeric ("111" and so on) and other "strange" ids */
-        len = xmlStrlen(BAD_CAST XMLSEC_TRANSFORM_XPOINTER_TMPL) + xmlStrlen(xptr) + 2;
+        tmplLen = xmlStrlen(BAD_CAST XMLSEC_TRANSFORM_XPOINTER_TMPL);
+        xptrLen = xmlStrlen(xptr);
+        if(xptrLen > (INT_MAX - tmplLen - 1)) {
+            xmlSecInvalidSizeError("size", (xmlSecSize)xptrLen, (xmlSecSize)(INT_MAX - tmplLen - 1), NULL);
+            goto done;
+        }
+        len = tmplLen + xptrLen + 1;
         XMLSEC_SAFE_CAST_INT_TO_SIZE(len, size, return(-1), NULL);
         buf = (xmlChar*)xmlMalloc(size * sizeof(xmlChar));
         if(buf == NULL) {
@@ -965,7 +981,7 @@ xmlSecTransformCtxSetUri(xmlSecTransformCtxPtr ctx, const xmlChar* uri, xmlNodeP
     if(useVisa3DHack == 0) {
         xmlSecTransformPtr transform;
 
-        /* we need to create XPonter transform to execute expr */
+        /* we need to create XPointer transform to execute expr */
         transform = xmlSecTransformCtxCreateAndPrepend(ctx, xmlSecTransformXPointerId);
         if(!xmlSecTransformIsValid(transform)) {
             xmlSecInternalError("xmlSecTransformCtxCreateAndPrepend(xmlSecTransformXPointerId)", NULL);
@@ -976,7 +992,6 @@ xmlSecTransformCtxSetUri(xmlSecTransformCtxPtr ctx, const xmlChar* uri, xmlNodeP
         if(ret < 0) {
             xmlSecInternalError("xmlSecTransformXPointerSetExpr", xmlSecTransformGetName(transform));
             goto done;
-
         }
     } else {
         /* Visa3D protocol doesn't follow XML/XPointer/XMLDSig specs
@@ -1106,7 +1121,7 @@ xmlSecTransformCtxBinaryExecute(xmlSecTransformCtxPtr ctx,
     ret = xmlSecTransformPushBin(ctx->first, data, dataSize, 1, ctx);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecTransformPushBin", NULL,
-                             "dataSize=" XMLSEC_SIZE_FMT,  dataSize);
+                              "dataSize=" XMLSEC_SIZE_FMT, dataSize);
         return(-1);
     }
 
@@ -1116,7 +1131,7 @@ xmlSecTransformCtxBinaryExecute(xmlSecTransformCtxPtr ctx,
 
 /**
  * @brief Processes binary data from URI using transforms chain in @p ctx.
- * @details Process binary data from the URI using transforms chain in @p ctx.
+ * @details Process binary data from the URI using the transforms chain in @p ctx.
  * @param ctx the pointer to transforms chain processing context.
  * @param uri the URI.
  *
@@ -1142,8 +1157,7 @@ xmlSecTransformCtxUriExecute(xmlSecTransformCtxPtr ctx, const xmlChar* uri) {
 
     ret = xmlSecTransformInputURIOpen(uriTransform, uri);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecTransformInputURIOpen", NULL,
-                            "uri=%s", xmlSecErrorsSafeString(uri));
+        xmlSecInternalError2("xmlSecTransformInputURIOpen", NULL, "uri=%s", xmlSecErrorsSafeString(uri));
         return(-1);
     }
 
@@ -1155,7 +1169,7 @@ xmlSecTransformCtxUriExecute(xmlSecTransformCtxPtr ctx, const xmlChar* uri) {
     }
 
     /* Now we have a choice: we either can push from first transform or pop
-     * from last. Our C14N transforms prefers push, so push data!
+     * from last. Our C14N transforms prefer push, so push data!
      */
     ret = xmlSecTransformPump(uriTransform, uriTransform->next, ctx);
     if(ret < 0) {
@@ -1179,7 +1193,7 @@ xmlSecTransformCtxUriExecute(xmlSecTransformCtxPtr ctx, const xmlChar* uri) {
 
 /**
  * @brief Processes nodes using transforms chain in @p ctx.
- * @details Process @p nodes using transforms in the transforms chain in @p ctx.
+ * @details Process @p nodes using the transforms chain in @p ctx.
  * @param ctx the pointer to transforms chain processing context.
  * @param nodes the input node set.
  *
@@ -1202,7 +1216,7 @@ xmlSecTransformCtxXmlExecute(xmlSecTransformCtxPtr ctx, xmlSecNodeSetPtr nodes) 
         return(-1);
     }
 
-    /* it's better to do push than pop because all XML transform
+    /* it's better to do push than pop because all XML transforms
      * just don't care and c14n likes push more than pop */
     ret = xmlSecTransformPushXml(ctx->first, nodes, ctx);
     if(ret < 0) {
@@ -1213,6 +1227,23 @@ xmlSecTransformCtxXmlExecute(xmlSecTransformCtxPtr ctx, xmlSecNodeSetPtr nodes) 
 
     ctx->status = xmlSecTransformStatusFinished;
     return(0);
+}
+
+void
+xmlSecTransformCtxClearNodeRefs(xmlSecTransformCtxPtr ctx, xmlSecNodeSetPtr nodes) {
+    xmlSecTransformPtr transform;
+
+    xmlSecAssert(ctx != NULL);
+    xmlSecAssert(nodes != NULL);
+
+    for(transform = ctx->first; transform != NULL; transform = transform->next) {
+        if(transform->inNodes == nodes) {
+            transform->inNodes = NULL;
+        }
+        if(transform->outNodes == nodes) {
+            transform->outNodes = NULL;
+        }
+    }
 }
 
 /**
@@ -1234,8 +1265,11 @@ xmlSecTransformCtxExecute(xmlSecTransformCtxPtr ctx, xmlDocPtr doc) {
     if((ctx->uri == NULL) || (xmlSecStrlen(ctx->uri) == 0)) {
         xmlSecNodeSetPtr nodes;
 
-        if((ctx->xptrExpr != NULL) && (xmlSecStrlen(ctx->xptrExpr) > 0)){
-            /* our xpointer transform takes care of providing correct nodes set */
+        if((ctx->xptrExpr != NULL) && (xmlSecStrlen(ctx->xptrExpr) > 0)) {
+            /* we create the whole-tree node set here; in the general case the
+             * xpointer transform prepended to the chain takes care of providing
+             * the correct node set, while in the "#xpointer(/)" case no xpointer
+             * transform is created and the whole tree is the correct input */
             nodes = xmlSecNodeSetCreate(doc, NULL, xmlSecNodeSetNormal);
             if(nodes == NULL) {
                 xmlSecInternalError("xmlSecNodeSetCreate", NULL);
@@ -1253,10 +1287,12 @@ xmlSecTransformCtxExecute(xmlSecTransformCtxPtr ctx, xmlDocPtr doc) {
         ret = xmlSecTransformCtxXmlExecute(ctx, nodes);
         if(ret < 0) {
             xmlSecInternalError("xmlSecTransformCtxXmlExecute", NULL);
+            xmlSecTransformCtxClearNodeRefs(ctx, nodes);
             xmlSecNodeSetDestroy(nodes);
             return(-1);
         }
-        /* TODO: don't destroy nodes here */
+
+        xmlSecTransformCtxClearNodeRefs(ctx, nodes);
         xmlSecNodeSetDestroy(nodes);
     } else {
         ret = xmlSecTransformCtxUriExecute(ctx, ctx->uri);
@@ -1320,7 +1356,7 @@ xmlSecTransformCtxDebugXmlDump(xmlSecTransformCtxPtr ctx, FILE* output) {
         XMLSEC_ENUM_CAST(ctx->status));
 
     fprintf(output, "<Flags>%08x</Flags>\n", ctx->flags);
-    fprintf(output, "<maxDepth>%u</maxDepth>\n", ctx->maxDepth);
+    fprintf(output, "<MaxDepth>%u</MaxDepth>\n", ctx->maxDepth);
     if(xmlSecPtrListGetSize(&(ctx->enabledTransforms)) > 0) {
         fprintf(output, "<EnabledTransforms>\n");
         xmlSecTransformIdListDebugXmlDump(&(ctx->enabledTransforms), output);
@@ -1402,12 +1438,24 @@ xmlSecTransformCreate(xmlSecTransformId id) {
         return(NULL);
     }
 
+    if(((transform->id->usage & xmlSecTransformUsageKeyDerivationMethod) != 0) ||
+       ((transform->id->usage & xmlSecTransformUsageAgreementMethod) != 0) ||
+       ((transform->id->usage & xmlSecTransformUsageEncapsulationMechanism) != 0)
+    ) {
+        /* the input (eg the shared secret fed into a KDF) and the output
+         * (the derived key) are both sensitive */
+        xmlSecBufferMakeSecure(&(transform->inBuf));
+        xmlSecBufferMakeSecure(&(transform->outBuf));
+    }
+
     return(transform);
 }
 
 /**
  * @brief Destroys a transform object.
  * @details Destroys transform created with #xmlSecTransformCreate function.
+ * If the transform is part of a transforms chain context, then
+ * the caller is responsible for updating context pointers.
  * @param transform the pointer to transform.
  */
 void
@@ -1536,26 +1584,48 @@ xmlSecTransformPump(xmlSecTransformPtr left, xmlSecTransformPtr right, xmlSecTra
     leftType = xmlSecTransformGetDataType(left, xmlSecTransformModePop, transformCtx);
     rightType = xmlSecTransformGetDataType(right, xmlSecTransformModePush, transformCtx);
 
-    if(((leftType & xmlSecTransformDataTypeXml) != 0) &&
-       ((rightType & xmlSecTransformDataTypeXml) != 0)) {
-
+    if(((leftType & xmlSecTransformDataTypeXml) != 0) && ((rightType & xmlSecTransformDataTypeXml) != 0)) {
        xmlSecNodeSetPtr nodes = NULL;
 
-       ret = xmlSecTransformPopXml(left, &nodes, transformCtx);
-       if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformPopXml",
-                                xmlSecTransformGetName(left));
-            return(-1);
-       }
+        /* the node set may either still be referenced by left->outNodes
+         * (the default popXml keeps ownership with left) or the popXml
+         * method may transfer its ownership to us (e.g. the xmlParser
+         * transform); in the latter case we must release the nodes on
+         * error */
+        ret = xmlSecTransformPopXml(left, &nodes, transformCtx);
+        if(ret < 0) {
+             xmlSecInternalError("xmlSecTransformPopXml", xmlSecTransformGetName(left));
+             return(-1);
+        }
+        if(nodes == NULL) {
+             xmlSecInternalError2("xmlSecTransformPopXml", NULL,
+                                 "left transform \"%s\" returned no nodes",
+                                 xmlSecErrorsSafeString(xmlSecTransformGetName(left)));
+             return(-1);
+        }
 
-       ret = xmlSecTransformPushXml(right, nodes, transformCtx);
-       if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformPushXml",
-                                xmlSecTransformGetName(right));
+        ret = xmlSecTransformPushXml(right, nodes, transformCtx);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecTransformPushXml", xmlSecTransformGetName(right));
+            /* if left still owns the nodes (the default popXml keeps
+             * left->outNodes set), we must not destroy them; otherwise the
+             * ownership was transferred to us (e.g. by the xmlParser transform),
+             * so clear all references to the nodes and destroy them */
+            if(nodes != left->outNodes) {
+                xmlSecTransformCtxClearNodeRefs(transformCtx, nodes);
+                xmlSecNodeSetDestroy(nodes);
+            }
             return(-1);
-       }
-    }  else if(((leftType & xmlSecTransformDataTypeBin) != 0) &&
-               ((rightType & xmlSecTransformDataTypeBin) != 0)) {
+        }
+        /* if left still owns the nodes (the default popXml keeps
+         * left->outNodes set), we must not destroy them; otherwise the
+         * ownership was transferred to us (e.g. by the xmlParser transform),
+         * so clear all references to the nodes and destroy them */
+        if(nodes != left->outNodes) {
+            xmlSecTransformCtxClearNodeRefs(transformCtx, nodes);
+            xmlSecNodeSetDestroy(nodes);
+        }
+    }  else if(((leftType & xmlSecTransformDataTypeBin) != 0) && ((rightType & xmlSecTransformDataTypeBin) != 0)) {
         xmlSecByte* buf;
         int final = 0;
 
@@ -1584,7 +1654,7 @@ xmlSecTransformPump(xmlSecTransformPtr left, xmlSecTransformPtr right, xmlSecTra
 
         xmlFree(buf);
     } else {
-        xmlSecInvalidTransfromError2(left,
+        xmlSecInvalidTransformError2(left,
                     "transforms input/output data formats do not match, right transform=\"%s\"",
                     xmlSecErrorsSafeString(xmlSecTransformGetName(right)));
         return(-1);
@@ -1795,7 +1865,7 @@ xmlSecTransformPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr nodes,
  * @details Pops data from previous transform in the chain, processes the data and
  * returns result in @p nodes.
  * @param transform the pointer to transform object.
- * @param nodes the pointer to store popinter to result nodes.
+ * @param nodes the pointer to store pointer to result nodes.
  * @param transformCtx the pointer to transform context object.
  *
  * @return 0 on success or a negative value if an error occurs.
@@ -1855,7 +1925,7 @@ xmlSecTransformDebugXmlDump(xmlSecTransformPtr transform, FILE* output) {
     xmlSecAssert(output != NULL);
 
     fprintf(output, "<Transform name=\"");
-    xmlSecPrintXmlString(output,transform->id->name);
+    xmlSecPrintXmlString(output, transform->id->name);
     fprintf(output, "\" href=\"");
     xmlSecPrintXmlString(output, transform->id->href);
     fprintf(output, "\" />\n");
@@ -1906,7 +1976,7 @@ xmlSecTransformConnect(xmlSecTransformPtr left, xmlSecTransformPtr right,
     leftType = xmlSecTransformGetDataType(left, xmlSecTransformModePop, transformCtx);
     rightType = xmlSecTransformGetDataType(right, xmlSecTransformModePush, transformCtx);
 
-    /* happy case first: nothing need to be done */
+    /* happy case first: nothing needs to be done */
     if((((leftType & xmlSecTransformDataTypeBin) != 0) &&
         ((rightType & xmlSecTransformDataTypeBin) != 0)) ||
        (((leftType & xmlSecTransformDataTypeXml) != 0) &&
@@ -1932,7 +2002,7 @@ xmlSecTransformConnect(xmlSecTransformPtr left, xmlSecTransformPtr right,
             middleId = xmlSecTransformInclC14NId;
         }
     } else {
-        xmlSecInvalidTransfromError2(left,
+        xmlSecInvalidTransformError2(left,
                     "transforms types do not match, right transform=\"%s\"",
                     xmlSecErrorsSafeString(xmlSecTransformGetName(right)));
         return(-1);
@@ -1954,6 +2024,8 @@ xmlSecTransformConnect(xmlSecTransformPtr left, xmlSecTransformPtr right,
 
 /**
  * @brief Removes @p transform from the chain.
+ * @details If the transform is part of a transforms chain context, then
+ * the caller is responsible for updating context pointers.
  * @param transform the pointer to xmlSecTransform structure.
  */
 void
@@ -2023,7 +2095,12 @@ xmlSecTransformDefaultGetDataType(xmlSecTransformPtr transform, xmlSecTransformM
 /**
  * @brief Processes binary data via execute method and pushes results.
  * @details Process binary @p data by calling transform's execute method and pushes
- * results to next transform.
+ * results to next transform. When @p transform is the last in the chain (i.e. its
+ * next transform is NULL), the produced output is consumed (removed from the
+ * transform's output buffer) instead of being pushed; this is required for the
+ * processing loop to terminate. A transform that uses this method as the last one
+ * in a chain must therefore store its results elsewhere (e.g. in a dedicated
+ * buffer, as the membuf transform does).
  * @param transform the pointer to transform object.
  * @param data the input binary data,
  * @param dataSize the input data size.
@@ -2102,7 +2179,7 @@ xmlSecTransformDefaultPushBin(xmlSecTransformPtr transform, const xmlSecByte* da
         }
 
         /* remove data anyway */
-        if(outSize > 0){
+        if(outSize > 0) {
             ret = xmlSecBufferRemoveHead(&(transform->outBuf), outSize);
             if(ret < 0) {
                 xmlSecInternalError2("xmlSecBufferRemoveHead", xmlSecTransformGetName(transform),
@@ -2149,6 +2226,12 @@ xmlSecTransformDefaultPopBin(xmlSecTransformPtr transform, xmlSecByte* data,
             inSize = xmlSecBufferGetSize(&(transform->inBuf));
             chunkSize = transformCtx->binaryChunkSize;
 
+            /* make sure (inSize + chunkSize) does not overflow */
+            if(inSize > (XMLSEC_SIZE_MAX - chunkSize)) {
+                xmlSecInvalidSizeMoreThanError("inSize", inSize, (XMLSEC_SIZE_MAX - chunkSize), NULL);
+                return(-1);
+            }
+
             /* ensure that we have space for at least one data chunk */
             ret = xmlSecBufferSetMaxSize(&(transform->inBuf), inSize + chunkSize);
             if(ret < 0) {
@@ -2174,7 +2257,7 @@ xmlSecTransformDefaultPopBin(xmlSecTransformPtr transform, xmlSecByte* data,
                         "size=" XMLSEC_SIZE_FMT, (inSize + chunkSize));
                     return(-1);
                 }
-                final = 0; /* the previous transform returned some data..*/
+                final = 0; /* the previous transform returned some data */
             } else {
                 final = 1; /* no data returned from previous transform, we are done */
             }
@@ -2249,7 +2332,7 @@ xmlSecTransformDefaultPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr nod
         return(-1);
     }
 
-    /* push result to the next transform (if exist) */
+    /* push result to the next transform (if exists) */
     if(transform->next != NULL) {
         ret = xmlSecTransformPushXml(transform->next, transform->outNodes, transformCtx);
         if(ret < 0) {
@@ -2266,7 +2349,7 @@ xmlSecTransformDefaultPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr nod
  * @details Pops data from previous transform in the chain, processes the data
  * by calling transform's execute method and returns result in @p nodes.
  * @param transform the pointer to transform object.
- * @param nodes the pointer to store popinter to result nodes.
+ * @param nodes the pointer to store pointer to result nodes.
  * @param transformCtx the pointer to transform context object.
  *
  * @return 0 on success or a negative value if an error occurs.
@@ -2281,7 +2364,7 @@ xmlSecTransformDefaultPopXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr* nod
     xmlSecAssert2(transform->outNodes == NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
 
-    /* pop result from the prev transform (if exist) */
+    /* pop result from the prev transform (if exists) */
     if(transform->prev != NULL) {
         ret = xmlSecTransformPopXml(transform->prev, &(transform->inNodes), transformCtx);
         if(ret < 0) {
@@ -2331,11 +2414,11 @@ xmlSecTransformIdListGetKlass(void) {
 }
 
 /**
- * @brief Lookups @p dataId in @p list.
+ * @brief Lookups @p transformId in @p list.
  * @param list the pointer to transform ids list.
  * @param transformId the transform klass.
  *
- * @return 1 if @p dataId is found in the @p list, 0 if not and a negative
+ * @return 1 if @p transformId is found in the @p list, 0 if not and a negative
  * value if an error occurs.
  */
 int
@@ -2356,12 +2439,12 @@ xmlSecTransformIdListFind(xmlSecPtrListPtr list, xmlSecTransformId transformId) 
 
 /**
  * @brief Looks up a transform klass by href and usage in the list.
- * @details Lookups data klass in the list with given @p href and @p usage in @p list.
+ * @details Looks up a transform klass in the list with given @p href and @p usage in @p list.
  * @param list the pointer to transform ids list.
  * @param href the desired transform klass href.
  * @param usage the desired transform usage.
  *
- * @return transform klass is found and NULL otherwise.
+ * @return the transform klass if found or xmlSecTransformIdUnknown otherwise.
  */
 xmlSecTransformId
 xmlSecTransformIdListFindByHref(xmlSecPtrListPtr list, const xmlChar* href,
@@ -2387,12 +2470,12 @@ xmlSecTransformIdListFindByHref(xmlSecPtrListPtr list, const xmlChar* href,
 
 /**
  * @brief Looks up a transform klass by name and usage in the list.
- * @details Lookups data klass in the list with given @p name and @p usage in @p list.
+ * @details Looks up a transform klass in the list with given @p name and @p usage in @p list.
  * @param list the pointer to transform ids list.
  * @param name the desired transform klass name.
  * @param usage the desired transform usage.
  *
- * @return transform klass is found and NULL otherwise.
+ * @return the transform klass if found or xmlSecTransformIdUnknown otherwise.
  */
 xmlSecTransformId
 xmlSecTransformIdListFindByName(xmlSecPtrListPtr list, const xmlChar* name,
@@ -2419,7 +2502,7 @@ xmlSecTransformIdListFindByName(xmlSecPtrListPtr list, const xmlChar* name,
 
 /**
  * @brief Prints transform ids list debug information to @p output.
- * @details Prints binary transform debug information to @p output.
+ * @details Prints transform ids list debug information to @p output.
  * @param list the pointer to transform ids list.
  * @param output the pointer to output FILE.
  */
@@ -2448,7 +2531,7 @@ xmlSecTransformIdListDebugDump(xmlSecPtrListPtr list, FILE* output) {
 
 /**
  * @brief Prints transform ids list debug information to @p output in XML format.
- * @details Prints binary transform debug information to @p output in XML format.
+ * @details Prints transform ids list debug information to @p output in XML format.
  * @param list the pointer to transform ids list.
  * @param output the pointer to output FILE.
  */
@@ -2525,7 +2608,7 @@ xmlSecTransformCreateOutputBuffer(xmlSecTransformPtr transform, xmlSecTransformC
     /* check that we have binary push method for this transform */
     type = xmlSecTransformDefaultGetDataType(transform, xmlSecTransformModePush, transformCtx);
     if((type & xmlSecTransformDataTypeBin) == 0) {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "push binary data not supported, type=\"" XMLSEC_ENUM_FMT "\"",
             XMLSEC_ENUM_CAST(type));
         return(NULL);
@@ -2571,7 +2654,7 @@ xmlSecTransformCreateInputBuffer(xmlSecTransformPtr transform, xmlSecTransformCt
     /* check that we have binary pop method for this transform */
     type = xmlSecTransformDefaultGetDataType(transform, xmlSecTransformModePop, transformCtx);
     if((type & xmlSecTransformDataTypeBin) == 0) {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "pop binary data not supported, type=\"" XMLSEC_ENUM_FMT "\"",
             XMLSEC_ENUM_CAST(type));
         return(NULL);
@@ -2687,8 +2770,8 @@ xmlSecTransformIOBufferClose(xmlSecTransformIOBufferPtr buffer) {
     if(buffer->mode == xmlSecTransformIOBufferModeWrite) {
         ret = xmlSecTransformPushBin(buffer->transform, NULL, 0, 1, buffer->transformCtx);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformPushBin",
-                                xmlSecTransformGetName(buffer->transform));
+            xmlSecInternalError("xmlSecTransformPushBin", xmlSecTransformGetName(buffer->transform));
+            xmlSecTransformIOBufferDestroy(buffer);
             return(-1);
         }
     }

@@ -12,8 +12,6 @@
 #include "globals.h"
 
 #include <stdint.h>
-#include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
 
 #include <pk11pub.h>
@@ -97,7 +95,8 @@ static int      xmlSecNssConcatKdfNodeRead                (xmlSecTransformPtr tr
                                                            xmlSecTransformCtxPtr transformCtx);
 static int      xmlSecNssConcatKdfGenerateKey             (xmlSecNssKdfCtxPtr ctx,
                                                            xmlSecSize outLen,
-                                                           xmlSecBufferPtr out);
+                                                           xmlSecBufferPtr out,
+                                                           const xmlChar* transformName);
 #endif /* XMLSEC_NO_CONCATKDF */
 
 #ifndef XMLSEC_NO_PBKDF2
@@ -114,7 +113,8 @@ static int      xmlSecNssHkdfNodeRead                     (xmlSecTransformPtr tr
                                                            xmlSecTransformCtxPtr transformCtx);
 static int      xmlSecNssHkdfGenerateKey                  (xmlSecNssKdfCtxPtr ctx,
                                                            xmlSecSize outLen,
-                                                           xmlSecBufferPtr out);
+                                                           xmlSecBufferPtr out,
+                                                           const xmlChar* transformName);
 #endif /* XMLSEC_NO_HKDF */
 
 static int
@@ -180,7 +180,7 @@ xmlSecNssKdfInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_HKDF */
 
     {
-        xmlSecInvalidTransfromError(transform);
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -190,6 +190,7 @@ xmlSecNssKdfInitialize(xmlSecTransformPtr transform) {
         xmlSecNssKdfFinalize(transform);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(ctx->key));
 
     if(0) {
 #ifndef XMLSEC_NO_CONCATKDF
@@ -200,6 +201,8 @@ xmlSecNssKdfInitialize(xmlSecTransformPtr transform) {
             xmlSecNssKdfFinalize(transform);
             return(-1);
         }
+        xmlSecBufferMakeSecure(&(ctx->u.concatKdf.fixedInfo));
+
         ret = xmlSecTransformConcatKdfParamsInitialize(&(ctx->u.concatKdf.params));
         if(ret < 0) {
             xmlSecInternalError("xmlSecTransformConcatKdfParamsInitialize", NULL);
@@ -349,7 +352,7 @@ xmlSecNssConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecNssTransformConcatKdfId), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKdfCtxSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecNssKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -389,7 +392,8 @@ xmlSecNssConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 }
 
 static int
-xmlSecNssConcatKdfGenerateKey(xmlSecNssKdfCtxPtr ctx, xmlSecSize outLen, xmlSecBufferPtr out) {
+xmlSecNssConcatKdfGenerateKey(xmlSecNssKdfCtxPtr ctx, xmlSecSize outLen, xmlSecBufferPtr out,
+    const xmlChar* transformName) {
     xmlSecByte* keyData;
     xmlSecSize keySize;
     xmlSecByte* fixedInfoData;
@@ -397,13 +401,16 @@ xmlSecNssConcatKdfGenerateKey(xmlSecNssKdfCtxPtr ctx, xmlSecSize outLen, xmlSecB
     xmlSecByte* outData;
     SECOidData* oidData;
     unsigned int hashLen;
+    unsigned int keyLen;
     xmlSecSize pos;
     xmlSecByte hashBuf[XMLSEC_NSS_KDF_MAX_HASH_SIZE];
     xmlSecByte counter[4];
     uint32_t counterVal;
-    PK11Context* hashCtx;
+    xmlSecSize toCopy, hashSize;
+    PK11Context* hashCtx = NULL;
     SECStatus rv;
     int ret;
+    int res = -1;
 
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->kdfType == xmlSecNssKdfType_ConcatKdf, -1);
@@ -414,7 +421,7 @@ xmlSecNssConcatKdfGenerateKey(xmlSecNssKdfCtxPtr ctx, xmlSecSize outLen, xmlSecB
     keyData = xmlSecBufferGetData(&(ctx->key));
     keySize = xmlSecBufferGetSize(&(ctx->key));
     if((keyData == NULL) || (keySize == 0)) {
-        xmlSecInvalidZeroKeyDataSizeError(NULL);
+        xmlSecInvalidZeroKeyDataSizeError(transformName);
         return(-1);
     }
 
@@ -436,96 +443,91 @@ xmlSecNssConcatKdfGenerateKey(xmlSecNssKdfCtxPtr ctx, xmlSecSize outLen, xmlSecB
     outData = xmlSecBufferGetData(out);
     xmlSecAssert2(outData != NULL, -1);
 
+    /* one digest context is reused for all counter blocks: PK11_DigestBegin
+     * starts a fresh operation on each block, since PK11_DigestFinal clears
+     * the previous one (Begin after Final is an explicit NSS-supported pattern) */
+    hashCtx = PK11_CreateDigestContext(oidData->offset);
+    if(hashCtx == NULL) {
+        xmlSecNssError("PK11_CreateDigestContext", NULL);
+        goto done;
+    }
+
     pos = 0;
     counterVal = 1;
     while(pos < outLen) {
+        /* detect counter wrap: counters start at 1 and must not wrap (NIST SP 800-56A) */
+        if(counterVal == 0) {
+            xmlSecInternalError("ConcatKDF counter overflow", NULL);
+            goto done;
+        }
+
         counter[0] = (xmlSecByte)((counterVal >> 24) & 0xFF);
         counter[1] = (xmlSecByte)((counterVal >> 16) & 0xFF);
         counter[2] = (xmlSecByte)((counterVal >> 8) & 0xFF);
         counter[3] = (xmlSecByte)(counterVal & 0xFF);
 
-        hashCtx = PK11_CreateDigestContext(oidData->offset);
-        if(hashCtx == NULL) {
-            xmlSecNssError("PK11_CreateDigestContext", NULL);
-            return(-1);
-        }
-
         rv = PK11_DigestBegin(hashCtx);
         if(rv != SECSuccess) {
             xmlSecNssError("PK11_DigestBegin", NULL);
-            PK11_DestroyContext(hashCtx, PR_TRUE);
-            return(-1);
+            goto done;
         }
 
         rv = PK11_DigestOp(hashCtx, counter, 4);
         if(rv != SECSuccess) {
             xmlSecNssError("PK11_DigestOp(counter)", NULL);
-            PK11_DestroyContext(hashCtx, PR_TRUE);
-            return(-1);
+            goto done;
         }
 
-        XMLSEC_SAFE_CAST_SIZE_TO_UINT(keySize, hashLen,
-            PK11_DestroyContext(hashCtx, PR_TRUE); return(-1), NULL);
-        rv = PK11_DigestOp(hashCtx, keyData, hashLen);
+        XMLSEC_SAFE_CAST_SIZE_TO_UINT(keySize, keyLen, goto done, NULL);
+        rv = PK11_DigestOp(hashCtx, keyData, keyLen);
         if(rv != SECSuccess) {
             xmlSecNssError("PK11_DigestOp(Z)", NULL);
-            PK11_DestroyContext(hashCtx, PR_TRUE);
-            return(-1);
+            goto done;
         }
 
         if((fixedInfoData != NULL) && (fixedInfoSize > 0)) {
             unsigned int fixedInfoLen;
 
-            XMLSEC_SAFE_CAST_SIZE_TO_UINT(fixedInfoSize, fixedInfoLen,
-                PK11_DestroyContext(hashCtx, PR_TRUE); return(-1), NULL);
+            XMLSEC_SAFE_CAST_SIZE_TO_UINT(fixedInfoSize, fixedInfoLen, goto done, NULL);
             rv = PK11_DigestOp(hashCtx, fixedInfoData, fixedInfoLen);
             if(rv != SECSuccess) {
                 xmlSecNssError("PK11_DigestOp(OtherInfo)", NULL);
-                PK11_DestroyContext(hashCtx, PR_TRUE);
-                return(-1);
+                goto done;
             }
         }
 
         hashLen = XMLSEC_NSS_KDF_MAX_HASH_SIZE;
         rv = PK11_DigestFinal(hashCtx, hashBuf, &hashLen, XMLSEC_NSS_KDF_MAX_HASH_SIZE);
-        PK11_DestroyContext(hashCtx, PR_TRUE);
         if(rv != SECSuccess) {
             xmlSecNssError("PK11_DigestFinal", NULL);
-            return(-1);
+            goto done;
         }
+        XMLSEC_SAFE_CAST_UINT_TO_SIZE(hashLen, hashSize, goto done, NULL);
 
-        {
-            xmlSecSize toCopy;
-
-            toCopy = outLen - pos;
-            if(toCopy > (xmlSecSize)hashLen) {
-                toCopy = (xmlSecSize)hashLen;
-            }
-            memcpy(outData + pos, hashBuf, toCopy);
-            pos += toCopy;
+        toCopy = outLen - pos;
+        if(toCopy > hashSize) {
+            toCopy = hashSize;
         }
-
+        memcpy(outData + pos, hashBuf, toCopy);
+        pos += toCopy;
         counterVal++;
     }
 
-    memset(hashBuf, 0, sizeof(hashBuf));
-    return(0);
+    /* success */
+    res = 0;
+
+done:
+    if(hashCtx != NULL) {
+        PK11_DestroyContext(hashCtx, PR_TRUE);
+    }
+    xmlSecMemCleanse(hashBuf, sizeof(hashBuf));
+    return(res);
 }
 #endif /* XMLSEC_NO_CONCATKDF */
 
 #ifndef XMLSEC_NO_PBKDF2
 static SECOidTag
 xmlSecNssPbkdf2GetMacFromHref(const xmlChar* href) {
-    if(href == NULL) {
-#ifndef XMLSEC_NO_SHA256
-        return(SEC_OID_HMAC_SHA256);
-#else  /* XMLSEC_NO_SHA256 */
-        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
-            "SHA256 is disabled; href=%s", xmlSecErrorsSafeString(href));
-        return(SEC_OID_UNKNOWN);
-#endif /* XMLSEC_NO_SHA256 */
-    } else
-
 #ifndef XMLSEC_NO_SHA1
     if(xmlStrcmp(href, xmlSecHrefHmacSha1) == 0) {
         return(SEC_OID_HMAC_SHA1);
@@ -573,7 +575,7 @@ xmlSecNssPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecNssTransformPbkdf2Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKdfCtxSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecNssKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -746,7 +748,6 @@ xmlSecNssHkdfGetHashMechFromHref(const xmlChar* href) {
     } else
 #endif /* XMLSEC_NO_SHA512 */
 
-
     {
         xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
             "href=%s", xmlSecErrorsSafeString(href));
@@ -764,14 +765,14 @@ xmlSecNssHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecNssTransformHkdfId), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKdfCtxSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecNssKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->kdfType == xmlSecNssKdfType_Hkdf, -1);
 
     cur = xmlSecGetNextElementNode(node->children);
-    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfParams, xmlSecXmldsig2021MoreNs))) {
+    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfParams, xmlSecDSig2021MoreNs))) {
         xmlSecInvalidNodeError(cur, xmlSecNodeHkdfParams, NULL);
         return(-1);
     }
@@ -818,7 +819,8 @@ xmlSecNssHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 }
 
 static int
-xmlSecNssHkdfGenerateKey(xmlSecNssKdfCtxPtr ctx, xmlSecSize outLen, xmlSecBufferPtr out) {
+xmlSecNssHkdfGenerateKey(xmlSecNssKdfCtxPtr ctx, xmlSecSize outLen, xmlSecBufferPtr out,
+    const xmlChar* transformName) {
     SECItem ikmItem = { siBuffer, NULL, 0 };
     SECItem paramsItem = { siBuffer, NULL, 0 };
     CK_HKDF_PARAMS params;
@@ -847,7 +849,7 @@ xmlSecNssHkdfGenerateKey(xmlSecNssKdfCtxPtr ctx, xmlSecSize outLen, xmlSecBuffer
     keyData = xmlSecBufferGetData(&(ctx->key));
     keySize = xmlSecBufferGetSize(&(ctx->key));
     if((keyData == NULL) || (keySize == 0)) {
-        xmlSecInvalidZeroKeyDataSizeError(NULL);
+        xmlSecInvalidZeroKeyDataSizeError(transformName);
         return(-1);
     }
 
@@ -892,7 +894,7 @@ xmlSecNssHkdfGenerateKey(xmlSecNssKdfCtxPtr ctx, xmlSecSize outLen, xmlSecBuffer
         goto done;
     }
 
-    ikm = PK11_ImportDataKey(slot, CKM_HKDF_DERIVE, PK11_OriginUnwrap, CKA_DERIVE, &ikmItem, NULL);
+    ikm = PK11_ImportDataKey(slot, CKM_HKDF_DATA, PK11_OriginUnwrap, CKA_DERIVE, &ikmItem, NULL);
     if(ikm == NULL) {
         xmlSecNssError("PK11_ImportDataKey", NULL);
         goto done;
@@ -962,8 +964,12 @@ xmlSecNssKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKdfCtxSize), -1);
     xmlSecAssert2(transformCtx != NULL, -1);
 
+    /* the KDF derives a key from the keying material only: it never consumes
+     * transform input; data pushed into the transform is a caller error and
+     * must not be silently dropped */
     in = &(transform->inBuf);
     out = &(transform->outBuf);
+    xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
 
     ctx = xmlSecNssKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -985,7 +991,8 @@ xmlSecNssKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
         if(0) {
 #ifndef XMLSEC_NO_CONCATKDF
         } else if(ctx->kdfType == xmlSecNssKdfType_ConcatKdf) {
-            ret = xmlSecNssConcatKdfGenerateKey(ctx, transform->expectedOutputSize, out);
+            ret = xmlSecNssConcatKdfGenerateKey(ctx, transform->expectedOutputSize, out,
+                xmlSecTransformGetName(transform));
             if(ret < 0) {
                 xmlSecInternalError("xmlSecNssConcatKdfGenerateKey", xmlSecTransformGetName(transform));
                 return(-1);
@@ -1021,7 +1028,8 @@ xmlSecNssKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
             }
             ctx->u.hkdf.params.keyLength = transform->expectedOutputSize;
 
-            ret = xmlSecNssHkdfGenerateKey(ctx, transform->expectedOutputSize, out);
+            ret = xmlSecNssHkdfGenerateKey(ctx, transform->expectedOutputSize, out,
+                xmlSecTransformGetName(transform));
             if(ret < 0) {
                 xmlSecInternalError("xmlSecNssHkdfGenerateKey", xmlSecTransformGetName(transform));
                 return(-1);
@@ -1029,7 +1037,7 @@ xmlSecNssKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
 #endif /* XMLSEC_NO_HKDF */
 
         } else {
-            xmlSecInvalidTransfromError(transform);
+            xmlSecInvalidTransformError(transform);
             return(-1);
         }
 
@@ -1042,7 +1050,7 @@ xmlSecNssKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
         return(0);
     }
 
-    xmlSecInvalidTransfromStatusError(transform);
+    xmlSecInvalidTransformStatusError(transform);
     return(-1);
 }
 

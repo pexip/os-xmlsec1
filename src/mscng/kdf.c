@@ -13,13 +13,9 @@
 
 #include "globals.h"
 
-#include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/base64.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/xmltree.h>
@@ -31,32 +27,12 @@
 #include "../keysdata_helpers.h"
 #include "../transform_helpers.h"
 
-/* Mingw has old version of bcrypt.h file */
-#if !defined(KDF_SALT)
-#define KDF_SALT                0xF
-#endif /*  !defined(KDF_SALT)*/
-#if !defined(KDF_ITERATION_COUNT)
-#define KDF_ITERATION_COUNT     0x10
-#endif /*  !defined(KDF_ITERATION_COUNT) */
 
-
-/* HKDF support requires Windows 10 1709+ (SDK 10.0.16299+).
- * Salt is set via BCryptSetProperty(BCRYPT_HKDF_SALT_AND_FINALIZE), not via
- * BCryptKeyDerivation params (KDF_HKDF_SALT is marked testing-only in the SDK).
- * Only KDF_HKDF_INFO is used in BCryptKeyDerivation params. */
-#if !defined(KDF_HKDF_SALT)
-#define KDF_HKDF_SALT           0x13    /* testing-only */
-#endif /* !defined(KDF_HKDF_SALT) */
-#if !defined(KDF_HKDF_INFO)
-#define KDF_HKDF_INFO           0x14
-#endif /* !defined(KDF_HKDF_INFO) */
-#if !defined(BCRYPT_HKDF_HASH_ALGORITHM)
-#define BCRYPT_HKDF_HASH_ALGORITHM      L"HkdfHashAlgorithm"
-#endif /* !defined(BCRYPT_HKDF_HASH_ALGORITHM) */
-#if !defined(BCRYPT_HKDF_SALT_AND_FINALIZE)
-#define BCRYPT_HKDF_SALT_AND_FINALIZE   L"HkdfSaltAndFinalize"
-#endif /* !defined(BCRYPT_HKDF_SALT_AND_FINALIZE) */
-
+/* SHA224 algorithm identifier is not defined in the Windows SDK bcrypt.h;
+ * provide a fallback so the code compiles. */
+#ifndef BCRYPT_SHA224_ALGORITHM
+#define BCRYPT_SHA224_ALGORITHM             L"SHA224"
+#endif /* BCRYPT_SHA224_ALGORITHM */
 
 /******************************************************************************
  *
@@ -153,6 +129,7 @@ xmlSecMSCngKdfInitialize(xmlSecTransformPtr transform) {
         xmlSecMSCngKdfFinalize(transform);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(ctx->key));
 
 #ifndef XMLSEC_NO_PBKDF2
     if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformPbkdf2Id)) {
@@ -179,7 +156,7 @@ xmlSecMSCngKdfInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_HKDF */
 
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -276,32 +253,23 @@ xmlSecMSCngKdfSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 }
 
 
-/******************************************************************************
- *
- * PBKDF2 specific functions
- *
-  *****************************************************************************/
-#ifndef XMLSEC_NO_PBKDF2
-
-/* convert PRF algorithm href to MSCng mac algo */
+/* convert PRF algorithm href to MSCng hash algo */
 static LPCWSTR
-xmlSecMSCngPbkdf2GetMacFromHref(const xmlChar* href) {
-    /* use SHA256 by default */
-    if(href == NULL) {
-#ifndef XMLSEC_NO_SHA256
-        return(BCRYPT_SHA256_ALGORITHM);
-#else  /* XMLSEC_NO_SHA256 */
-        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
-            "SHA256 is disabled; href=%s", xmlSecErrorsSafeString(href));
-        return(NULL);
-#endif /* XMLSEC_NO_SHA256 */
-    } else
+xmlSecMSCngKdfGetHashAlgoFromHref(const xmlChar* href) {
+    /* xmlSecTransformPbkdf2ParamsRead and xmlSecTransformHkdfParamsRead require a non-NULL PRF href */
+    xmlSecAssert2(href != NULL, NULL);
 
 #ifndef XMLSEC_NO_SHA1
     if(xmlStrcmp(href, xmlSecHrefHmacSha1) == 0) {
         return(BCRYPT_SHA1_ALGORITHM);
     } else
 #endif /* XMLSEC_NO_SHA1 */
+
+#ifndef XMLSEC_NO_SHA224
+    if(xmlStrcmp(href, xmlSecHrefHmacSha224) == 0) {
+        return(BCRYPT_SHA224_ALGORITHM);
+    } else
+#endif /* XMLSEC_NO_SHA224 */
 
 #ifndef XMLSEC_NO_SHA256
     if(xmlStrcmp(href, xmlSecHrefHmacSha256) == 0) {
@@ -328,6 +296,14 @@ xmlSecMSCngPbkdf2GetMacFromHref(const xmlChar* href) {
     }
 }
 
+
+/******************************************************************************
+ *
+ * PBKDF2 specific functions
+ *
+  *****************************************************************************/
+#ifndef XMLSEC_NO_PBKDF2
+
 static int
 xmlSecMSCngPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
                           xmlSecTransformCtxPtr transformCtx XMLSEC_ATTRIBUTE_UNUSED) {
@@ -337,8 +313,8 @@ xmlSecMSCngPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecMSCngTransformPbkdf2Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngKdfCtxSize), -1);
-    xmlSecAssert2(node!= NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    xmlSecAssert2(node != NULL, -1);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCngKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -358,14 +334,14 @@ xmlSecMSCngPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     /* if we have something else then it's an error */
     cur = xmlSecGetNextElementNode(cur->next);
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
-    /* set mac */
-    ctx->pszAlgId = xmlSecMSCngPbkdf2GetMacFromHref(ctx->pbkdf2Params.prfAlgorithmHref);
+    /* set hash algorithm */
+    /* the helper reports the invalid algorithm href itself */
+    ctx->pszAlgId = xmlSecMSCngKdfGetHashAlgoFromHref(ctx->pbkdf2Params.prfAlgorithmHref);
     if(ctx->pszAlgId == NULL) {
-        xmlSecInternalError("xmlSecMSCngPbkdf2GetMacFromHref", xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -374,7 +350,7 @@ xmlSecMSCngPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 }
 
 static int
-xmlSecMSCngPbkdf2PeformKeyDerivation(
+xmlSecMSCngPbkdf2PerformKeyDerivation(
     LPCWSTR pszHashAlgo,
     PBYTE pbSecret, ULONG cbSecret,
     PBYTE pbSalt, ULONG cbSalt,
@@ -383,7 +359,7 @@ xmlSecMSCngPbkdf2PeformKeyDerivation(
 ) {
     NTSTATUS status;
     BCRYPT_ALG_HANDLE hKdfAlg = NULL;
-    BCRYPT_KEY_HANDLE hKey= NULL;
+    BCRYPT_KEY_HANDLE hKey = NULL;
     DWORD cbResultLength = 0;
     BCryptBuffer paramBufferPBKDF2[3];
     BCryptBufferDesc paramsPBKDF2;
@@ -401,6 +377,8 @@ xmlSecMSCngPbkdf2PeformKeyDerivation(
     paramBufferPBKDF2[0].cbBuffer = cbSalt;
     paramBufferPBKDF2[0].BufferType = KDF_SALT;
     paramBufferPBKDF2[0].pvBuffer = pbSalt;
+    /* The buffer is a KDF parameter that contains the ULONGLONG to use as the Iteration Count
+     * parameter to PBKDF2 (https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcryptbuffer) */
     paramBufferPBKDF2[1].cbBuffer = sizeof(cbIterationCount);
     paramBufferPBKDF2[1].BufferType = KDF_ITERATION_COUNT;
     paramBufferPBKDF2[1].pvBuffer = (PBYTE)&cbIterationCount;
@@ -450,7 +428,7 @@ xmlSecMSCngPbkdf2PeformKeyDerivation(
         goto done;
     }
     if (cbResultLength != cbOut) {
-        xmlSecInvalidSizeError("Derived key length doesn't match requested",
+        xmlSecInvalidSizeError("Derived key length doesn't match the requested length",
             (xmlSecSize)cbResultLength, (xmlSecSize)cbOut, NULL);
         goto done;
     }
@@ -495,6 +473,9 @@ xmlSecMSCngPbkdf2Derive(xmlSecMSCngKdfCtxPtr ctx, xmlSecBufferPtr out) {
 
     saltData = xmlSecBufferGetData(&(ctx->pbkdf2Params.salt));
     saltSize = xmlSecBufferGetSize(&(ctx->pbkdf2Params.salt));
+    /* The core param reader (xmlSecTransformPbkdf2ParamsReadSalt) rejects a
+     * missing or empty <enc:Salt> with an error before reaching here, so the
+     * non-empty-salt asserts below only guard an unreachable state. */
     xmlSecAssert2(saltData != NULL, -1);
     xmlSecAssert2(saltSize > 0, -1);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(saltSize, saltLen, return(-1), NULL);
@@ -510,7 +491,7 @@ xmlSecMSCngPbkdf2Derive(xmlSecMSCngKdfCtxPtr ctx, xmlSecBufferPtr out) {
     xmlSecAssert2(outData != NULL, -1);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(ctx->pbkdf2Params.keyLength, outLen, return(-1), NULL);
 
-    ret = xmlSecMSCngPbkdf2PeformKeyDerivation(
+    ret = xmlSecMSCngPbkdf2PerformKeyDerivation(
         ctx->pszAlgId,
         passData, passLen,
         saltData, saltLen,
@@ -518,7 +499,7 @@ xmlSecMSCngPbkdf2Derive(xmlSecMSCngKdfCtxPtr ctx, xmlSecBufferPtr out) {
         outData, outLen
     );
     if (ret < 0) {
-        xmlSecInternalError2("xmlSecMSCngPbkdf2PeformKeyDerivation", NULL,
+        xmlSecInternalError2("xmlSecMSCngPbkdf2PerformKeyDerivation", NULL,
             "size=" XMLSEC_SIZE_FMT, ctx->pbkdf2Params.keyLength);
         return(-1);
     }
@@ -537,51 +518,6 @@ xmlSecMSCngPbkdf2Derive(xmlSecMSCngKdfCtxPtr ctx, xmlSecBufferPtr out) {
   *****************************************************************************/
 #ifndef XMLSEC_NO_HKDF
 
-/* convert PRF algorithm href to MSCng hash algo */
-static LPCWSTR
-xmlSecMSCngHkdfGetMacFromHref(const xmlChar* href) {
-    /* use SHA256 by default */
-    if(href == NULL) {
-#ifndef XMLSEC_NO_SHA256
-        return(BCRYPT_SHA256_ALGORITHM);
-#else  /* XMLSEC_NO_SHA256 */
-        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
-            "SHA256 is disabled; href=%s", xmlSecErrorsSafeString(href));
-        return(NULL);
-#endif /* XMLSEC_NO_SHA256 */
-    } else
-
-#ifndef XMLSEC_NO_SHA1
-    if(xmlStrcmp(href, xmlSecHrefHmacSha1) == 0) {
-        return(BCRYPT_SHA1_ALGORITHM);
-    } else
-#endif /* XMLSEC_NO_SHA1 */
-
-#ifndef XMLSEC_NO_SHA256
-    if(xmlStrcmp(href, xmlSecHrefHmacSha256) == 0) {
-        return(BCRYPT_SHA256_ALGORITHM);
-    } else
-#endif /* XMLSEC_NO_SHA256 */
-
-#ifndef XMLSEC_NO_SHA384
-    if(xmlStrcmp(href, xmlSecHrefHmacSha384) == 0) {
-        return(BCRYPT_SHA384_ALGORITHM);
-    } else
-#endif /* XMLSEC_NO_SHA384 */
-
-#ifndef XMLSEC_NO_SHA512
-    if(xmlStrcmp(href, xmlSecHrefHmacSha512) == 0) {
-        return(BCRYPT_SHA512_ALGORITHM);
-    } else
-#endif /* XMLSEC_NO_SHA512 */
-
-    {
-        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
-            "href=%s", xmlSecErrorsSafeString(href));
-        return(NULL);
-    }
-}
-
 static int
 xmlSecMSCngHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
                         xmlSecTransformCtxPtr transformCtx XMLSEC_ATTRIBUTE_UNUSED) {
@@ -592,14 +528,14 @@ xmlSecMSCngHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecMSCngTransformHkdfId), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngKdfCtxSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCngKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
 
     /* first (and only) node is required HKDFParams */
     cur = xmlSecGetNextElementNode(node->children);
-    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfParams, xmlSecXmldsig2021MoreNs))) {
+    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfParams, xmlSecDSig2021MoreNs))) {
         xmlSecInvalidNodeError(cur, xmlSecNodeHkdfParams, NULL);
         return(-1);
     }
@@ -617,9 +553,10 @@ xmlSecMSCngHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     }
 
     /* set hash algorithm */
-    ctx->pszAlgId = xmlSecMSCngHkdfGetMacFromHref(ctx->hkdfParams.prfAlgorithmHref);
+    /* the helper reports the invalid algorithm href itself */
+    ctx->pszAlgId = xmlSecMSCngKdfGetHashAlgoFromHref(ctx->hkdfParams.prfAlgorithmHref);
     if(ctx->pszAlgId == NULL) {
-        xmlSecInternalError("xmlSecMSCngHkdfGetMacFromHref", xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecMSCngKdfGetHashAlgoFromHref", xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -628,7 +565,7 @@ xmlSecMSCngHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 }
 
 static int
-xmlSecMSCngHkdfPeformKeyDerivation(
+xmlSecMSCngHkdfPerformKeyDerivation(
     LPCWSTR pszHashAlgo,
     PBYTE pbIkm, ULONG cbIkm,
     PBYTE pbSalt, ULONG cbSalt,
@@ -642,6 +579,9 @@ xmlSecMSCngHkdfPeformKeyDerivation(
     ULONG hashAlgoLen;
     BCryptBuffer paramBuffer[1];
     BCryptBufferDesc paramsHKDF;
+    PBYTE pbSaltToUse = pbSalt;
+    ULONG cbSaltToUse = cbSalt;
+    PBYTE pbZeroSalt = NULL;
     int res = -1;
 
     xmlSecAssert2(pszHashAlgo != NULL, -1);
@@ -688,15 +628,68 @@ xmlSecMSCngHkdfPeformKeyDerivation(
         goto done;
     }
 
-    /* set salt and finalize the key (salt is optional; NULL/0 means no salt) */
+    /* reject inconsistent salt input */
+    if((pbSalt == NULL) && (cbSalt > 0)) {
+        xmlSecInvalidSizeError("HKDF salt size with NULL salt buffer",
+            (xmlSecSize)cbSalt, (xmlSecSize)0, NULL);
+        goto done;
+    }
+
+    /* If no salt is provided, use a zero-filled salt of HashLen bytes (per
+     * RFC 586 section 3.2, HKDF-extract). This branch is mandatory: CNG's HKDF provider
+     * requires the salt property to be set (BCryptKeyDerivation fails with
+     * STATUS_INVALID_PARAMETER otherwise). The core param reader yields an
+     * empty salt for both a missing and an empty <enc:Salt> element, so both
+     * cases reach this branch. Salts of any length are passed to CNG as-is:
+     * CNG uses the salt as the HMAC key and normalizes over-long keys per
+     * RFC 2104, which reproduces the RFC 586 A.2 test vector (its 80-byte
+     * salt is used as the full HMAC key). Verified empirically against a
+     * reference HKDF implementation for salt lengths 16..80 bytes. */
+    if((pbSalt == NULL) || (cbSalt == 0)) {
+        BCRYPT_ALG_HANDLE hHashAlg = NULL;
+        DWORD hashLen = 0;
+        DWORD propLen = 0;
+
+        status = BCryptOpenAlgorithmProvider(&hHashAlg, pszHashAlgo, NULL, 0);
+        if(status != STATUS_SUCCESS) {
+            xmlSecMSCngNtError("BCryptOpenAlgorithmProvider(hash)", NULL, status);
+            goto done;
+        }
+        status = BCryptGetProperty(hHashAlg, BCRYPT_HASH_LENGTH,
+            (PBYTE)&hashLen, sizeof(hashLen), &propLen, 0);
+        if(status != STATUS_SUCCESS) {
+            xmlSecMSCngNtError("BCryptGetProperty(BCRYPT_HASH_LENGTH)", NULL, status);
+            BCryptCloseAlgorithmProvider(hHashAlg, 0);
+            goto done;
+        }
+        BCryptCloseAlgorithmProvider(hHashAlg, 0);
+
+        pbZeroSalt = (PBYTE)xmlMalloc(hashLen);
+        if(pbZeroSalt == NULL) {
+            xmlSecMallocError(hashLen, NULL);
+            goto done;
+        }
+        memset(pbZeroSalt, 0, hashLen);
+        pbSaltToUse = pbZeroSalt;
+        cbSaltToUse = hashLen;
+    }
+
+    /* set salt and finalize the key */
     status = BCryptSetProperty(
         hKey,
         BCRYPT_HKDF_SALT_AND_FINALIZE,
-        pbSalt,         /* may be NULL */
-        cbSalt,         /* may be 0 */
+        pbSaltToUse,
+        cbSaltToUse,
         0);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptSetProperty(BCRYPT_HKDF_SALT_AND_FINALIZE)", NULL, status);
+        goto done;
+    }
+
+    /* reject inconsistent info input */
+    if((pbInfo == NULL) && (cbInfo > 0)) {
+        xmlSecInvalidSizeError("HKDF info size with NULL info buffer",
+            (xmlSecSize)cbInfo, (xmlSecSize)0, NULL);
         goto done;
     }
 
@@ -726,7 +719,7 @@ xmlSecMSCngHkdfPeformKeyDerivation(
         goto done;
     }
     if(cbResultLength != cbOut) {
-        xmlSecInvalidSizeError("Derived key length doesn't match requested",
+        xmlSecInvalidSizeError("Derived key length doesn't match the requested length",
             (xmlSecSize)cbResultLength, (xmlSecSize)cbOut, NULL);
         goto done;
     }
@@ -735,6 +728,9 @@ xmlSecMSCngHkdfPeformKeyDerivation(
     res = 0;
 
 done:
+    if(pbZeroSalt != NULL) {
+        xmlFree(pbZeroSalt);
+    }
     if(NULL != hKey) {
         BCryptDestroyKey(hKey);
     }
@@ -802,7 +798,7 @@ xmlSecMSCngHkdfDerive(xmlSecMSCngKdfCtxPtr ctx, xmlSecBufferPtr out, xmlSecSize 
     xmlSecAssert2(outData != NULL, -1);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(outSize, outLen, return(-1), NULL);
 
-    ret = xmlSecMSCngHkdfPeformKeyDerivation(
+    ret = xmlSecMSCngHkdfPerformKeyDerivation(
         ctx->pszAlgId,
         ikmData, ikmLen,
         saltData, saltLen,
@@ -810,7 +806,7 @@ xmlSecMSCngHkdfDerive(xmlSecMSCngKdfCtxPtr ctx, xmlSecBufferPtr out, xmlSecSize 
         outData, outLen
     );
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecMSCngHkdfPeformKeyDerivation", NULL,
+        xmlSecInternalError2("xmlSecMSCngHkdfPerformKeyDerivation", NULL,
             "size=" XMLSEC_SIZE_FMT, outSize);
         return(-1);
     }
@@ -855,14 +851,14 @@ xmlSecMSCngKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtx
     } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
         /* verify params */
         if(transform->expectedOutputSize <= 0) {
-            xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL, "KDF output key size is not specified");
+            xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_SIZE, NULL, "KDF output key size is not specified");
             return(-1);
         }
 
 #ifndef XMLSEC_NO_PBKDF2
         if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformPbkdf2Id)) {
-            if((ctx->pbkdf2Params.keyLength > 0) && (ctx->pbkdf2Params.keyLength != transform->expectedOutputSize)){
-                xmlSecInvalidSizeError("Output kdf size doesn't match expected",
+            if((ctx->pbkdf2Params.keyLength > 0) && (ctx->pbkdf2Params.keyLength != transform->expectedOutputSize)) {
+                xmlSecInvalidSizeError("Output KDF size doesn't match the expected size",
                     transform->expectedOutputSize, ctx->pbkdf2Params.keyLength, xmlSecTransformGetName(transform));
                 return(-1);
             }
@@ -879,8 +875,8 @@ xmlSecMSCngKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtx
 
 #ifndef XMLSEC_NO_HKDF
         if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformHkdfId)) {
-            if((ctx->hkdfParams.keyLength > 0) && (ctx->hkdfParams.keyLength != transform->expectedOutputSize)){
-                xmlSecInvalidSizeError("Output kdf size doesn't match expected",
+            if((ctx->hkdfParams.keyLength > 0) && (ctx->hkdfParams.keyLength != transform->expectedOutputSize)) {
+                xmlSecInvalidSizeError("Output KDF size doesn't match the expected size",
                     transform->expectedOutputSize, ctx->hkdfParams.keyLength, xmlSecTransformGetName(transform));
                 return(-1);
             }
@@ -895,7 +891,7 @@ xmlSecMSCngKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtx
 #endif /* XMLSEC_NO_HKDF */
 
         {
-            xmlSecInvalidTransfromError(transform)
+            xmlSecInvalidTransformError(transform);
             return(-1);
         }
 
@@ -906,7 +902,7 @@ xmlSecMSCngKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtx
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -921,11 +917,6 @@ xmlSecMSCngKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtx
   *****************************************************************************/
 #ifndef XMLSEC_NO_PBKDF2
 
-/******************************************************************************
- *
- * PBKDF2 key derivation algorithm
- *
-  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCngPbkdf2Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),                   /* xmlSecSize klassSize */
@@ -942,7 +933,7 @@ static xmlSecTransformKlass xmlSecMSCngPbkdf2Klass = {
     NULL,                                           /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecMSCngKdfSetKeyReq,                        /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     xmlSecMSCngKdfSetKey,                           /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                           /* xmlSecTransformValidateMethod validate; */
+    NULL,                                           /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,              /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,                  /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,                   /* xmlSecTransformPopBinMethod popBin; */
@@ -973,11 +964,6 @@ xmlSecMSCngTransformPbkdf2GetKlass(void) {
   *****************************************************************************/
 #ifndef XMLSEC_NO_HKDF
 
-/******************************************************************************
- *
- * HKDF key derivation algorithm
- *
-  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCngHkdfKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),                   /* xmlSecSize klassSize */
@@ -994,7 +980,7 @@ static xmlSecTransformKlass xmlSecMSCngHkdfKlass = {
     NULL,                                           /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecMSCngKdfSetKeyReq,                        /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     xmlSecMSCngKdfSetKey,                           /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                           /* xmlSecTransformValidateMethod validate; */
+    NULL,                                           /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,              /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,                  /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,                   /* xmlSecTransformPopBinMethod popBin; */

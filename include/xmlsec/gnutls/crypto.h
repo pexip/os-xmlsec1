@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_GNUTLS_CRYPTO_H__
-#define __XMLSEC_GNUTLS_CRYPTO_H__
+#ifndef XMLSEC_GNUTLS_CRYPTO_H
+#define XMLSEC_GNUTLS_CRYPTO_H
 
 /**
  * @defgroup xmlsec_gnutls XML Security Library for GnuTLS
@@ -26,12 +26,6 @@
 #include <xmlsec/transforms.h>
 #include <xmlsec/dl.h>
 #include <gnutls/gnutls.h>
-#ifndef XMLSEC_NO_DSA
-#include <gnutls/x509.h>
-#endif /* XMLSEC_NO_DSA */
-#ifndef XMLSEC_NO_RSA
-#include <gnutls/x509.h>
-#endif /* XMLSEC_NO_RSA */
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,7 +42,7 @@ extern "C" {
 #define XMLSEC_NO_RSA_OAEP      1
 #endif /* GNUTLS_VERSION_NUMBER < 0x030804 */
 
-/* ML-DSA was added in GnuTLS  3.8.9 (2025) */
+/* ML-DSA was added in GnuTLS 3.8.9 (2025) */
 #if GNUTLS_VERSION_NUMBER < 0x030809
 #define XMLSEC_NO_MLDSA        1
 #endif /* GNUTLS_VERSION_NUMBER < 0x030809 */
@@ -87,15 +81,23 @@ XMLSEC_CRYPTO_EXPORT gnutls_privkey_t   xmlSecGnuTLSAsymmetricKeyGetPriv        
  * DEPRECATED
  *
   *****************************************************************************/
-/** @brief Creates XMLSec key from GnuTLS public key @p pubkey (deprecated). @return pointer to created key or NULL on error. */
-XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED xmlSecKeyPtr    xmlSecGCryptAsymetricKeyCreatePub       (gnutls_pubkey_t pubkey);
-/** @brief Creates XMLSec key from GnuTLS private key @p privkey (deprecated). @return pointer to created key or NULL on error. */
-XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED xmlSecKeyPtr    xmlSecGCryptAsymetricKeyCreatePriv      (gnutls_privkey_t privkey);
+/**
+ * @brief Deprecated alias for xmlSecGnuTLSAsymmetricKeyCreatePub.
+ */
+#define xmlSecGCryptAsymetricKeyCreatePub  xmlSecGnuTLSAsymmetricKeyCreatePub
+/**
+ * @brief Deprecated alias for xmlSecGnuTLSAsymmetricKeyCreatePriv.
+ */
+#define xmlSecGCryptAsymetricKeyCreatePriv  xmlSecGnuTLSAsymmetricKeyCreatePriv
 
-/** @brief Gets GnuTLS public key from XMLSec @p key (deprecated). @return GnuTLS public key or NULL on error. */
-XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED gnutls_pubkey_t xmlSecGCryptAsymetricKeyGetPub          (xmlSecKeyPtr key);
-/** @brief Gets GnuTLS private key from XMLSec @p key (deprecated). @return GnuTLS private key or NULL on error. */
-XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED gnutls_privkey_t xmlSecGCryptAsymetricKeyGetPriv         (xmlSecKeyPtr key);
+/**
+ * @brief Deprecated alias for xmlSecGnuTLSAsymmetricKeyGetPub.
+ */
+#define xmlSecGCryptAsymetricKeyGetPub  xmlSecGnuTLSAsymmetricKeyGetPub
+/**
+ * @brief Deprecated alias for xmlSecGnuTLSAsymmetricKeyGetPriv.
+ */
+#define xmlSecGCryptAsymetricKeyGetPriv  xmlSecGnuTLSAsymmetricKeyGetPriv
 
 /******************************************************************************
  *
@@ -443,7 +445,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformEcdsaSha3_512GetKlas
 
 /******************************************************************************
  *
- * GOST 2001 key and transforms
+ * GOST 2001 keys and transforms
  *
   *****************************************************************************/
 #ifndef XMLSEC_NO_GOST
@@ -451,7 +453,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformEcdsaSha3_512GetKlas
 /**
  * @brief The GOST 2001 key klass.
  */
-#define xmlSecGnuTLSKeyDataGost2001Id   xmlSecGnuTLSKeyDataGost2001GetKlass     ()
+#define xmlSecGnuTLSKeyDataGost2001Id   xmlSecGnuTLSKeyDataGost2001GetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecGnuTLSKeyDataGost2001GetKlass     (void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecGnuTLSKeyDataGost2001AdoptKey     (xmlSecKeyDataPtr data,
                                                                                  gnutls_pubkey_t pubkey,
@@ -467,8 +469,7 @@ XMLSEC_CRYPTO_EXPORT gnutls_privkey_t   xmlSecGnuTLSKeyDataGost2001GetPrivateKey
 XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformGostR3411_94GetKlass(void);
 
 /**
- * @brief The GOST-2001 GOSTR3411-94 signature transform klass.
- * @details The GOST2001 GOSTR3411_94 signature transform klass.
+ * @brief The GOST-2001 GOSTR3411_94 signature transform klass.
  */
 #define xmlSecGnuTLSTransformGost2001GostR3411_94Id \
         xmlSecGnuTLSTransformGost2001GostR3411_94GetKlass()
@@ -509,26 +510,24 @@ XMLSEC_CRYPTO_EXPORT gnutls_privkey_t   xmlSecGnuTLSKeyDataGost2012_512GetPrivat
 
 
 /**
- * @brief The GOST R 34.11-2012/256 digest transform klass.
- * @details The GOST R 34.11-2012 256 bit digest transform klass.
+ * @brief The GOST R 34.11-2012 256 bit digest transform klass.
  */
 #define xmlSecGnuTLSTransformGostR3411_2012_256Id \
-    xmlSecGnuTLSTransformGostR3411_2012_256GetKlass()
+        xmlSecGnuTLSTransformGostR3411_2012_256GetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformGostR3411_2012_256GetKlass(void);
 
 
 /**
- * @brief The GOST R 34.11-2012/512 digest transform klass.
- * @details The GOST R 34.11-2012 512 bit digest transform klass.
+ * @brief The GOST R 34.11-2012 512 bit digest transform klass.
  */
 #define xmlSecGnuTLSTransformGostR3411_2012_512Id \
-    xmlSecGnuTLSTransformGostR3411_2012_512GetKlass()
+        xmlSecGnuTLSTransformGostR3411_2012_512GetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformGostR3411_2012_512GetKlass(void);
 
 
 /**
  * @brief The GOST-2012 256-bit signature transform klass.
- * @details The GOST R 34.10-2012 - GOST R 3411-2012 256 bit signature transform klass.
+ * @details The GOST R 34.10-2012 - GOST R 34.11-2012 256 bit signature transform klass.
  */
 #define xmlSecGnuTLSTransformGostR3410_2012GostR3411_2012_256Id \
         xmlSecGnuTLSTransformGostR3410_2012GostR3411_2012_256GetKlass()
@@ -537,7 +536,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformGostR3410_2012GostR3
 
 /**
  * @brief The GOST-2012 512-bit signature transform klass.
- * @details The GOST R 34.10-2012 - GOST R 3411-2012 512 bit signature transform klass.
+ * @details The GOST R 34.10-2012 - GOST R 34.11-2012 512 bit signature transform klass.
  */
 #define xmlSecGnuTLSTransformGostR3410_2012GostR3411_2012_512Id \
         xmlSecGnuTLSTransformGostR3410_2012GostR3411_2012_512GetKlass()
@@ -554,7 +553,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformGostR3410_2012GostR3
 #ifndef XMLSEC_NO_MLDSA
 
 /**
- * @brief The ML-DSA key klass (post-quantum, per FIPS 204).
+ * @brief The ML-DSA key klass.
  * @details The ML-DSA key klass (post-quantum signature algorithm per FIPS 204).
  */
 #define xmlSecGnuTLSKeyDataMLDSAId   xmlSecGnuTLSKeyDataMLDSAGetKlass()
@@ -672,7 +671,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformX448GetKlass(void);
 #ifndef XMLSEC_NO_EC
 
 /**
- * @brief The ECDH-ES key agreement transform klass.
+ * @brief The ECDH key agreement transform klass.
  */
 #define xmlSecGnuTLSTransformEcdhId  \
         xmlSecGnuTLSTransformEcdhGetKlass()
@@ -688,7 +687,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformEcdhGetKlass(void);
 #ifndef XMLSEC_NO_CONCATKDF
 
 /**
- * @brief The ConcatKDF key klass.
+ * @brief The ConcatKDF key data klass.
  */
 #define xmlSecGnuTLSKeyDataConcatKdfId \
         xmlSecGnuTLSKeyDataConcatKdfGetKlass()
@@ -779,7 +778,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformHmacSha512GetKlass(v
 #ifndef XMLSEC_NO_PBKDF2
 
 /**
- * @brief The PBKDF2 key klass.
+ * @brief The PBKDF2 key data klass.
  */
 #define xmlSecGnuTLSKeyDataPbkdf2Id \
         xmlSecGnuTLSKeyDataPbkdf2GetKlass()
@@ -805,7 +804,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecGnuTLSTransformPbkdf2GetKlass(void)
 #ifndef XMLSEC_NO_HKDF
 
 /**
- * @brief The HKDF key klass.
+ * @brief The HKDF key data klass.
  */
 #define xmlSecGnuTLSKeyDataHkdfId \
         xmlSecGnuTLSKeyDataHkdfGetKlass()
@@ -1038,4 +1037,4 @@ XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId             xmlSecGnuTLSKeyDataDEREncodedKe
 
 /** @} */ /* xmlsec_gnutls_crypto */
 
-#endif /* __XMLSEC_GNUTLS_CRYPTO_H__ */
+#endif /* XMLSEC_GNUTLS_CRYPTO_H */

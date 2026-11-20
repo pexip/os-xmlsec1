@@ -7,23 +7,15 @@
  */
 /**
  * @addtogroup xmlsec_core_app
- * @brief Crypto-engine independent application support functions.
+ * @brief High-level helper functions for application integration.
  */
 #include "globals.h"
 
 #ifndef XMLSEC_NO_CRYPTO_DYNAMIC_LOADING
 
-#include <stdlib.h>
-#include <stdio.h>
-#include <stdarg.h>
-#include <string.h>
-#include <time.h>
-
-#include <libxml/tree.h>
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/app.h>
-#include <xmlsec/list.h>
+#include <xmlsec/dl.h>
 #include <xmlsec/keysdata.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keysmngr.h>
@@ -32,7 +24,7 @@
 #include <xmlsec/errors.h>
 
 
-static const char missingMethodError[] = "Method is missing in the dynamically loaded library: %s";
+static const char missingMethodError[] = "Crypto library was not loaded or the method is missing in the dynamically loaded library: %s";
 
 /******************************************************************************
  *
@@ -50,16 +42,17 @@ static const char missingMethodError[] = "Method is missing in the dynamically l
  */
 int
 xmlSecCryptoInit(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoInit == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoInit == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoInit");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoInit());
+    return(functions->cryptoInit());
 }
 
 /**
- * @brief XMLSec library specific crypto engine shutdown.
+ * @brief Shuts down the XMLSec crypto engine.
  * @details XMLSec library specific crypto engine shutdown.
  *
  * Note: Once this function has been called it might be
@@ -69,28 +62,30 @@ xmlSecCryptoInit(void) {
  */
 int
 xmlSecCryptoShutdown(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoShutdown == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoShutdown == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoShutdown");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoShutdown());
+    return(functions->cryptoShutdown());
 }
 
 /**
  * @brief Adds crypto key data stores to the keys manager.
- * @details Adds crypto specific key data stores in keys manager.
+ * @details Adds crypto specific key data stores to the keys manager.
  * @param mngr the pointer to keys manager.
  * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoKeysMngrInit(xmlSecKeysMngrPtr mngr) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoKeysMngrInit == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoKeysMngrInit == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoKeysMngrInit");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoKeysMngrInit(mngr));
+    return(functions->cryptoKeysMngrInit(mngr));
 }
 
 /******************************************************************************
@@ -106,28 +101,64 @@ xmlSecCryptoKeysMngrInit(xmlSecKeysMngrPtr mngr) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataAesGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataAesGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataAesGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataAesGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataAesGetKlass());
+    return(functions->keyDataAesGetKlass());
+}
+
+/**
+ * @brief The Camellia key data klass.
+ * @return Camellia key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the Camellia key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataCamelliaGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataCamelliaGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataCamelliaGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataCamelliaGetKlass());
+}
+
+/**
+ * @brief The ChaCha20 key data klass.
+ * @return ChaCha20 key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the ChaCha20 key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataChaCha20GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataChaCha20GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataChaCha20GetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataChaCha20GetKlass());
 }
 
 /**
  * @brief The ConcatKDF key data klass.
  * @return ConcatKDF key data klass or NULL if an error occurs
- * (xmlsec-crypto library is not loaded or the HMAC key data
+ * (xmlsec-crypto library is not loaded or the ConcatKDF key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataConcatKdfGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataConcatKdfGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataConcatKdfGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataConcatKdfGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataConcatKdfGetKlass());
+    return(functions->keyDataConcatKdfGetKlass());
 }
 
 /**
@@ -138,12 +169,13 @@ xmlSecKeyDataConcatKdfGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataDesGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataDesGetKlass == NULL)) {
-        xmlSecNotImplementedError2(missingMethodError, "keyDataDesId");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataDesGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataDesGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataDesGetKlass());
+    return(functions->keyDataDesGetKlass());
 }
 
 /**
@@ -154,12 +186,13 @@ xmlSecKeyDataDesGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataDhGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataDhGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataDhGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataDhGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataDhGetKlass());
+    return(functions->keyDataDhGetKlass());
 }
 
 /**
@@ -170,12 +203,13 @@ xmlSecKeyDataDhGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataDsaGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataDsaGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataDsaGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataDsaGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataDsaGetKlass());
+    return(functions->keyDataDsaGetKlass());
 }
 
 /**
@@ -186,12 +220,13 @@ xmlSecKeyDataDsaGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataEcGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataEcGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataEcGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataEcGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataEcGetKlass());
+    return(functions->keyDataEcGetKlass());
 }
 
 /**
@@ -202,12 +237,13 @@ xmlSecKeyDataEcGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataGost2001GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataGost2001GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataGost2001GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataGost2001GetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataGost2001GetKlass());
+    return(functions->keyDataGost2001GetKlass());
 }
 
 /**
@@ -218,12 +254,13 @@ xmlSecKeyDataGost2001GetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataGostR3410_2012_256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataGostR3410_2012_256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataGostR3410_2012_256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataGostR3410_2012_256GetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataGostR3410_2012_256GetKlass());
+    return(functions->keyDataGostR3410_2012_256GetKlass());
 }
 
 /**
@@ -234,12 +271,13 @@ xmlSecKeyDataGostR3410_2012_256GetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataGostR3410_2012_512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataGostR3410_2012_512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataGostR3410_2012_512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataGostR3410_2012_512GetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataGostR3410_2012_512GetKlass());
+    return(functions->keyDataGostR3410_2012_512GetKlass());
 }
 
 /**
@@ -250,12 +288,13 @@ xmlSecKeyDataGostR3410_2012_512GetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataHmacGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataHmacGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataHmacGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataHmacGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataHmacGetKlass());
+    return(functions->keyDataHmacGetKlass());
 }
 
 /**
@@ -266,29 +305,32 @@ xmlSecKeyDataHmacGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataHkdfGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataHkdfGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataHkdfGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataHkdfGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataHkdfGetKlass());
+    return(functions->keyDataHkdfGetKlass());
 }
 
 /**
  * @brief The PBKDF2 key data klass.
  * @return PBKDF2 key data klass or NULL if an error occurs
- * (xmlsec-crypto library is not loaded or the HMAC key data
+ * (xmlsec-crypto library is not loaded or the PBKDF2 key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataPbkdf2GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataPbkdf2GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataPbkdf2GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataPbkdf2GetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataPbkdf2GetKlass());
+    return(functions->keyDataPbkdf2GetKlass());
 }
+
 /**
  * @brief The RSA key data klass.
  * @return RSA key data klass or NULL if an error occurs
@@ -297,13 +339,15 @@ xmlSecKeyDataPbkdf2GetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataRsaGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataRsaGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataRsaGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataRsaGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataRsaGetKlass());
+    return(functions->keyDataRsaGetKlass());
 }
+
 /**
  * @brief The ML-DSA key data klass.
  * @return ML-DSA key data klass or NULL if an error occurs
@@ -312,13 +356,15 @@ xmlSecKeyDataRsaGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataMLDSAGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataMLDSAGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataMLDSAGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataMLDSAGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataMLDSAGetKlass());
+    return(functions->keyDataMLDSAGetKlass());
 }
+
 /**
  * @brief The ML-KEM key data klass.
  * @return ML-KEM key data klass or NULL if an error occurs
@@ -327,13 +373,15 @@ xmlSecKeyDataMLDSAGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataMLKEMGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataMLKEMGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataMLKEMGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataMLKEMGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataMLKEMGetKlass());
+    return(functions->keyDataMLKEMGetKlass());
 }
+
 /**
  * @brief The SLH-DSA key data klass.
  * @return SLH-DSA key data klass or NULL if an error occurs
@@ -342,12 +390,13 @@ xmlSecKeyDataMLKEMGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataSLHDSAGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataSLHDSAGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataSLHDSAGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataSLHDSAGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataSLHDSAGetKlass());
+    return(functions->keyDataSLHDSAGetKlass());
 }
 
 /**
@@ -358,12 +407,13 @@ xmlSecKeyDataSLHDSAGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataEdDSAGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataEdDSAGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataEdDSAGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataEdDSAGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataEdDSAGetKlass());
+    return(functions->keyDataEdDSAGetKlass());
 }
 
 /**
@@ -374,12 +424,13 @@ xmlSecKeyDataEdDSAGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataXdhGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataXdhGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataXdhGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataXdhGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataXdhGetKlass());
+    return(functions->keyDataXdhGetKlass());
 }
 
 /**
@@ -390,45 +441,48 @@ xmlSecKeyDataXdhGetKlass(void) {
  */
 xmlSecKeyDataId
 xmlSecKeyDataX509GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataX509GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataX509GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataX509GetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataX509GetKlass());
+    return(functions->keyDataX509GetKlass());
 }
 
 /**
  * @brief The raw X509 cert key data klass.
- * @return raw x509 cert key data klass or NULL if an error occurs
+ * @return raw X509 cert key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the raw X509 cert key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataRawX509CertGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataRawX509CertGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataRawX509CertGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataRawX509CertGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataRawX509CertGetKlass());
+    return(functions->keyDataRawX509CertGetKlass());
 }
 
 
 /**
  * @brief The DEREncodedKeyValue key data klass.
- * @return X5DEREncodedKeyValue09 key data klass or NULL if an error occurs
+ * @return DEREncodedKeyValue key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the DEREncodedKeyValue key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataDEREncodedKeyValueGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataDEREncodedKeyValueGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataDEREncodedKeyValueGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "keyDataDEREncodedKeyValueGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataDEREncodedKeyValueGetKlass());
+    return(functions->keyDataDEREncodedKeyValueGetKlass());
 }
 /******************************************************************************
  *
@@ -438,17 +492,18 @@ xmlSecKeyDataDEREncodedKeyValueGetKlass(void) {
 /**
  * @brief The X509 certificates key data store klass.
  * @return pointer to X509 certificates key data store klass or NULL if
- * an error occurs (xmlsec-crypto library is not loaded or the raw X509
- * cert key data klass is not implemented).
+ * an error occurs (xmlsec-crypto library is not loaded or the X509
+ * certificates key data store klass is not implemented).
  */
 xmlSecKeyDataStoreId
 xmlSecX509StoreGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->x509StoreGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->x509StoreGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "x509StoreGetKlass");
-        return(xmlSecKeyStoreIdUnknown);
+        return(xmlSecKeyDataStoreIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->x509StoreGetKlass());
+    return(functions->x509StoreGetKlass());
 }
 
 /******************************************************************************
@@ -464,12 +519,13 @@ xmlSecX509StoreGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformAes128CbcGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes128CbcGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes128CbcGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformAes128CbcGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes128CbcGetKlass());
+    return(functions->transformAes128CbcGetKlass());
 }
 
 /**
@@ -480,12 +536,13 @@ xmlSecTransformAes128CbcGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformAes192CbcGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes192CbcGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes192CbcGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformAes192CbcGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes192CbcGetKlass());
+    return(functions->transformAes192CbcGetKlass());
 }
 
 /**
@@ -496,12 +553,13 @@ xmlSecTransformAes192CbcGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformAes256CbcGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes256CbcGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes256CbcGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformAes256CbcGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes256CbcGetKlass());
+    return(functions->transformAes256CbcGetKlass());
 }
 
 /**
@@ -511,14 +569,14 @@ xmlSecTransformAes256CbcGetKlass(void) {
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformAes128GcmGetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes128GcmGetKlass == NULL)) {
+xmlSecTransformAes128GcmGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes128GcmGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformAes128GcmGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes128GcmGetKlass());
+    return(functions->transformAes128GcmGetKlass());
 }
 
 /**
@@ -528,14 +586,14 @@ xmlSecTransformAes128GcmGetKlass(void)
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformAes192GcmGetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes192GcmGetKlass == NULL)) {
+xmlSecTransformAes192GcmGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes192GcmGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformAes192GcmGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes192GcmGetKlass());
+    return(functions->transformAes192GcmGetKlass());
 }
 
 /**
@@ -545,79 +603,218 @@ xmlSecTransformAes192GcmGetKlass(void)
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformAes256GcmGetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes256GcmGetKlass == NULL)) {
+xmlSecTransformAes256GcmGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes256GcmGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformAes256GcmGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes256GcmGetKlass());
+    return(functions->transformAes256GcmGetKlass());
 }
 
 /**
- * @brief ConcatKDF key derivaton transform klass.
- * @return pointer to ConcatKDF key derivaton transform or NULL if an error
+ * @brief ConcatKDF key derivation transform klass.
+ * @return pointer to ConcatKDF key derivation transform or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformConcatKdfGetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformConcatKdfGetKlass == NULL)) {
+xmlSecTransformConcatKdfGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformConcatKdfGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformConcatKdfGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformConcatKdfGetKlass());
+    return(functions->transformConcatKdfGetKlass());
 }
 
 /**
  * @brief The AES-128 key wrapper transform klass.
- * @return AES-128 kew wrapper transform klass or NULL if an error
+ * @return AES-128 key wrapper transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformKWAes128GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformKWAes128GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWAes128GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformKWAes128GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformKWAes128GetKlass());
+    return(functions->transformKWAes128GetKlass());
 }
 
 /**
  * @brief The AES-192 key wrapper transform klass.
- * @return AES-192 kew wrapper transform klass or NULL if an error
+ * @return AES-192 key wrapper transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformKWAes192GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformKWAes192GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWAes192GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformKWAes192GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformKWAes192GetKlass());
+    return(functions->transformKWAes192GetKlass());
 }
 
 /**
  * @brief The AES-256 key wrapper transform klass.
- * @return AES-256 kew wrapper transform klass or NULL if an error
+ * @return AES-256 key wrapper transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformKWAes256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformKWAes256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWAes256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformKWAes256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformKWAes256GetKlass());
+    return(functions->transformKWAes256GetKlass());
+}
+
+/**
+ * @brief Camellia 128 CBC encryption transform klass.
+ * @return pointer to Camellia 128 CBC encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformCamellia128CbcGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformCamellia128CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformCamellia128CbcGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformCamellia128CbcGetKlass());
+}
+
+/**
+ * @brief Camellia 192 CBC encryption transform klass.
+ * @return pointer to Camellia 192 CBC encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformCamellia192CbcGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformCamellia192CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformCamellia192CbcGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformCamellia192CbcGetKlass());
+}
+
+/**
+ * @brief Camellia 256 CBC encryption transform klass.
+ * @return pointer to Camellia 256 CBC encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformCamellia256CbcGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformCamellia256CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformCamellia256CbcGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformCamellia256CbcGetKlass());
+}
+
+/**
+ * @brief Camellia 128 key wrapper transform klass.
+ * @return pointer to Camellia 128 key wrapper transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformKWCamellia128GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWCamellia128GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWCamellia128GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformKWCamellia128GetKlass());
+}
+
+/**
+ * @brief Camellia 192 key wrapper transform klass.
+ * @return pointer to Camellia 192 key wrapper transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformKWCamellia192GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWCamellia192GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWCamellia192GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformKWCamellia192GetKlass());
+}
+
+/**
+ * @brief Camellia 256 key wrapper transform klass.
+ * @return pointer to Camellia 256 key wrapper transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformKWCamellia256GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWCamellia256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWCamellia256GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformKWCamellia256GetKlass());
+}
+
+/**
+ * @brief ChaCha20 stream cipher encryption transform klass.
+ * @return pointer to ChaCha20 stream cipher encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformChaCha20GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformChaCha20GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformChaCha20GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformChaCha20GetKlass());
+}
+
+/**
+ * @brief ChaCha20-Poly1305 AEAD encryption transform klass.
+ * @return pointer to ChaCha20-Poly1305 AEAD encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformChaCha20Poly1305GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformChaCha20Poly1305GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformChaCha20Poly1305GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformChaCha20Poly1305GetKlass());
 }
 
 /**
@@ -628,12 +825,13 @@ xmlSecTransformKWAes256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformDes3CbcGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformDes3CbcGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformDes3CbcGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformDes3CbcGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformDes3CbcGetKlass());
+    return(functions->transformDes3CbcGetKlass());
 }
 
 /**
@@ -644,12 +842,13 @@ xmlSecTransformDes3CbcGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformKWDes3GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformKWDes3GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWDes3GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformKWDes3GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformKWDes3GetKlass());
+    return(functions->transformKWDes3GetKlass());
 }
 
 /**
@@ -659,14 +858,14 @@ xmlSecTransformKWDes3GetKlass(void) {
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformDhEsGetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformDhEsGetKlass == NULL)) {
+xmlSecTransformDhEsGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformDhEsGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformDhEsGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformDhEsGetKlass());
+    return(functions->transformDhEsGetKlass());
 }
 
 /**
@@ -677,12 +876,13 @@ xmlSecTransformDhEsGetKlass(void)
  */
 xmlSecTransformId
 xmlSecTransformDsaSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformDsaSha1GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformDsaSha1GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformDsaSha1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformDsaSha1GetKlass());
+    return(functions->transformDsaSha1GetKlass());
 }
 
 /**
@@ -693,12 +893,13 @@ xmlSecTransformDsaSha1GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformHkdfGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHkdfGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHkdfGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformHkdfGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformHkdfGetKlass());
+    return(functions->transformHkdfGetKlass());
 }
 
 /**
@@ -709,12 +910,13 @@ xmlSecTransformHkdfGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformDsaSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformDsaSha256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformDsaSha256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformDsaSha256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformDsaSha256GetKlass());
+    return(functions->transformDsaSha256GetKlass());
 }
 
 /**
@@ -724,14 +926,14 @@ xmlSecTransformDsaSha256GetKlass(void) {
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformEcdhGetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdhGetKlass == NULL)) {
+xmlSecTransformEcdhGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdhGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdhGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdhGetKlass());
+    return(functions->transformEcdhGetKlass());
 }
 
 /**
@@ -741,14 +943,14 @@ xmlSecTransformEcdhGetKlass(void)
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformX25519GetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformX25519GetKlass == NULL)) {
+xmlSecTransformX25519GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformX25519GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformX25519GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformX25519GetKlass());
+    return(functions->transformX25519GetKlass());
 }
 
 /**
@@ -758,14 +960,14 @@ xmlSecTransformX25519GetKlass(void)
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformX448GetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformX448GetKlass == NULL)) {
+xmlSecTransformX448GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformX448GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformX448GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformX448GetKlass());
+    return(functions->transformX448GetKlass());
 }
 
 /**
@@ -776,12 +978,13 @@ xmlSecTransformX448GetKlass(void)
  */
 xmlSecTransformId
 xmlSecTransformEcdsaRipemd160GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaRipemd160GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaRipemd160GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaRipemd160GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaRipemd160GetKlass());
+    return(functions->transformEcdsaRipemd160GetKlass());
 }
 
 /**
@@ -792,12 +995,13 @@ xmlSecTransformEcdsaRipemd160GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha1GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha1GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha1GetKlass());
+    return(functions->transformEcdsaSha1GetKlass());
 }
 
 /**
@@ -808,12 +1012,13 @@ xmlSecTransformEcdsaSha1GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha224GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha224GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha224GetKlass());
+    return(functions->transformEcdsaSha224GetKlass());
 }
 
 /**
@@ -824,12 +1029,13 @@ xmlSecTransformEcdsaSha224GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha256GetKlass());
+    return(functions->transformEcdsaSha256GetKlass());
 }
 
 /**
@@ -840,12 +1046,13 @@ xmlSecTransformEcdsaSha256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha384GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha384GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha384GetKlass());
+    return(functions->transformEcdsaSha384GetKlass());
 }
 
 /**
@@ -856,12 +1063,13 @@ xmlSecTransformEcdsaSha384GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha512GetKlass());
+    return(functions->transformEcdsaSha512GetKlass());
 }
 
 
@@ -873,12 +1081,13 @@ xmlSecTransformEcdsaSha512GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha3_224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha3_224GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha3_224GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha3_224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha3_224GetKlass());
+    return(functions->transformEcdsaSha3_224GetKlass());
 }
 
 /**
@@ -889,12 +1098,13 @@ xmlSecTransformEcdsaSha3_224GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha3_256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha3_256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha3_256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha3_256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha3_256GetKlass());
+    return(functions->transformEcdsaSha3_256GetKlass());
 }
 
 /**
@@ -905,12 +1115,13 @@ xmlSecTransformEcdsaSha3_256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha3_384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha3_384GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha3_384GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha3_384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha3_384GetKlass());
+    return(functions->transformEcdsaSha3_384GetKlass());
 }
 
 /**
@@ -921,12 +1132,13 @@ xmlSecTransformEcdsaSha3_384GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha3_512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha3_512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha3_512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha3_512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha3_512GetKlass());
+    return(functions->transformEcdsaSha3_512GetKlass());
 }
 
 /**
@@ -938,12 +1150,13 @@ xmlSecTransformEcdsaSha3_512GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformGost2001GostR3411_94GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGost2001GostR3411_94GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGost2001GostR3411_94GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformGost2001GostR3411_94GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGost2001GostR3411_94GetKlass());
+    return(functions->transformGost2001GostR3411_94GetKlass());
 }
 
 /**
@@ -955,12 +1168,13 @@ xmlSecTransformGost2001GostR3411_94GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformGostR3410_2012GostR3411_2012_256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3410_2012GostR3411_2012_256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3410_2012GostR3411_2012_256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformGostR3410_2012GostR3411_2012_256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3410_2012GostR3411_2012_256GetKlass());
+    return(functions->transformGostR3410_2012GostR3411_2012_256GetKlass());
 }
 
 /**
@@ -972,12 +1186,13 @@ xmlSecTransformGostR3410_2012GostR3411_2012_256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformGostR3410_2012GostR3411_2012_512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3410_2012GostR3411_2012_512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3410_2012GostR3411_2012_512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformGostR3410_2012GostR3411_2012_512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3410_2012GostR3411_2012_512GetKlass());
+    return(functions->transformGostR3410_2012GostR3411_2012_512GetKlass());
 }
 
 
@@ -990,29 +1205,31 @@ xmlSecTransformGostR3410_2012GostR3411_2012_512GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaOaepEnc11GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaOaepEnc11GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaOaepEnc11GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaOaepEnc11GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaOaepEnc11GetKlass());
+    return(functions->transformRsaOaepEnc11GetKlass());
 }
 
 
 /**
- * @brief GOSTR3411_94 digest transform klass.
- * @return pointer to GOSTR3411_94 digest transform klass or NULL if an error
+ * @brief GOST R 34.11-94 digest transform klass.
+ * @return pointer to GOST R 34.11-94 digest transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformGostR3411_94GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3411_94GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3411_94GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformGostR3411_94GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3411_94GetKlass());
+    return(functions->transformGostR3411_94GetKlass());
 }
 
 /**
@@ -1024,12 +1241,13 @@ xmlSecTransformGostR3411_94GetKlass(void) {
 
 xmlSecTransformId
 xmlSecTransformGostR3411_2012_256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3411_2012_256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3411_2012_256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformGostR3411_2012_256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3411_2012_256GetKlass());
+    return(functions->transformGostR3411_2012_256GetKlass());
 }
 
 /**
@@ -1040,12 +1258,13 @@ xmlSecTransformGostR3411_2012_256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformHmacMd5GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacMd5GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacMd5GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformHmacMd5GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformHmacMd5GetKlass());
+    return(functions->transformHmacMd5GetKlass());
 }
 
 /**
@@ -1056,12 +1275,13 @@ xmlSecTransformHmacMd5GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformHmacRipemd160GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacRipemd160GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacRipemd160GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformHmacRipemd160GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformHmacRipemd160GetKlass());
+    return(functions->transformHmacRipemd160GetKlass());
 }
 
 /**
@@ -1072,12 +1292,13 @@ xmlSecTransformHmacRipemd160GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformHmacSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha1GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha1GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformHmacSha1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha1GetKlass());
+    return(functions->transformHmacSha1GetKlass());
 }
 
 /**
@@ -1088,12 +1309,13 @@ xmlSecTransformHmacSha1GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformHmacSha224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha224GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha224GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformHmacSha224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha224GetKlass());
+    return(functions->transformHmacSha224GetKlass());
 }
 
 /**
@@ -1104,12 +1326,13 @@ xmlSecTransformHmacSha224GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformHmacSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformHmacSha256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha256GetKlass());
+    return(functions->transformHmacSha256GetKlass());
 }
 
 /**
@@ -1120,12 +1343,13 @@ xmlSecTransformHmacSha256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformHmacSha384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha384GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha384GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformHmacSha384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha384GetKlass());
+    return(functions->transformHmacSha384GetKlass());
 }
 
 /**
@@ -1136,12 +1360,13 @@ xmlSecTransformHmacSha384GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformHmacSha512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformHmacSha512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha512GetKlass());
+    return(functions->transformHmacSha512GetKlass());
 }
 
 /**
@@ -1152,12 +1377,13 @@ xmlSecTransformHmacSha512GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformMd5GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformMd5GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMd5GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformMd5GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformMd5GetKlass());
+    return(functions->transformMd5GetKlass());
 }
 
 /**
@@ -1168,12 +1394,13 @@ xmlSecTransformMd5GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformMLDSA44GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformMLDSA44GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLDSA44GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformMLDSA44GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformMLDSA44GetKlass());
+    return(functions->transformMLDSA44GetKlass());
 }
 
 /**
@@ -1184,12 +1411,13 @@ xmlSecTransformMLDSA44GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformMLDSA65GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformMLDSA65GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLDSA65GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformMLDSA65GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformMLDSA65GetKlass());
+    return(functions->transformMLDSA65GetKlass());
 }
 
 /**
@@ -1200,13 +1428,15 @@ xmlSecTransformMLDSA65GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformMLDSA87GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformMLDSA87GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLDSA87GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformMLDSA87GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformMLDSA87GetKlass());
+    return(functions->transformMLDSA87GetKlass());
 }
+
 /**
  * @brief The ML-KEM-512 key transport transform klass.
  * @return ML-KEM-512 key transport transform klass or NULL if an error
@@ -1215,12 +1445,13 @@ xmlSecTransformMLDSA87GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformMLKEM512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformMLKEM512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLKEM512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformMLKEM512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformMLKEM512GetKlass());
+    return(functions->transformMLKEM512GetKlass());
 }
 
 /**
@@ -1231,12 +1462,13 @@ xmlSecTransformMLKEM512GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformMLKEM768GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformMLKEM768GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLKEM768GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformMLKEM768GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformMLKEM768GetKlass());
+    return(functions->transformMLKEM768GetKlass());
 }
 
 /**
@@ -1247,28 +1479,30 @@ xmlSecTransformMLKEM768GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformMLKEM1024GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformMLKEM1024GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLKEM1024GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformMLKEM1024GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformMLKEM1024GetKlass());
+    return(functions->transformMLKEM1024GetKlass());
 }
+
 /**
- * @brief PBKDF2 key derivaton transform klass.
- * @return pointer to PBKDF2 key derivaton transform or NULL if an error
+ * @brief PBKDF2 key derivation transform klass.
+ * @return pointer to PBKDF2 key derivation transform or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformPbkdf2GetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformPbkdf2GetKlass == NULL)) {
+xmlSecTransformPbkdf2GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformPbkdf2GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformPbkdf2GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformPbkdf2GetKlass());
+    return(functions->transformPbkdf2GetKlass());
 }
 
 
@@ -1280,12 +1514,13 @@ xmlSecTransformPbkdf2GetKlass(void)
  */
 xmlSecTransformId
 xmlSecTransformRipemd160GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRipemd160GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRipemd160GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRipemd160GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRipemd160GetKlass());
+    return(functions->transformRipemd160GetKlass());
 }
 
 /**
@@ -1296,12 +1531,13 @@ xmlSecTransformRipemd160GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaMd5GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaMd5GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaMd5GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaMd5GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaMd5GetKlass());
+    return(functions->transformRsaMd5GetKlass());
 }
 
 /**
@@ -1312,12 +1548,13 @@ xmlSecTransformRsaMd5GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaRipemd160GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaRipemd160GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaRipemd160GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaRipemd160GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaRipemd160GetKlass());
+    return(functions->transformRsaRipemd160GetKlass());
 }
 
 /**
@@ -1328,12 +1565,13 @@ xmlSecTransformRsaRipemd160GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha1GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha1GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaSha1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha1GetKlass());
+    return(functions->transformRsaSha1GetKlass());
 }
 
 /**
@@ -1344,12 +1582,13 @@ xmlSecTransformRsaSha1GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaSha224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha224GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha224GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaSha224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha224GetKlass());
+    return(functions->transformRsaSha224GetKlass());
 }
 
 /**
@@ -1360,12 +1599,13 @@ xmlSecTransformRsaSha224GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaSha256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha256GetKlass());
+    return(functions->transformRsaSha256GetKlass());
 }
 
 /**
@@ -1376,12 +1616,13 @@ xmlSecTransformRsaSha256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaSha384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha384GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha384GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaSha384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha384GetKlass());
+    return(functions->transformRsaSha384GetKlass());
 }
 
 /**
@@ -1392,12 +1633,13 @@ xmlSecTransformRsaSha384GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaSha512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaSha512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha512GetKlass());
+    return(functions->transformRsaSha512GetKlass());
 }
 
 
@@ -1409,12 +1651,13 @@ xmlSecTransformRsaSha512GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaPssSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPssSha1GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha1GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPssSha1GetKlass());
+    return(functions->transformRsaPssSha1GetKlass());
 }
 
 /**
@@ -1425,12 +1668,13 @@ xmlSecTransformRsaPssSha1GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaPssSha224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPssSha224GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha224GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPssSha224GetKlass());
+    return(functions->transformRsaPssSha224GetKlass());
 }
 
 /**
@@ -1441,12 +1685,13 @@ xmlSecTransformRsaPssSha224GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaPssSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPssSha256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPssSha256GetKlass());
+    return(functions->transformRsaPssSha256GetKlass());
 }
 
 /**
@@ -1457,12 +1702,13 @@ xmlSecTransformRsaPssSha256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaPssSha384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPssSha384GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha384GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPssSha384GetKlass());
+    return(functions->transformRsaPssSha384GetKlass());
 }
 
 /**
@@ -1473,77 +1719,82 @@ xmlSecTransformRsaPssSha384GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaPssSha512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPssSha512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPssSha512GetKlass());
+    return(functions->transformRsaPssSha512GetKlass());
 }
 
 
 /**
- * @brief The RSA-PSS-SHA2-224 signature transform klass.
+ * @brief The RSA-PSS-SHA3-224 signature transform klass.
  * @return RSA-PSS-SHA3-224 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformRsaPssSha3_224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPssSha3_224GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha3_224GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha3_224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPssSha3_224GetKlass());
+    return(functions->transformRsaPssSha3_224GetKlass());
 }
 
 /**
- * @brief The RSA-PSS-SHA2-256 signature transform klass.
+ * @brief The RSA-PSS-SHA3-256 signature transform klass.
  * @return RSA-PSS-SHA3-256 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformRsaPssSha3_256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPssSha3_256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha3_256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha3_256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPssSha3_256GetKlass());
+    return(functions->transformRsaPssSha3_256GetKlass());
 }
 
 /**
- * @brief The RSA-PSS-SHA2-384 signature transform klass.
+ * @brief The RSA-PSS-SHA3-384 signature transform klass.
  * @return RSA-PSS-SHA3-384 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformRsaPssSha3_384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPssSha3_384GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha3_384GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha3_384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPssSha3_384GetKlass());
+    return(functions->transformRsaPssSha3_384GetKlass());
 }
 
 /**
- * @brief The RSA-PSS-SHA2-512 signature transform klass.
+ * @brief The RSA-PSS-SHA3-512 signature transform klass.
  * @return RSA-PSS-SHA3-512 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformRsaPssSha3_512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPssSha3_512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha3_512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha3_512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPssSha3_512GetKlass());
+    return(functions->transformRsaPssSha3_512GetKlass());
 }
 
 
@@ -1555,12 +1806,13 @@ xmlSecTransformRsaPssSha3_512GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaPkcs1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPkcs1GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPkcs1GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaPkcs1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPkcs1GetKlass());
+    return(functions->transformRsaPkcs1GetKlass());
 }
 
 /**
@@ -1572,12 +1824,13 @@ xmlSecTransformRsaPkcs1GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformRsaOaepGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaOaepGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaOaepGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformRsaOaepGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformRsaOaepGetKlass());
+    return(functions->transformRsaOaepGetKlass());
 }
 
 /**
@@ -1588,12 +1841,13 @@ xmlSecTransformRsaOaepGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSLHDSA_SHA2_128fGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_128fGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_128fGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_128fGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_128fGetKlass());
+    return(functions->transformSLHDSA_SHA2_128fGetKlass());
 }
 
 /**
@@ -1604,12 +1858,13 @@ xmlSecTransformSLHDSA_SHA2_128fGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSLHDSA_SHA2_128sGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_128sGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_128sGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_128sGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_128sGetKlass());
+    return(functions->transformSLHDSA_SHA2_128sGetKlass());
 }
 
 /**
@@ -1620,12 +1875,13 @@ xmlSecTransformSLHDSA_SHA2_128sGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSLHDSA_SHA2_192fGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_192fGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_192fGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_192fGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_192fGetKlass());
+    return(functions->transformSLHDSA_SHA2_192fGetKlass());
 }
 
 /**
@@ -1636,12 +1892,13 @@ xmlSecTransformSLHDSA_SHA2_192fGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSLHDSA_SHA2_192sGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_192sGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_192sGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_192sGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_192sGetKlass());
+    return(functions->transformSLHDSA_SHA2_192sGetKlass());
 }
 
 /**
@@ -1652,12 +1909,13 @@ xmlSecTransformSLHDSA_SHA2_192sGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSLHDSA_SHA2_256fGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_256fGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_256fGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_256fGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_256fGetKlass());
+    return(functions->transformSLHDSA_SHA2_256fGetKlass());
 }
 
 /**
@@ -1668,12 +1926,13 @@ xmlSecTransformSLHDSA_SHA2_256fGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSLHDSA_SHA2_256sGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_256sGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_256sGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_256sGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSLHDSA_SHA2_256sGetKlass());
+    return(functions->transformSLHDSA_SHA2_256sGetKlass());
 }
 
 
@@ -1685,12 +1944,13 @@ xmlSecTransformSLHDSA_SHA2_256sGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEdDSAEd25519GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEdDSAEd25519GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd25519GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd25519GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEdDSAEd25519GetKlass());
+    return(functions->transformEdDSAEd25519GetKlass());
 }
 
 /**
@@ -1701,12 +1961,13 @@ xmlSecTransformEdDSAEd25519GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEdDSAEd25519ctxGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEdDSAEd25519ctxGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd25519ctxGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd25519ctxGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEdDSAEd25519ctxGetKlass());
+    return(functions->transformEdDSAEd25519ctxGetKlass());
 }
 
 /**
@@ -1717,12 +1978,13 @@ xmlSecTransformEdDSAEd25519ctxGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEdDSAEd25519phGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEdDSAEd25519phGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd25519phGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd25519phGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEdDSAEd25519phGetKlass());
+    return(functions->transformEdDSAEd25519phGetKlass());
 }
 
 /**
@@ -1733,12 +1995,13 @@ xmlSecTransformEdDSAEd25519phGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEdDSAEd448GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEdDSAEd448GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd448GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd448GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEdDSAEd448GetKlass());
+    return(functions->transformEdDSAEd448GetKlass());
 }
 
 /**
@@ -1749,12 +2012,13 @@ xmlSecTransformEdDSAEd448GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformEdDSAEd448phGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEdDSAEd448phGetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd448phGetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd448phGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEdDSAEd448phGetKlass());
+    return(functions->transformEdDSAEd448phGetKlass());
 }
 
 
@@ -1766,13 +2030,15 @@ xmlSecTransformEdDSAEd448phGetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformGostR3411_2012_512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3411_2012_512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3411_2012_512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformGostR3411_2012_512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3411_2012_512GetKlass());
+    return(functions->transformGostR3411_2012_512GetKlass());
 }
+
 /**
  * @brief SHA-1 digest transform klass.
  * @return pointer to SHA-1 digest transform klass or NULL if an error
@@ -1781,12 +2047,13 @@ xmlSecTransformGostR3411_2012_512GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha1GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha1GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSha1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha1GetKlass());
+    return(functions->transformSha1GetKlass());
 }
 
 /**
@@ -1797,12 +2064,13 @@ xmlSecTransformSha1GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSha224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha224GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha224GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSha224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha224GetKlass());
+    return(functions->transformSha224GetKlass());
 }
 
 /**
@@ -1813,12 +2081,13 @@ xmlSecTransformSha224GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSha256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha256GetKlass());
+    return(functions->transformSha256GetKlass());
 }
 
 /**
@@ -1829,12 +2098,13 @@ xmlSecTransformSha256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSha384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha384GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha384GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSha384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha384GetKlass());
+    return(functions->transformSha384GetKlass());
 }
 
 /**
@@ -1845,12 +2115,13 @@ xmlSecTransformSha384GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSha512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSha512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha512GetKlass());
+    return(functions->transformSha512GetKlass());
 }
 
 
@@ -1862,12 +2133,13 @@ xmlSecTransformSha512GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSha3_224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha3_224GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha3_224GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSha3_224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha3_224GetKlass());
+    return(functions->transformSha3_224GetKlass());
 }
 
 /**
@@ -1878,12 +2150,13 @@ xmlSecTransformSha3_224GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSha3_256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha3_256GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha3_256GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSha3_256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha3_256GetKlass());
+    return(functions->transformSha3_256GetKlass());
 }
 
 /**
@@ -1894,12 +2167,13 @@ xmlSecTransformSha3_256GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSha3_384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha3_384GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha3_384GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSha3_384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha3_384GetKlass());
+    return(functions->transformSha3_384GetKlass());
 }
 
 /**
@@ -1910,12 +2184,13 @@ xmlSecTransformSha3_384GetKlass(void) {
  */
 xmlSecTransformId
 xmlSecTransformSha3_512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha3_512GetKlass == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha3_512GetKlass == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "transformSha3_512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha3_512GetKlass());
+    return(functions->transformSha3_512GetKlass());
 }
 
 
@@ -1939,12 +2214,13 @@ xmlSecTransformSha3_512GetKlass(void) {
  */
 int
 xmlSecCryptoAppInit(const char* config) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppInit == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppInit == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppInit");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppInit(config));
+    return(functions->cryptoAppInit(config));
 }
 
 
@@ -1961,29 +2237,31 @@ xmlSecCryptoAppInit(const char* config) {
  */
 int
 xmlSecCryptoAppShutdown(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppShutdown == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppShutdown == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppShutdown");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppShutdown());
+    return(functions->cryptoAppShutdown());
 }
 
 /**
  * @brief Initializes the keys manager with default stores.
  * @details Initializes @p mngr with simple keys store #xmlSecSimpleKeysStoreId
- * and a default crypto key data stores.
+ * and default crypto key data stores.
  * @param mngr the pointer to keys manager.
  * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrInit == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrInit == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrInit");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrInit(mngr));
+    return(functions->cryptoAppDefaultKeysMngrInit(mngr));
 }
 
 /**
@@ -1996,12 +2274,13 @@ xmlSecCryptoAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
  */
 int
 xmlSecCryptoAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrAdoptKey == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrAdoptKey == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrAdoptKey");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrAdoptKey(mngr, key));
+    return(functions->cryptoAppDefaultKeysMngrAdoptKey(mngr, key));
 }
 
 
@@ -2009,11 +2288,8 @@ xmlSecCryptoAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key)
  * @brief Verifies a key using the keys manager.
  * @details Verifies @p key with the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
  * function:
- * - Checks that key certificate is present
+ * - Checks that the key certificate is present
  * - Checks that key certificate is valid
- *
- * Adds @p key to the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
- * function.
  * @param mngr the pointer to keys manager.
  * @param key the pointer to key.
  * @param keyInfoCtx the key info context for verification.
@@ -2021,12 +2297,13 @@ xmlSecCryptoAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key)
  */
 int
 xmlSecCryptoAppDefaultKeysMngrVerifyKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key, xmlSecKeyInfoCtxPtr keyInfoCtx) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrVerifyKey == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrVerifyKey == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrVerifyKey");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrVerifyKey(mngr, key, keyInfoCtx));
+    return(functions->cryptoAppDefaultKeysMngrVerifyKey(mngr, key, keyInfoCtx));
 }
 
 /**
@@ -2039,16 +2316,17 @@ xmlSecCryptoAppDefaultKeysMngrVerifyKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key
  */
 int
 xmlSecCryptoAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrLoad == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrLoad == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrLoad");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrLoad(mngr, uri));
+    return(functions->cryptoAppDefaultKeysMngrLoad(mngr, uri));
 }
 
 /**
- * @brief Saves keys from @p mngr to  XML keys file.
+ * @brief Saves keys from @p mngr to XML keys file.
  * @param mngr the pointer to keys manager.
  * @param filename the destination filename.
  * @param type the type of keys to save (public/private/symmetric).
@@ -2057,62 +2335,64 @@ xmlSecCryptoAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
 int
 xmlSecCryptoAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename,
                                    xmlSecKeyDataType type) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrSave == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrSave == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrSave");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrSave(mngr, filename, type));
+    return(functions->cryptoAppDefaultKeysMngrSave(mngr, filename, type));
 }
 
 /**
  * @brief Loads a certificate into the keys manager.
  * @details Reads cert from @p filename and adds to the list of trusted or known
- * untrusted certs in @p store.
+ * untrusted certs in @p mngr.
  * @param mngr the keys manager.
  * @param filename the certificate file.
  * @param format the certificate file format.
- * @param type the flag that indicates is the certificate in @p filename
- *                      trusted or not.
+ * @param type the flag that indicates if the certificate in @p filename is trusted or not.
  * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
                                 xmlSecKeyDataFormat format, xmlSecKeyDataType type) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCertLoad == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCertLoad == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCertLoad");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCertLoad(mngr, filename, format, type));
+    return(functions->cryptoAppKeysMngrCertLoad(mngr, filename, format, type));
 }
 
 /**
  * @brief Loads a certificate from memory into the keys manager.
  * @details Reads cert from binary buffer @p data and adds to the list of trusted or known
- * untrusted certs in @p store.
+ * untrusted certs in @p mngr.
  * @param mngr the keys manager.
  * @param data the certificate binary data.
  * @param dataSize the certificate binary data size.
  * @param format the certificate data format.
- * @param type the flag that indicates is the certificate trusted or not.
+ * @param type the flag that indicates if the certificate is trusted or not.
  * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* data,
                                     xmlSecSize dataSize, xmlSecKeyDataFormat format,
                                     xmlSecKeyDataType type) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCertLoadMemory == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCertLoadMemory == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCertLoadMemory");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCertLoadMemory(mngr, data, dataSize, format, type));
+    return(functions->cryptoAppKeysMngrCertLoadMemory(mngr, data, dataSize, format, type));
 }
 
 /**
  * @brief Loads CRLs from a file into the keys manager.
- * @details Reads crls from @p filename and adds to the list of crls in @p store.
+ * @details Reads crls from @p filename and adds to the list of crls in @p mngr.
  * @param mngr the keys manager.
  * @param filename the CRL file.
  * @param format the CRL file format.
@@ -2120,19 +2400,20 @@ xmlSecCryptoAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* 
  */
 int
 xmlSecCryptoAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSecKeyDataFormat format) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCrlLoad == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCrlLoad == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCrlLoad");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCrlLoad(mngr, filename, format));
+    return(functions->cryptoAppKeysMngrCrlLoad(mngr, filename, format));
 }
 
 
 /**
  * @brief Loads and verifies a CRL into the keys manager.
- * @details Reads and verifies the CRL from @p filename.  If verification is successful, the CRL is added to
- * the keys manager @p store.
+ * @details Reads and verifies the CRL from @p filename. If verification is successful, the CRL is added to
+ * the keys manager @p mngr.
  * @param mngr the keys manager.
  * @param filename the CRL file.
  * @param format the CRL file format.
@@ -2143,17 +2424,18 @@ int
 xmlSecCryptoAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *filename,
     xmlSecKeyDataFormat format, xmlSecKeyInfoCtxPtr keyInfoCtx
 ) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCrlLoadAndVerify == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCrlLoadAndVerify == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCrlLoadAndVerify");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCrlLoadAndVerify(mngr, filename, format, keyInfoCtx));
+    return(functions->cryptoAppKeysMngrCrlLoadAndVerify(mngr, filename, format, keyInfoCtx));
 }
 
 /**
  * @brief Loads CRLs from memory into the keys manager.
- * @details Reads crl from binary buffer @p data and adds to the list of crls in @p store.
+ * @details Reads CRLs from binary buffer @p data and adds to the list of crls in @p mngr.
  * @param mngr the keys manager.
  * @param data the CRL binary data.
  * @param dataSize the CRL binary data size.
@@ -2164,12 +2446,13 @@ int
 xmlSecCryptoAppKeysMngrCrlLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* data, xmlSecSize dataSize,
     xmlSecKeyDataFormat format
 ) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCrlLoadMemory == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCrlLoadMemory == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCrlLoadMemory");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCrlLoadMemory(mngr, data, dataSize, format));
+    return(functions->cryptoAppKeysMngrCrlLoadMemory(mngr, data, dataSize, format));
 }
 
 
@@ -2186,20 +2469,21 @@ xmlSecCryptoAppKeysMngrCrlLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* d
 xmlSecKeyPtr
 xmlSecCryptoAppKeyLoadEx(const char *filename, xmlSecKeyDataType type, xmlSecKeyDataFormat format,
                        const char *pwd, void* pwdCallback, void* pwdCallbackCtx) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeyLoadEx == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeyLoadEx == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeyLoadEx");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeyLoadEx(filename, type, format, pwd, pwdCallback, pwdCallbackCtx));
+    return(functions->cryptoAppKeyLoadEx(filename, type, format, pwd, pwdCallback, pwdCallbackCtx));
 }
 
 /**
  * @brief Reads a key from the memory buffer.
  * @param data the binary key data.
  * @param dataSize the size of binary key.
- * @param format the key file format.
- * @param pwd the key file password.
+ * @param format the key data format.
+ * @param pwd the key password.
  * @param pwdCallback the key password callback.
  * @param pwdCallbackCtx the user context for password callback.
  * @return pointer to the key or NULL if an error occurs.
@@ -2207,12 +2491,13 @@ xmlSecCryptoAppKeyLoadEx(const char *filename, xmlSecKeyDataType type, xmlSecKey
 xmlSecKeyPtr
 xmlSecCryptoAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format,
                        const char *pwd, void* pwdCallback, void* pwdCallbackCtx) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeyLoadMemory == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeyLoadMemory == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeyLoadMemory");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeyLoadMemory(data, dataSize, format, pwd, pwdCallback, pwdCallbackCtx));
+    return(functions->cryptoAppKeyLoadMemory(data, dataSize, format, pwd, pwdCallback, pwdCallbackCtx));
 }
 
 /**
@@ -2229,12 +2514,13 @@ xmlSecCryptoAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSec
 xmlSecKeyPtr
 xmlSecCryptoAppPkcs12Load(const char* filename, const char* pwd, void* pwdCallback,
                           void* pwdCallbackCtx) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppPkcs12Load == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppPkcs12Load == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppPkcs12Load");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppPkcs12Load(filename, pwd, pwdCallback, pwdCallbackCtx));
+    return(functions->cryptoAppPkcs12Load(filename, pwd, pwdCallback, pwdCallbackCtx));
 }
 
 /**
@@ -2244,7 +2530,7 @@ xmlSecCryptoAppPkcs12Load(const char* filename, const char* pwd, void* pwdCallba
  * in format=xmlSecKeyDataFormatPkcs12.
  * @param data the PKCS12 binary data.
  * @param dataSize the PKCS12 binary data size.
- * @param pwd the PKCS12 file password.
+ * @param pwd the PKCS12 password.
  * @param pwdCallback the password callback.
  * @param pwdCallbackCtx the user context for password callback.
  * @return pointer to the key or NULL if an error occurs.
@@ -2253,17 +2539,18 @@ xmlSecKeyPtr
 xmlSecCryptoAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
                            const char *pwd, void* pwdCallback,
                            void* pwdCallbackCtx) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppPkcs12LoadMemory == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppPkcs12LoadMemory == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppPkcs12LoadMemory");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppPkcs12LoadMemory(data, dataSize, pwd, pwdCallback, pwdCallbackCtx));
+    return(functions->cryptoAppPkcs12LoadMemory(data, dataSize, pwd, pwdCallback, pwdCallbackCtx));
 }
 
 /**
  * @brief Loads a certificate and adds it to a key.
- * @details Reads the certificate from $@p filename and adds it to key.
+ * @details Reads the certificate from @p filename and adds it to the key.
  * @param key the pointer to key.
  * @param filename the certificate filename.
  * @param format the certificate file format.
@@ -2271,32 +2558,34 @@ xmlSecCryptoAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
  */
 int
 xmlSecCryptoAppKeyCertLoad(xmlSecKeyPtr key, const char* filename, xmlSecKeyDataFormat format) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeyCertLoad == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeyCertLoad == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeyCertLoad");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeyCertLoad(key, filename, format));
+    return(functions->cryptoAppKeyCertLoad(key, filename, format));
 }
 
 /**
  * @brief Loads a certificate from memory and adds it to a key.
- * @details Reads the certificate from memory buffer and adds it to key.
+ * @details Reads the certificate from memory buffer and adds it to the key.
  * @param key the pointer to key.
  * @param data the certificate binary data.
  * @param dataSize the certificate binary data size.
- * @param format the certificate file format.
+ * @param format the certificate data format.
  * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSecSize dataSize,
                                 xmlSecKeyDataFormat format) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeyCertLoadMemory == NULL)) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeyCertLoadMemory == NULL)) {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeyCertLoadMemory");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeyCertLoadMemory(key, data, dataSize, format));
+    return(functions->cryptoAppKeyCertLoadMemory(key, data, dataSize, format));
 }
 
 /**
@@ -2305,12 +2594,19 @@ xmlSecCryptoAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSe
  */
 void*
 xmlSecCryptoAppGetDefaultPwdCallback(void) {
-    if(xmlSecCryptoDLGetFunctions() == NULL) {
+    /* default password callback can be NULL */
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if(functions == NULL)  {
         xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultPwdCallback");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultPwdCallback);
+    return(functions->cryptoAppDefaultPwdCallback);
 }
+
+#else /* XMLSEC_NO_CRYPTO_DYNAMIC_LOADING */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_CRYPTO_DYNAMIC_LOADING */

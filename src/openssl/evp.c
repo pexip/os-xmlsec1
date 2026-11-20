@@ -14,8 +14,6 @@
 #include <string.h>
 
 #include <openssl/evp.h>
-#include <openssl/rand.h>
-#include <openssl/x509.h>
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/base64.h>
@@ -60,6 +58,10 @@ xmlSecOpenSSLGetBNValue(const xmlSecBufferPtr buf, BIGNUM **bigNum) {
 
     bufPtr = xmlSecBufferGetData(buf);
     bufSize = xmlSecBufferGetSize(buf);
+    if((bufPtr == NULL) || (bufSize == 0)) {
+        xmlSecInvalidDataError("BIGNUM value is empty", NULL);
+        return(-1);
+    }
     XMLSEC_OPENSSL_SAFE_CAST_SIZE_TO_SIZE_T(bufSize, bufLen, return(-1), NULL);
 
     (*bigNum) = BN_bin2bn(bufPtr, bufLen, (*bigNum));
@@ -134,11 +136,17 @@ static int               xmlSecOpenSSLEvpKeyDataDuplicate        (xmlSecKeyDataP
 static void              xmlSecOpenSSLEvpKeyDataFinalize         (xmlSecKeyDataPtr data);
 static xmlSecSize        xmlSecOpenSSLEvpKeyDataGetKeySize       (xmlSecKeyDataPtr data);
 static xmlSecKeyDataType xmlSecOpenSSLEvpKeyDataGetType          (xmlSecKeyDataPtr data);
+static int               xmlSecOpenSSLEvpKeyDataKlassCheck       (xmlSecKeyDataKlass* klass);
+
+#define xmlSecOpenSSLEvpKeyDataCheckId(data) \
+    (xmlSecKeyDataIsValid((data)) && \
+     xmlSecOpenSSLEvpKeyDataKlassCheck((data)->id))
 
 
 
 /**
  * @brief Sets the value of key data.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to OpenSSL EVP key data.
  * @param pKey the pointer to EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -163,15 +171,15 @@ xmlSecOpenSSLEvpKeyDataAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
 
 /**
  * @brief Gets the EVP_PKEY from the key data.
+ * @details Returns NULL if the key data is not an OpenSSL EVP key data object.
  * @param data the pointer to OpenSSL EVP data.
- * @return pointer to EVP_PKEY or NULL if an error occurs.
+ * @return a borrowed pointer to EVP_PKEY, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLEvpKeyDataGetEvp(xmlSecKeyDataPtr data) {
     xmlSecOpenSSLEvpKeyDataCtxPtr ctx;
 
-    xmlSecAssert2(xmlSecKeyDataIsValid(data), NULL);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecOpenSSLEvpKeyDataSize), NULL);
+    xmlSecAssert2(xmlSecOpenSSLEvpKeyDataCheckId(data), NULL);
 
     ctx = xmlSecOpenSSLEvpKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, NULL);
@@ -181,8 +189,9 @@ xmlSecOpenSSLEvpKeyDataGetEvp(xmlSecKeyDataPtr data) {
 
 /**
  * @brief Gets the EVP_PKEY from the key.
+ * @details Returns NULL if the key has no value or the value is not an OpenSSL EVP key data object.
  * @param key the pointer to OpenSSL EVP key.
- * @return pointer to EVP_PKEY or NULL if an error occurs.
+ * @return a borrowed pointer to EVP_PKEY, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyGetEvp(xmlSecKeyPtr key) {
@@ -257,7 +266,7 @@ xmlSecOpenSSLEvpKeyDataFinalize(xmlSecKeyDataPtr data) {
     if(ctx->pKey != NULL) {
         EVP_PKEY_free(ctx->pKey);
     }
-    memset(ctx, 0, sizeof(xmlSecOpenSSLEvpKeyDataCtx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLEvpKeyDataCtx));
 }
 
 #ifndef XMLSEC_OPENSSL_API_300
@@ -337,6 +346,7 @@ xmlSecOpenSSLEvpKeyDataGetKeySize(xmlSecKeyDataPtr data) {
 #endif /* XMLSEC_NO_DSA */
 
 #ifndef XMLSEC_NO_DH
+    case EVP_PKEY_DH:
     case EVP_PKEY_DHX:
         {
             DH* dh = NULL;
@@ -426,6 +436,21 @@ xmlSecOpenSSLEvpKeyDataGetKeySize(xmlSecKeyDataPtr data) {
         return(1024);
 #endif /* XMLSEC_NO_GOST2012 */
 
+#ifndef XMLSEC_NO_EDDSA
+    /* key sizes match the values returned by EVP_PKEY_get_bits() on OpenSSL 3.0+ */
+    case EVP_PKEY_ED25519:
+        return(256);
+    case EVP_PKEY_ED448:
+        return(456);
+#endif /* XMLSEC_NO_EDDSA */
+
+#ifndef XMLSEC_NO_XDH
+    case EVP_PKEY_X25519:
+        return(253);
+    case EVP_PKEY_X448:
+        return(448);
+#endif /* XMLSEC_NO_XDH */
+
     default:
         {
             /* for other keys we don't have a good way to get the key size, so return 0 */
@@ -450,7 +475,7 @@ xmlSecOpenSSLEvpKeyDataGetType(xmlSecKeyDataPtr data) {
 #if !defined(OPENSSL_NO_ENGINE)
     if (EVP_PKEY_get0_engine(pKey) != NULL) {
         /* there is no way to determine if a key is public or private when
-         * key is stored on HSM (engine or provder) so we assume it is private
+         * key is stored on HSM (engine or provider) so we assume it is private
          * (see https://github.com/lsh123/xmlsec/issues/588)
          */
         return(xmlSecKeyDataTypePrivate | xmlSecKeyDataTypePublic);
@@ -503,6 +528,7 @@ xmlSecOpenSSLEvpKeyDataGetType(xmlSecKeyDataPtr data) {
 #endif /* XMLSEC_NO_DSA */
 
 #ifndef XMLSEC_NO_DH
+    case EVP_PKEY_DH:
     case EVP_PKEY_DHX:
         {
             DH* dh = NULL;
@@ -559,7 +585,7 @@ xmlSecOpenSSLEvpKeyDataGetType(xmlSecKeyDataPtr data) {
 
     default:
         {
-            /* for other keys we don't have a good way to get the key size, so return 0 */
+            /* for other keys we don't have a good way to get the key type, so return 0 */
             xmlSecOpenSSLError2("EVP_PKEY_base_id", xmlSecKeyDataGetName(data),
                 "unsupported evp key type=%d", EVP_PKEY_base_id(pKey));
             return(xmlSecKeyDataTypeUnknown);
@@ -603,6 +629,81 @@ xmlSecOpenSSLEvpKeyDataGetType(xmlSecKeyDataPtr data) {
 }
 #endif /* XMLSEC_OPENSSL_API_300 */
 
+static int
+xmlSecOpenSSLEvpKeyDataKlassCheck(xmlSecKeyDataKlass* klass) {
+
+#ifndef XMLSEC_NO_DSA
+    if(klass == xmlSecOpenSSLKeyDataDsaId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_DSA */
+
+#ifndef XMLSEC_NO_DH
+    if(klass == xmlSecOpenSSLKeyDataDhId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_DH */
+
+#ifndef XMLSEC_NO_EC
+    if(klass == xmlSecOpenSSLKeyDataEcId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_EC */
+
+#ifndef XMLSEC_NO_GOST
+    if(klass == xmlSecOpenSSLKeyDataGost2001Id) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_GOST */
+
+#ifndef XMLSEC_NO_GOST2012
+    if(klass == xmlSecOpenSSLKeyDataGostR3410_2012_256Id) {
+        return(1);
+    }
+    if(klass == xmlSecOpenSSLKeyDataGostR3410_2012_512Id) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_GOST2012 */
+
+#ifndef XMLSEC_NO_RSA
+    if(klass == xmlSecOpenSSLKeyDataRsaId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_RSA */
+
+#ifndef XMLSEC_NO_MLDSA
+    if(klass == xmlSecOpenSSLKeyDataMLDSAId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_MLDSA */
+
+#ifndef XMLSEC_NO_MLKEM
+    if(klass == xmlSecOpenSSLKeyDataMLKEMId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_MLKEM */
+
+#ifndef XMLSEC_NO_SLHDSA
+    if(klass == xmlSecOpenSSLKeyDataSLHDSAId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_SLHDSA */
+
+#ifndef XMLSEC_NO_EDDSA
+    if(klass == xmlSecOpenSSLKeyDataEdDSAId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_EDDSA */
+
+#ifndef XMLSEC_NO_XDH
+    if(klass == xmlSecOpenSSLKeyDataXdhId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_XDH */
+
+    return(0);
+}
+
 
 /******************************************************************************
  *
@@ -610,9 +711,9 @@ xmlSecOpenSSLEvpKeyDataGetType(xmlSecKeyDataPtr data) {
  *
   *****************************************************************************/
 /**
- * @brief Duplicates @p pKey.
+ * @brief Increments the reference count of @p pKey.
  * @param pKey the pointer to EVP_PKEY.
- * @return pointer to newly created EVP_PKEY object or NULL if an error occurs.
+ * @return the same EVP_PKEY with its reference count incremented, or NULL if an error occurs.
  */
 EVP_PKEY*
 xmlSecOpenSSLEvpKeyDup(EVP_PKEY* pKey) {
@@ -631,7 +732,7 @@ xmlSecOpenSSLEvpKeyDup(EVP_PKEY* pKey) {
 
 #ifdef XMLSEC_OPENSSL_API_300
 
-/* newer implementation don't have id because they use EVP_KEYMGMT */
+/* newer implementations don't have id because they use EVP_KEYMGMT */
 static int
 xmlSecOpenSSLEvpKeyGetId(EVP_PKEY *pKey) {
     const char * typeName;
@@ -701,13 +802,14 @@ xmlSecOpenSSLEvpKeyGetKeyDataId(EVP_PKEY *pKey) {
 
     switch(xmlSecOpenSSLEvpKeyGetId(pKey)) {
 #ifndef XMLSEC_NO_DH
+    case EVP_PKEY_DH:
     case EVP_PKEY_DHX:
         return (xmlSecOpenSSLKeyDataDhId);
 #endif /* XMLSEC_NO_DH */
 
 #ifndef XMLSEC_NO_DSA
     case EVP_PKEY_DSA:
-       return (xmlSecOpenSSLKeyDataDsaId);
+        return (xmlSecOpenSSLKeyDataDsaId);
 #endif /* XMLSEC_NO_DSA */
 
 #ifndef XMLSEC_NO_EC
@@ -777,9 +879,10 @@ xmlSecOpenSSLEvpKeyGetKeyDataId(EVP_PKEY *pKey) {
 }
 
 /**
- * @brief Creates xmlsec key object from OpenSSL key object.
+ * @brief Creates xmlsec key data object from OpenSSL key object.
+ * @details On success, ownership of @p pKey transfers to the returned key data; on failure the caller retains ownership.
  * @param pKey the pointer to EVP_PKEY.
- * @return pointer to newly created xmlsec key or NULL if an error occurs.
+ * @return pointer to the newly created xmlsec key data or NULL if an error occurs.
  */
 xmlSecKeyDataPtr
 xmlSecOpenSSLEvpKeyAdopt(EVP_PKEY *pKey) {
@@ -795,7 +898,7 @@ xmlSecOpenSSLEvpKeyAdopt(EVP_PKEY *pKey) {
         return(NULL);
     }
 
-     data = xmlSecKeyDataCreate(id);
+    data = xmlSecKeyDataCreate(id);
     if(data == NULL) {
         xmlSecInternalError("xmlSecKeyDataCreate", NULL);
         return(NULL);
@@ -827,7 +930,7 @@ static xmlSecKeyDataKlass xmlSecOpenSSLKeyData ## klassName ## Klass = {        
     dataNodeNs,                                 /* const xmlChar* dataNodeNs; */                            \
                                                                                                             \
     /* constructors/destructor */                                                                           \
-    xmlSecOpenSSLEvpKeyDataInitialize,          /* xmlSecKeyDataInitializeMethod initialize; */             \
+    xmlSecOpenSSLEvpKeyDataInitialize,          /* xmlSecKeyDataInitMethod initialize; */             \
     xmlSecOpenSSLEvpKeyDataDuplicate,           /* xmlSecKeyDataDuplicateMethod duplicate; */               \
     xmlSecOpenSSLEvpKeyDataFinalize,            /* xmlSecKeyDataFinalizeMethod finalize; */                 \
     generate,                                   /* xmlSecKeyDataGenerateMethod generate; */                 \
@@ -975,7 +1078,7 @@ xmlSecOpenSSLKeyValueDsaFinalize(xmlSecOpenSSLKeyValueDsaPtr dsaKeyValue) {
     if((dsaKeyValue->notOwner == 0) && (dsaKeyValue->priv_key != NULL)) {
         BN_clear_free(dsaKeyValue->priv_key);
     }
-    memset(dsaKeyValue, 0, sizeof(*dsaKeyValue));
+    OPENSSL_cleanse(dsaKeyValue, sizeof(*dsaKeyValue));
 }
 
 
@@ -1017,6 +1120,7 @@ xmlSecOpenSSLKeyDataDsaGetKlass(void) {
 
 /**
  * @brief Sets the DSA key data value to OpenSSL EVP key.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to DSA key data.
  * @param pKey the pointer to OpenSSL EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -1033,7 +1137,7 @@ xmlSecOpenSSLKeyDataDsaAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
 /**
  * @brief Gets the OpenSSL EVP key from DSA key data.
  * @param data the pointer to DSA key data.
- * @return pointer to OpenSSL EVP key or NULL if an error occurs.
+ * @return a borrowed pointer to OpenSSL EVP key, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyDataDsaGetEvp(xmlSecKeyDataPtr data) {
@@ -1063,39 +1167,42 @@ xmlSecOpenSSLKeyDataDsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 
 #ifndef XMLSEC_OPENSSL_API_300
 
+/* on success, the ownership of @p dsa is transferred to @p data,
+ * on error, the caller is still responsible for destroying it
+ */
 static int
 xmlSecOpenSSLKeyDataDsaAdoptDsa(xmlSecKeyDataPtr data, DSA* dsa) {
     EVP_PKEY* pKey = NULL;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataDsaId), -1);
+    xmlSecAssert2(dsa != NULL, -1);
 
     /* construct new EVP_PKEY */
-    if(dsa != NULL) {
-        pKey = EVP_PKEY_new();
-        if(pKey == NULL) {
-            xmlSecOpenSSLError("EVP_PKEY_new",
-                               xmlSecKeyDataGetName(data));
-            return(-1);
-        }
-        ret = EVP_PKEY_assign_DSA(pKey, dsa);
-        if(ret != 1) {
-            xmlSecOpenSSLError("EVP_PKEY_assign_DSA",
-                               xmlSecKeyDataGetName(data));
-            EVP_PKEY_free(pKey);
-            return(-1);
-        }
+    pKey = EVP_PKEY_new();
+    if(pKey == NULL) {
+        xmlSecOpenSSLError("EVP_PKEY_new", xmlSecKeyDataGetName(data));
+        return(-1);
     }
+
+    ret = EVP_PKEY_assign_DSA(pKey, dsa);
+    if(ret != 1) {
+        xmlSecOpenSSLError("EVP_PKEY_assign_DSA", xmlSecKeyDataGetName(data));
+        EVP_PKEY_free(pKey);
+        return(-1);
+    }
+    /* pKey owns dsa now */
 
     ret = xmlSecOpenSSLKeyDataDsaAdoptEvp(data, pKey);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataDsaAdoptEvp",
-                            xmlSecKeyDataGetName(data));
-        if(pKey != NULL) {
-            EVP_PKEY_free(pKey);
-        }
+        xmlSecInternalError("xmlSecOpenSSLKeyDataDsaAdoptEvp", xmlSecKeyDataGetName(data));
+        DSA_up_ref(dsa); /* give dsa back to the caller (ignore return value) */
+        EVP_PKEY_free(pKey);
         return(-1);
     }
+    /* data owns pKey now */
+
+    /* success: data->pKey owns dsa now */
     return(0);
 }
 
@@ -1120,7 +1227,7 @@ xmlSecOpenSSLKeyDataDsaGetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDsaP
     xmlSecAssert2(dsaKeyValue != NULL, -1);
 
     /* ensure the values are not getting free'd */
-    dsaKeyValue->notOwner =  1;
+    dsaKeyValue->notOwner = 1;
 
     dsa = xmlSecOpenSSLKeyDataDsaGetDsa(data);
     if(dsa == NULL) {
@@ -1187,11 +1294,10 @@ xmlSecOpenSSLKeyDataDsaSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDsaP
 
     ret = xmlSecOpenSSLKeyDataDsaAdoptDsa(data, dsa);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataDsaAdoptDsa",
-            xmlSecKeyDataGetName(data));
+        xmlSecInternalError("xmlSecOpenSSLKeyDataDsaAdoptDsa", xmlSecKeyDataGetName(data));
         goto done;
     }
-    dsa = NULL;
+    dsa = NULL;  /* ownership transferred to AdoptDsa */
 
     /* success */
     res = 0;
@@ -1214,7 +1320,7 @@ xmlSecOpenSSLKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlS
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataDsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     dsa = DSA_new();
     if(dsa == NULL) {
@@ -1242,7 +1348,7 @@ xmlSecOpenSSLKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlS
         xmlSecInternalError("xmlSecOpenSSLKeyDataDsaAdoptDsa", xmlSecKeyDataGetName(data));
         goto done;
     }
-    dsa = NULL;
+    dsa = NULL;  /* ownership transferred to AdoptDsa */
 
     /* success */
     res = 0;
@@ -1291,7 +1397,7 @@ xmlSecOpenSSLKeyDataDsaGetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDsaP
     }
     ret = EVP_PKEY_get_bn_param(pKey, OSSL_PKEY_PARAM_PRIV_KEY, &(dsaKeyValue->priv_key));
     if((ret != 1) || (dsaKeyValue->priv_key == NULL)) {
-       /* ignore the error -- public key doesn't have private component */
+        /* ignore the error -- public key doesn't have private component */
     }
 
     /* success */
@@ -1345,11 +1451,13 @@ xmlSecOpenSSLKeyDataDsaSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDsaP
             xmlSecKeyDataGetName(data));
         goto done;
     }
-    ret = OSSL_PARAM_BLD_push_BN(param_bld, OSSL_PKEY_PARAM_PRIV_KEY, dsaKeyValue->priv_key);
-    if(ret != 1) {
-        xmlSecOpenSSLError("OSSL_PARAM_BLD_push_BN(priv_key)",
-            xmlSecKeyDataGetName(data));
-        goto done;
+    if(dsaKeyValue->priv_key != NULL) {
+        ret = OSSL_PARAM_BLD_push_BN(param_bld, OSSL_PKEY_PARAM_PRIV_KEY, dsaKeyValue->priv_key);
+        if(ret != 1) {
+            xmlSecOpenSSLError("OSSL_PARAM_BLD_push_BN(priv_key)",
+                xmlSecKeyDataGetName(data));
+            goto done;
+        }
     }
 
     params = OSSL_PARAM_BLD_to_param(param_bld);
@@ -1371,16 +1479,18 @@ xmlSecOpenSSLKeyDataDsaSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDsaP
             xmlSecKeyDataGetName(data));
         goto done;
     }
-    ret = EVP_PKEY_fromdata(ctx, &pKey, EVP_PKEY_KEYPAIR, params);
+    /*
+     * If the private key is not present, import only the public key.
+     * Importing a keypair with an empty private key parameter fails.
+     */
+    ret = EVP_PKEY_fromdata(ctx, &pKey, (dsaKeyValue->priv_key != NULL) ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, params);
     if(ret <= 0) {
-        xmlSecOpenSSLError("EVP_PKEY_fromdata",
-            xmlSecKeyDataGetName(data));
+        xmlSecOpenSSLError("EVP_PKEY_fromdata", xmlSecKeyDataGetName(data));
         goto done;
     }
     ret = xmlSecOpenSSLKeyDataDsaAdoptEvp(data, pKey);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataDsaAdoptEvp",
-            xmlSecKeyDataGetName(data));
+        xmlSecInternalError("xmlSecOpenSSLKeyDataDsaAdoptEvp", xmlSecKeyDataGetName(data));
         goto done;
     }
     pKey = NULL;
@@ -1417,7 +1527,7 @@ xmlSecOpenSSLKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlS
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataDsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     /* step 1: generate DSA parameters (p, q, g) */
     pctx = EVP_PKEY_CTX_new_from_name(xmlSecOpenSSLGetLibCtx(), XMLSEC_OPENSSL_DSA_EVP_NAME, NULL);
@@ -1508,7 +1618,7 @@ done:
 
 #endif /* XMLSEC_OPENSSL_API_300 */
 
-xmlSecKeyDataPtr
+static xmlSecKeyDataPtr
 xmlSecOpenSSLKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     xmlSecKeyDataPtr data = NULL;
     xmlSecKeyDataPtr res = NULL;
@@ -1539,7 +1649,7 @@ xmlSecOpenSSLKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
             xmlSecKeyDataKlassGetName(id));
         goto done;
     }
-    /* q */
+    /* g */
     ret = xmlSecOpenSSLGetBNValue(&(dsaValue->g), &(dsaKeyValue.g));
     if(ret < 0) {
         xmlSecInternalError("xmlSecOpenSSLGetBNValue(g)",
@@ -1555,7 +1665,7 @@ xmlSecOpenSSLKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     }
     /* x (only for private key) */
     if(xmlSecBufferGetSize(&(dsaValue->x)) > 0) {
-        /* p */
+        /* x */
         ret = xmlSecOpenSSLGetBNValue(&(dsaValue->x), &(dsaKeyValue.priv_key));
         if(ret < 0) {
             xmlSecInternalError("xmlSecOpenSSLGetBNValue(x)",
@@ -1573,7 +1683,7 @@ xmlSecOpenSSLKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
 
     ret = xmlSecOpenSSLKeyDataDsaSetValue(data, &dsaKeyValue);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataDsaSetValue()",
+        xmlSecInternalError("xmlSecOpenSSLKeyDataDsaSetValue",
             xmlSecKeyDataKlassGetName(id));
         goto done;
     }
@@ -1653,7 +1763,7 @@ xmlSecOpenSSLKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /* x (only if availabel and requested) */
+    /* x (only if available and requested) */
     if((writePrivateKey != 0) && (dsaKeyValue.priv_key != NULL)) {
         ret = xmlSecOpenSSLSetBNValue(dsaKeyValue.priv_key, &(dsaValue->x));
         if(ret < 0) {
@@ -1703,6 +1813,8 @@ typedef struct _xmlSecOpenSSLKeyValueDh {
  *
  * The DH key type uses PKCS#3 format which saves p and g, but not the 'q' value. The DHX key
  * type uses X9.42 format which saves the value of 'q' and this must be used for FIPS186-4.
+ * Keys in both formats are accepted; the 'DHX' name is used to create new keys because it
+ * supports the 'q' value.
  */
 #define XMLSEC_OPENSSL_DH_EVP_NAME              "DHX"
 
@@ -1738,7 +1850,7 @@ xmlSecOpenSSLKeyValueDhFinalize(xmlSecOpenSSLKeyValueDhPtr dhKeyValue) {
     if((dhKeyValue->notOwner == 0) && (dhKeyValue->pgenCounter != NULL)) {
         BN_clear_free(dhKeyValue->pgenCounter);
     }
-    memset(dhKeyValue, 0, sizeof(*dhKeyValue));
+    OPENSSL_cleanse(dhKeyValue, sizeof(*dhKeyValue));
 }
 
 
@@ -1779,6 +1891,7 @@ xmlSecOpenSSLKeyDataDhGetKlass(void) {
 
 /**
  * @brief Sets the DH key data value to OpenSSL EVP key.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to DH key data.
  * @param pKey the pointer to OpenSSL EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -1787,7 +1900,11 @@ int
 xmlSecOpenSSLKeyDataDhAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataDhId), -1);
     xmlSecAssert2(pKey != NULL, -1);
-    xmlSecAssert2(EVP_PKEY_base_id(pKey) == EVP_PKEY_DHX, -1);
+    /*
+     * DH keys can have two types: EVP_PKEY_DH (PKCS#3 form, no 'q' value) and
+     * EVP_PKEY_DHX (X9.42 form, with 'q' value).
+     */
+    xmlSecAssert2((EVP_PKEY_base_id(pKey) == EVP_PKEY_DH) || (EVP_PKEY_base_id(pKey) == EVP_PKEY_DHX), -1);
 
     return(xmlSecOpenSSLEvpKeyDataAdoptEvp(data, pKey));
 }
@@ -1795,7 +1912,7 @@ xmlSecOpenSSLKeyDataDhAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
 /**
  * @brief Gets the OpenSSL EVP key from DH key data.
  * @param data the pointer to DH key data.
- * @return pointer to OpenSSL EVP key or NULL if an error occurs.
+ * @return a borrowed pointer to OpenSSL EVP key, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyDataDhGetEvp(xmlSecKeyDataPtr data) {
@@ -1825,39 +1942,42 @@ xmlSecOpenSSLKeyDataDhXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 
 #ifndef XMLSEC_OPENSSL_API_300
 
+/* on success, the ownership of @p dh is transferred to @p data,
+ * on error, the caller is still responsible for destroying it
+ */
 static int
 xmlSecOpenSSLKeyDataDhAdoptDh(xmlSecKeyDataPtr data, DH* dh) {
     EVP_PKEY* pKey = NULL;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataDhId), -1);
+    xmlSecAssert2(dh != NULL, -1);
 
     /* construct new EVP_PKEY */
-    if(dh != NULL) {
-        pKey = EVP_PKEY_new();
-        if(pKey == NULL) {
-            xmlSecOpenSSLError("EVP_PKEY_new",
-                               xmlSecKeyDataGetName(data));
-            return(-1);
-        }
-        ret = EVP_PKEY_assign_DH(pKey, dh);
-        if(ret != 1) {
-            xmlSecOpenSSLError("EVP_PKEY_assign_DH",
-                               xmlSecKeyDataGetName(data));
-            EVP_PKEY_free(pKey);
-            return(-1);
-        }
+    pKey = EVP_PKEY_new();
+    if(pKey == NULL) {
+        xmlSecOpenSSLError("EVP_PKEY_new", xmlSecKeyDataGetName(data));
+        return(-1);
     }
+
+    ret = EVP_PKEY_assign_DH(pKey, dh);
+    if(ret != 1) {
+        xmlSecOpenSSLError("EVP_PKEY_assign_DH", xmlSecKeyDataGetName(data));
+        EVP_PKEY_free(pKey);
+        return(-1);
+    }
+    /* pKey owns dh now */
 
     ret = xmlSecOpenSSLKeyDataDhAdoptEvp(data, pKey);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataDhAdoptEvp",
-                            xmlSecKeyDataGetName(data));
-        if(pKey != NULL) {
-            EVP_PKEY_free(pKey);
-        }
+        xmlSecInternalError("xmlSecOpenSSLKeyDataDhAdoptEvp", xmlSecKeyDataGetName(data));
+        DH_up_ref(dh); /* give dh back to the caller (ignore return value) */
+        EVP_PKEY_free(pKey);
         return(-1);
     }
+    /* data owns pKey now */
+
+    /* success: data->pKey owns dh now */
     return(0);
 }
 
@@ -1868,7 +1988,7 @@ xmlSecOpenSSLKeyDataDhGetDh(xmlSecKeyDataPtr data) {
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataDhId), NULL);
 
     pKey = xmlSecOpenSSLKeyDataDhGetEvp(data);
-    xmlSecAssert2((pKey == NULL) || (EVP_PKEY_base_id(pKey) == EVP_PKEY_DHX), NULL);
+    xmlSecAssert2((pKey == NULL) || (EVP_PKEY_base_id(pKey) == EVP_PKEY_DH) || (EVP_PKEY_base_id(pKey) == EVP_PKEY_DHX), NULL);
 
     return((pKey != NULL) ? EVP_PKEY_get0_DH(pKey) : NULL);
 }
@@ -1929,7 +2049,8 @@ xmlSecOpenSSLKeyDataDhSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDhPtr
         goto done;
     }
 
-    if((dhKeyValue->p != NULL) && (dhKeyValue->q != NULL) && (dhKeyValue->generator != NULL)) {
+    if((dhKeyValue->p != NULL) && (dhKeyValue->generator != NULL)) {
+        /* the subgroup order is optional; DH_set0_pqg() accepts a NULL q */
         ret = DH_set0_pqg(dh, dhKeyValue->p, dhKeyValue->q, dhKeyValue->generator);
         if(ret != 1) {
             xmlSecOpenSSLError("DH_set0_pqg", xmlSecKeyDataGetName(data));
@@ -1949,11 +2070,10 @@ xmlSecOpenSSLKeyDataDhSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDhPtr
 
     ret = xmlSecOpenSSLKeyDataDhAdoptDh(data, dh);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataDhAdoptDh",
-            xmlSecKeyDataGetName(data));
+        xmlSecInternalError("xmlSecOpenSSLKeyDataDhAdoptDh", xmlSecKeyDataGetName(data));
         goto done;
     }
-    dh = NULL;
+    dh = NULL;  /* ownership transferred to data */
 
     /* success */
     res = 0;
@@ -1975,7 +2095,7 @@ xmlSecOpenSSLKeyDataDhGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSe
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataDhId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     dh = DH_new();
     if(dh == NULL) {
@@ -2003,7 +2123,7 @@ xmlSecOpenSSLKeyDataDhGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSe
         xmlSecInternalError("xmlSecOpenSSLKeyDataDhAdoptDh", xmlSecKeyDataGetName(data));
         goto done;
     }
-    dh = NULL;
+    dh = NULL;  /* ownership transferred to data */
 
     /* success */
     res = 0;
@@ -2036,8 +2156,7 @@ xmlSecOpenSSLKeyDataDhGetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDhPtr
     }
     ret = EVP_PKEY_get_bn_param(pKey, OSSL_PKEY_PARAM_FFC_Q, &(dhKeyValue->q));
     if((ret != 1) || (dhKeyValue->q == NULL)) {
-        xmlSecOpenSSLError("EVP_PKEY_get_bn_param(q)", xmlSecKeyDataGetName(data));
-        return(-1);
+        /* ignore the error since q is optional for DH keys in the PKCS#3 form */
     }
     ret = EVP_PKEY_get_bn_param(pKey, OSSL_PKEY_PARAM_FFC_G, &(dhKeyValue->generator));
     if((ret != 1) || (dhKeyValue->generator == NULL)) {
@@ -2054,18 +2173,16 @@ xmlSecOpenSSLKeyDataDhGetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDhPtr
         /* ignore the error since public keys don't have private component */
     }
 
-    /* Ignore seed and pgenCounter
+    /* seed and pgenCounter are optional; they are only present for DH keys
+     * whose domain parameters were generated from a seed (PKCS#3/X9.42) */
     ret = EVP_PKEY_get_bn_param(pKey, OSSL_PKEY_PARAM_FFC_SEED, &(dhKeyValue->seed));
     if((ret != 1) || (dhKeyValue->seed == NULL)) {
-        xmlSecOpenSSLError("EVP_PKEY_get_bn_param(seed)", xmlSecKeyDataGetName(data));
-        return(-1);
+        /* ignore the error since seed is optional for DH keys */
     }
     ret = EVP_PKEY_get_bn_param(pKey, OSSL_PKEY_PARAM_FFC_PCOUNTER, &(dhKeyValue->pgenCounter));
     if((ret != 1) || (dhKeyValue->pgenCounter == NULL)) {
-        xmlSecOpenSSLError("EVP_PKEY_get_bn_param(pgenCounter)", xmlSecKeyDataGetName(data));
-        return(-1);
+        /* ignore the error since pgenCounter is optional for DH keys */
     }
-    */
 
     /* success */
     return(0);
@@ -2139,6 +2256,14 @@ xmlSecOpenSSLKeyDataDhSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDhPtr
             goto done;
         }
     }
+    if(dhKeyValue->private != NULL) {
+        ret = OSSL_PARAM_BLD_push_BN(param_bld, OSSL_PKEY_PARAM_PRIV_KEY, dhKeyValue->private);
+        if(ret != 1) {
+            xmlSecOpenSSLError("OSSL_PARAM_BLD_push_BN(private)",
+                xmlSecKeyDataGetName(data));
+            goto done;
+        }
+    }
 
     /* create params */
     params = OSSL_PARAM_BLD_to_param(param_bld);
@@ -2160,7 +2285,11 @@ xmlSecOpenSSLKeyDataDhSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueDhPtr
             xmlSecKeyDataGetName(data));
         goto done;
     }
-    ret = EVP_PKEY_fromdata(ctx, &pKey, EVP_PKEY_KEYPAIR, params);
+    /*
+     * If the private key is not present, import only the public key.
+     * Importing a keypair with an empty private key parameter fails.
+     */
+    ret = EVP_PKEY_fromdata(ctx, &pKey, (dhKeyValue->private != NULL) ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, params);
     if(ret <= 0) {
         xmlSecOpenSSLError("EVP_PKEY_fromdata",
             xmlSecKeyDataGetName(data));
@@ -2206,7 +2335,7 @@ xmlSecOpenSSLKeyDataDhGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSe
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataDhId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     /* step 1: generate DH parameters (p, g) */
     pctx = EVP_PKEY_CTX_new_from_name(xmlSecOpenSSLGetLibCtx(), XMLSEC_OPENSSL_DH_EVP_NAME, NULL);
@@ -2301,7 +2430,7 @@ done:
 #endif /* XMLSEC_OPENSSL_API_300 */
 
 
-xmlSecKeyDataPtr
+static xmlSecKeyDataPtr
 xmlSecOpenSSLKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
     xmlSecKeyDataPtr data = NULL;
     xmlSecKeyDataPtr res = NULL;
@@ -2311,6 +2440,14 @@ xmlSecOpenSSLKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
     xmlSecAssert2(id == xmlSecOpenSSLKeyDataDhId, NULL);
     xmlSecAssert2(dhValue != NULL, NULL);
 
+    /* a DH key value requires the prime and the generator; without them
+     * the resulting key cannot be used for key agreement */
+    if((xmlSecBufferGetSize(&(dhValue->p)) == 0) || (xmlSecBufferGetSize(&(dhValue->generator)) == 0)) {
+        xmlSecInvalidDataError("DH key value is missing the <P> or <Generator> element",
+            xmlSecKeyDataKlassGetName(id));
+        return(NULL);
+    }
+
     ret = xmlSecOpenSSLKeyValueDhInitialize(&dhKeyValue);
     if(ret < 0) {
         xmlSecInternalError("xmlSecOpenSSLKeyValueDhInitialize",
@@ -2318,7 +2455,7 @@ xmlSecOpenSSLKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
         goto done;
     }
 
-    /* p: optional */
+    /* p: required (validated above) */
     if (xmlSecBufferGetSize(&(dhValue->p)) > 0) {
         ret = xmlSecOpenSSLGetBNValue(&(dhValue->p), &(dhKeyValue.p));
         if(ret < 0) {
@@ -2336,7 +2473,7 @@ xmlSecOpenSSLKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
             goto done;
         }
     }
-    /* generator: optional */
+    /* generator: required (validated above) */
     if (xmlSecBufferGetSize(&(dhValue->generator)) > 0) {
         ret = xmlSecOpenSSLGetBNValue(&(dhValue->generator), &(dhKeyValue.generator));
         if(ret < 0) {
@@ -2380,7 +2517,7 @@ xmlSecOpenSSLKeyDataDhRead(xmlSecKeyDataId id, xmlSecKeyValueDhPtr dhValue) {
 
     ret = xmlSecOpenSSLKeyDataDhSetValue(data, &dhKeyValue);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataDhSetValue()",
+        xmlSecInternalError("xmlSecOpenSSLKeyDataDhSetValue",
             xmlSecKeyDataKlassGetName(id));
         goto done;
     }
@@ -2409,7 +2546,7 @@ xmlSecOpenSSLKeyDataDhWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKey
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataDhId), -1);
     xmlSecAssert2(dhValue != NULL, -1);
-    UNREFERENCED_PARAMETER(writePrivateKey);
+    XMLSEC_UNREFERENCED(writePrivateKey);
 
     /* first, get all values */
     ret = xmlSecOpenSSLKeyValueDhInitialize(&dhKeyValue);
@@ -2553,6 +2690,7 @@ xmlSecOpenSSLKeyDataEcGetKlass(void) {
 
 /**
  * @brief Sets the EC key data value to OpenSSL EVP key.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to EC key data.
  * @param pKey the pointer to OpenSSL EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -2568,7 +2706,7 @@ xmlSecOpenSSLKeyDataEcAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
 /**
  * @brief Gets the OpenSSL EVP key from EC key data.
  * @param data the pointer to EC key data.
- * @return pointer to OpenSSL EVP key or NULL if an error occurs.
+ * @return a borrowed pointer to OpenSSL EVP key, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyDataEcGetEvp(xmlSecKeyDataPtr data) {
@@ -2642,6 +2780,9 @@ xmlSecOpenSSLKeyDataEcGetEcKey(xmlSecKeyDataPtr data) {
     return((pKey != NULL) ? EVP_PKEY_get0_EC_KEY(pKey) : NULL);
 }
 
+/* on success, the ownership of @p ecKey is transferred to @p data,
+ * on error, the caller is still responsible for destroying it
+ */
 static int
 xmlSecOpenSSLKeyDataEcSetEcKey(xmlSecKeyDataPtr data,  EC_KEY* ecKey) {
     EVP_PKEY* pKey;
@@ -2662,7 +2803,7 @@ xmlSecOpenSSLKeyDataEcSetEcKey(xmlSecKeyDataPtr data,  EC_KEY* ecKey) {
 
     ret = EVP_PKEY_set1_EC_KEY(pKey, ecKey);
     if(ret != 1) {
-        xmlSecOpenSSLError("EVP_PKEY_new", xmlSecKeyDataGetName(data));
+        xmlSecOpenSSLError("EVP_PKEY_set1_EC_KEY", xmlSecKeyDataGetName(data));
         EVP_PKEY_free(pKey);
         return(-1);
     }
@@ -2673,7 +2814,11 @@ xmlSecOpenSSLKeyDataEcSetEcKey(xmlSecKeyDataPtr data,  EC_KEY* ecKey) {
         EVP_PKEY_free(pKey);
         return(-1);
     }
-    pKey = NULL; /* owned by data */
+    /* data owns pKey now */
+
+    /* success: EVP_PKEY_set1_EC_KEY copied ecKey into pKey, so this function
+     * owns ecKey and frees it below */
+    EC_KEY_free(ecKey);
     return(0);
 }
 
@@ -2687,7 +2832,6 @@ xmlSecOpenSSLKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKey
     const xmlChar * curve_oid;
     xmlSecByte * pubkeyData;
     xmlSecSize pubkeySize;
-    size_t pubkeyLen;
     int nid;
     int ret;
 
@@ -2735,12 +2879,11 @@ xmlSecOpenSSLKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKey
     }
 
     /* the point is encoded as z||x||y, where z is the octet 0x04  */
-    pubkeyLen = EC_POINT_point2oct(group, pubkey, POINT_CONVERSION_UNCOMPRESSED, NULL, 0, NULL);
-    if(pubkeyLen <= 0) {
+    pubkeySize = EC_POINT_point2oct(group, pubkey, POINT_CONVERSION_UNCOMPRESSED, NULL, 0, NULL);
+    if(pubkeySize <= 0) {
         xmlSecOpenSSLError("EC_POINT_point2oct(1)",  xmlSecKeyDataGetName(data));
         return(-1);
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(pubkeyLen, pubkeySize, return(-1), xmlSecKeyDataGetName(data));
 
     ret = xmlSecBufferSetSize(&(ecValue->pubkey), pubkeySize);
     if(ret < 0) {
@@ -2751,14 +2894,13 @@ xmlSecOpenSSLKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKey
     pubkeyData = xmlSecBufferGetData(&(ecValue->pubkey));
     xmlSecAssert2(pubkeyData != NULL, -1);
 
-    pubkeyLen = EC_POINT_point2oct(group, pubkey, POINT_CONVERSION_UNCOMPRESSED, pubkeyData, pubkeyLen, NULL);
-    if(pubkeyLen <= 0) {
+    pubkeySize = EC_POINT_point2oct(group, pubkey, POINT_CONVERSION_UNCOMPRESSED, pubkeyData, pubkeySize, NULL);
+    if(pubkeySize <= 0) {
         xmlSecOpenSSLError("EC_POINT_point2oct(2)",  xmlSecKeyDataGetName(data));
         return(-1);
     }
 
     /* just in case, reset the size again */
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(pubkeyLen, pubkeySize, return(-1), xmlSecKeyDataGetName(data));
     ret = xmlSecBufferSetSize(&(ecValue->pubkey), pubkeySize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetSize", NULL,
@@ -2812,6 +2954,7 @@ xmlSecOpenSSLKeyDataEcSetValue(xmlSecKeyDataPtr data, const xmlChar* curveOid, x
         xmlSecOpenSSLError("EC_POINT_new",  xmlSecKeyDataGetName(data));
         goto done;
     }
+    /* EC_POINT_oct2point() validates that the point is on the curve */
     ret = EC_POINT_oct2point(group, point, pubkeyData, pubkeySize, NULL);
     if(ret != 1) {
         xmlSecOpenSSLError("EC_POINT_oct2point",  xmlSecKeyDataGetName(data));
@@ -2843,6 +2986,7 @@ xmlSecOpenSSLKeyDataEcSetValue(xmlSecKeyDataPtr data, const xmlChar* curveOid, x
         xmlSecInternalError("xmlSecOpenSSLKeyDataEcSetEcKey", xmlSecKeyDataGetName(data));
         goto done;
     }
+    eckey = NULL; /* data holds a copy of eckey now */
 
     /* success */
     res = 0;
@@ -2854,7 +2998,7 @@ done:
     if(group != NULL) {
         EC_GROUP_free(group);
     }
-    if(eckey!= NULL) {
+    if(eckey != NULL) {
         EC_KEY_free(eckey);
     }
     return(res);
@@ -2899,7 +3043,6 @@ xmlSecOpenSSLKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKey
     char curve_name[128];
     size_t curve_name_len = 0;
     unsigned char *pubkey_data = NULL;
-    size_t pubkey_len = 0;
     xmlSecSize pubkey_size;
     int ret;
 
@@ -2915,7 +3058,7 @@ xmlSecOpenSSLKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKey
     /* curve name first */
     ret = EVP_PKEY_get_utf8_string_param(pKey, OSSL_PKEY_PARAM_GROUP_NAME,
             curve_name, sizeof(curve_name), &curve_name_len);
-    if((ret != 1) || (curve_name_len <= 0) || (curve_name_len >= sizeof(curve_name))) {
+    if((ret != 1) || (curve_name_len == 0) || (curve_name_len >= sizeof(curve_name))) {
         xmlSecOpenSSLError("EVP_PKEY_get_utf8_string_param(GROUP_NAME)", xmlSecKeyDataGetName(data));
         return(-1);
     }
@@ -2934,14 +3077,13 @@ xmlSecOpenSSLKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKey
     }
 
     /* pubkey */
-    pubkey_len = EVP_PKEY_get1_encoded_public_key(pKey, &pubkey_data);
-    if(pubkey_len == 0) {
+    pubkey_size = EVP_PKEY_get1_encoded_public_key(pKey, &pubkey_data);
+    if(pubkey_size == 0) {
         xmlSecOpenSSLError("EVP_PKEY_get1_encoded_public_key", xmlSecKeyDataGetName(data));
         return(-1);
     }
     xmlSecAssert2(pubkey_data != NULL, -1);
 
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(pubkey_len, pubkey_size, return(-1), xmlSecKeyDataGetName(data));
     ret = xmlSecBufferSetData(&(ecValue->pubkey), pubkey_data, pubkey_size);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferSetData(pubkey)", xmlSecKeyDataGetName(data));
@@ -3053,7 +3195,7 @@ xmlSecOpenSSLKeyDataEcXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
         xmlSecOpenSSLKeyDataEcWrite));
 }
 
-xmlSecKeyDataPtr
+static xmlSecKeyDataPtr
 xmlSecOpenSSLKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
     xmlSecKeyDataPtr data = NULL;
     xmlSecKeyDataPtr res = NULL;
@@ -3072,7 +3214,7 @@ xmlSecOpenSSLKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
 
     ret = xmlSecOpenSSLKeyDataEcSetValue(data, ecValue->curve, &(ecValue->pubkey));
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataEcSetValue()", xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecOpenSSLKeyDataEcSetValue", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -3141,7 +3283,7 @@ xmlSecOpenSSLKeyValueRsaFinalize(xmlSecOpenSSLKeyValueRsaPtr rsaKeyValue) {
     if((rsaKeyValue->notOwner == 0) && (rsaKeyValue->d != NULL)) {
         BN_clear_free(rsaKeyValue->d);
     }
-    memset(rsaKeyValue, 0, sizeof(*rsaKeyValue));
+    OPENSSL_cleanse(rsaKeyValue, sizeof(*rsaKeyValue));
 }
 
 /******************************************************************************
@@ -3227,6 +3369,7 @@ xmlSecOpenSSLKeyDataRsaGetKlass(void) {
 
 /**
  * @brief Sets the RSA key data value to OpenSSL EVP key.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to RSA key data.
  * @param pKey the pointer to OpenSSL EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -3243,7 +3386,7 @@ xmlSecOpenSSLKeyDataRsaAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
 /**
  * @brief Gets the OpenSSL EVP key from RSA key data.
  * @param data the pointer to RSA key data.
- * @return pointer to OpenSSL EVP key or NULL if an error occurs.
+ * @return a borrowed pointer to OpenSSL EVP key, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyDataRsaGetEvp(xmlSecKeyDataPtr data) {
@@ -3272,40 +3415,42 @@ xmlSecOpenSSLKeyDataRsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 }
 
 #ifndef XMLSEC_OPENSSL_API_300
+
+/* on success, the ownership of @p rsa is transferred to @p data,
+ * on error, the caller is still responsible for destroying it
+ */
 static int
 xmlSecOpenSSLKeyDataRsaAdoptRsa(xmlSecKeyDataPtr data, RSA* rsa) {
     EVP_PKEY* pKey = NULL;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataRsaId), -1);
+    xmlSecAssert2(rsa != NULL, -1);
 
     /* construct new EVP_PKEY */
-    if(rsa != NULL) {
-        pKey = EVP_PKEY_new();
-        if(pKey == NULL) {
-            xmlSecOpenSSLError("EVP_PKEY_new",
-                               xmlSecKeyDataGetName(data));
-            return(-1);
-        }
-
-        ret = EVP_PKEY_assign_RSA(pKey, rsa);
-        if(ret != 1) {
-            xmlSecOpenSSLError("EVP_PKEY_assign_RSA",
-                               xmlSecKeyDataGetName(data));
-            EVP_PKEY_free(pKey);
-            return(-1);
-        }
+    pKey = EVP_PKEY_new();
+    if(pKey == NULL) {
+        xmlSecOpenSSLError("EVP_PKEY_new", xmlSecKeyDataGetName(data));
+        return(-1);
     }
+    ret = EVP_PKEY_assign_RSA(pKey, rsa);
+    if(ret != 1) {
+        xmlSecOpenSSLError("EVP_PKEY_assign_RSA", xmlSecKeyDataGetName(data));
+        EVP_PKEY_free(pKey);
+        return(-1);
+    }
+    /* pKey owns rsa now */
 
     ret = xmlSecOpenSSLKeyDataRsaAdoptEvp(data, pKey);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataRsaAdoptEvp",
-                            xmlSecKeyDataGetName(data));
-        if(pKey != NULL) {
-            EVP_PKEY_free(pKey);
-        }
+        xmlSecInternalError("xmlSecOpenSSLKeyDataRsaAdoptEvp", xmlSecKeyDataGetName(data));
+        RSA_up_ref(rsa); /* give rsa back to the caller (ignore return value) */
+        EVP_PKEY_free(pKey);
         return(-1);
     }
+    /* data owns pKey now */
+
+    /* success: data -> pKey owns rsa now */
     return(0);
 }
 
@@ -3333,7 +3478,7 @@ xmlSecOpenSSLKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlS
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataRsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     /* create publicExponent */
     publicExponent = BN_new();
@@ -3367,8 +3512,7 @@ xmlSecOpenSSLKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlS
         xmlSecInternalError("xmlSecOpenSSLKeyDataRsaAdoptRsa", xmlSecKeyDataGetName(data));
         goto done;
     }
-    rsa = NULL;
-
+    rsa = NULL;  /* ownership transferred to AdoptRsa */
 
     /* success */
     res = 0;
@@ -3392,7 +3536,7 @@ xmlSecOpenSSLKeyDataRsaGetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueRsaP
     xmlSecAssert2(rsaKeyValue != NULL, -1);
 
     /* ensure the values are not getting free'd */
-    rsaKeyValue->notOwner =  1;
+    rsaKeyValue->notOwner = 1;
 
     rsa = xmlSecOpenSSLKeyDataRsaGetRsa(data);
     if(rsa == NULL) {
@@ -3422,6 +3566,8 @@ xmlSecOpenSSLKeyDataRsaSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueRsaP
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataRsaId), -1);
     xmlSecAssert2(rsaKeyValue != NULL, -1);
+    xmlSecAssert2(rsaKeyValue->e != NULL, -1);
+    xmlSecAssert2(rsaKeyValue->n != NULL, -1);
 
     rsa = RSA_new();
     if(rsa == NULL) {
@@ -3445,7 +3591,7 @@ xmlSecOpenSSLKeyDataRsaSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueRsaP
             xmlSecKeyDataGetName(data));
         goto done;
     }
-    rsa = NULL;
+    rsa = NULL;  /* ownership transferred to AdoptRsa */
 
     /* success */
     res = 0;
@@ -3471,7 +3617,7 @@ xmlSecOpenSSLKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlS
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataRsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     /* create publicExponent */
     publicExponent = BN_new();
@@ -3496,7 +3642,7 @@ xmlSecOpenSSLKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlS
     }
     ret = EVP_PKEY_keygen_init(pctx);
     if(ret <= 0) {
-        xmlSecOpenSSLError("EVP_PKEY_paramgen_init",
+        xmlSecOpenSSLError("EVP_PKEY_keygen_init",
             xmlSecKeyDataGetName(data));
         goto done;
     }
@@ -3525,7 +3671,7 @@ xmlSecOpenSSLKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlS
     }
     ret = EVP_PKEY_CTX_set_params(pctx, params);
     if(ret <= 0) {
-        xmlSecOpenSSLError("EVP_PKEY_CTX_set_param",
+        xmlSecOpenSSLError("EVP_PKEY_CTX_set_params",
             xmlSecKeyDataGetName(data));
         goto done;
     }
@@ -3576,17 +3722,17 @@ xmlSecOpenSSLKeyDataRsaGetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueRsaP
     xmlSecAssert2(rsaKeyValue != NULL, -1);
 
     pKey = xmlSecOpenSSLKeyDataRsaGetEvp(data);
-    xmlSecAssert2(pKey != NULL, xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(pKey != NULL, -1);
 
     ret = EVP_PKEY_get_bn_param(pKey, OSSL_PKEY_PARAM_RSA_N, &(rsaKeyValue->n));
     if((ret != 1) || (rsaKeyValue->n == NULL)) {
         xmlSecOpenSSLError("EVP_PKEY_get_bn_param(n)", xmlSecKeyDataGetName(data));
-       return(-1);
+        return(-1);
     }
     ret = EVP_PKEY_get_bn_param(pKey, OSSL_PKEY_PARAM_RSA_E, &(rsaKeyValue->e));
     if((ret != 1) || (rsaKeyValue->e == NULL)) {
         xmlSecOpenSSLError("EVP_PKEY_get_bn_param(e)", xmlSecKeyDataGetName(data));
-       return(-1);
+        return(-1);
     }
     ret = EVP_PKEY_get_bn_param(pKey, OSSL_PKEY_PARAM_RSA_D, &(rsaKeyValue->d));
     if((ret != 1) || (rsaKeyValue->d == NULL)) {
@@ -3609,6 +3755,8 @@ xmlSecOpenSSLKeyDataRsaSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueRsaP
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataRsaId), -1);
     xmlSecAssert2(rsaKeyValue != NULL, -1);
+    xmlSecAssert2(rsaKeyValue->e != NULL, -1);
+    xmlSecAssert2(rsaKeyValue->n != NULL, -1);
 
     param_bld = OSSL_PARAM_BLD_new();
     if(param_bld == NULL) {
@@ -3628,11 +3776,13 @@ xmlSecOpenSSLKeyDataRsaSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueRsaP
             xmlSecKeyDataGetName(data));
         goto done;
     }
-    ret = OSSL_PARAM_BLD_push_BN(param_bld, OSSL_PKEY_PARAM_RSA_D, rsaKeyValue->d);
-    if(ret != 1) {
-        xmlSecOpenSSLError("OSSL_PARAM_BLD_push_BN(d)",
-            xmlSecKeyDataGetName(data));
-        goto done;
+    if(rsaKeyValue->d != NULL) {
+        ret = OSSL_PARAM_BLD_push_BN(param_bld, OSSL_PKEY_PARAM_RSA_D, rsaKeyValue->d);
+        if(ret != 1) {
+            xmlSecOpenSSLError("OSSL_PARAM_BLD_push_BN(d)",
+                xmlSecKeyDataGetName(data));
+            goto done;
+        }
     }
 
     params = OSSL_PARAM_BLD_to_param(param_bld);
@@ -3654,7 +3804,11 @@ xmlSecOpenSSLKeyDataRsaSetValue(xmlSecKeyDataPtr data, xmlSecOpenSSLKeyValueRsaP
             xmlSecKeyDataGetName(data));
         goto done;
     }
-    ret = EVP_PKEY_fromdata(ctx, &pKey, EVP_PKEY_KEYPAIR, params);
+    /*
+     * If the private key is not present, import only the public key.
+     * Importing a keypair with an empty private key parameter fails.
+     */
+    ret = EVP_PKEY_fromdata(ctx, &pKey, (rsaKeyValue->d != NULL) ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, params);
     if(ret <= 0) {
         xmlSecOpenSSLError("EVP_PKEY_fromdata",
             xmlSecKeyDataGetName(data));
@@ -3723,10 +3877,10 @@ xmlSecOpenSSLKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
     }
     /* PrivateExponent (only for private key) */
     if(xmlSecBufferGetSize(&(rsaValue->privateExponent)) > 0) {
-        /* p */
+        /* d */
         ret = xmlSecOpenSSLGetBNValue(&(rsaValue->privateExponent), &(rsaKeyValue.d));
         if(ret < 0) {
-            xmlSecInternalError("xmlSecOpenSSLGetBNValue(x)",
+            xmlSecInternalError("xmlSecOpenSSLGetBNValue(d)",
                 xmlSecKeyDataKlassGetName(id));
             goto done;
         }
@@ -3740,7 +3894,7 @@ xmlSecOpenSSLKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
 
     ret = xmlSecOpenSSLKeyDataRsaSetValue(data, &rsaKeyValue);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataRsaSetValue()",
+        xmlSecInternalError("xmlSecOpenSSLKeyDataRsaSetValue",
             xmlSecKeyDataKlassGetName(id));
         goto done;
     }
@@ -3803,7 +3957,7 @@ xmlSecOpenSSLKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /* PrivateExponent (only if availabel and requested) */
+    /* PrivateExponent (only if available and requested) */
     if((writePrivateKey != 0) && (rsaKeyValue.d != NULL)) {
         ret = xmlSecOpenSSLSetBNValue(rsaKeyValue.d, &(rsaValue->privateExponent));
         if(ret < 0) {
@@ -3867,7 +4021,6 @@ xmlSecOpenSSLKeyDataGostR3410_2012_256GetKlass(void) {
  * GOST R 34.10-2012 512 bit xml key representation processing
  *
   *****************************************************************************/
-\
 
 XMLSEC_OPENSSL_EVP_KEY_KLASS(GostR3410_2012_512, GostR3410_2012_512)
 
@@ -3915,6 +4068,7 @@ xmlSecOpenSSLKeyDataMLDSAGetKlass(void) {
 
 /**
  * @brief Sets the MLDSA key data value to OpenSSL EVP key.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to MLDSA key data.
  * @param pKey the pointer to OpenSSL EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -3930,9 +4084,8 @@ xmlSecOpenSSLKeyDataMLDSAAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
 
 /**
  * @brief Gets ML-DSA key (k, l) value: 44 corresponds to (4,4),
- * @param data the pointer to MLDSA key data.
- *
  * 65 to (6,5) or 87 to (8,7).
+ * @param data the pointer to MLDSA key data.
  *
  * @return 44, 65, or 87 on success or a negative value
  * otherwise.
@@ -3954,7 +4107,7 @@ xmlSecOpenSSLKeyDataMLDSAGetKL(xmlSecKeyDataPtr data) {
     case EVP_PKEY_ML_DSA_87:
         return 87;
     default:
-        xmlSecInvalidIntegerTypeError("evp key type", EVP_PKEY_base_id(pKey),
+        xmlSecInvalidIntegerTypeError("evp key type", xmlSecOpenSSLEvpKeyGetId(pKey),
                 "unsupported evp key type", NULL);
         return(-1);
     }
@@ -3963,7 +4116,7 @@ xmlSecOpenSSLKeyDataMLDSAGetKL(xmlSecKeyDataPtr data) {
 /**
  * @brief Gets the OpenSSL EVP key from MLDSA key data.
  * @param data the pointer to MLDSA key data.
- * @return pointer to OpenSSL EVP key or NULL if an error occurs.
+ * @return a borrowed pointer to OpenSSL EVP key, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyDataMLDSAGetEvp(xmlSecKeyDataPtr data) {
@@ -4012,6 +4165,7 @@ xmlSecOpenSSLKeyDataSLHDSAGetKlass(void) {
 
 /**
  * @brief Sets the SLHDSA key data value to OpenSSL EVP key.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to SLHDSA key data.
  * @param pKey the pointer to OpenSSL EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -4028,7 +4182,7 @@ xmlSecOpenSSLKeyDataSLHDSAAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
 /**
  * @brief Gets the OpenSSL EVP key from SLHDSA key data.
  * @param data the pointer to SLHDSA key data.
- * @return pointer to OpenSSL EVP key or NULL if an error occurs.
+ * @return a borrowed pointer to OpenSSL EVP key, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyDataSLHDSAGetEvp(xmlSecKeyDataPtr data) {
@@ -4074,6 +4228,7 @@ xmlSecOpenSSLKeyDataMLKEMGetKlass(void) {
 
 /**
  * @brief Sets the ML-KEM key data value to OpenSSL EVP key.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to ML-KEM key data.
  * @param pKey the pointer to OpenSSL EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -4109,7 +4264,7 @@ xmlSecOpenSSLKeyDataMLKEMGetKL(xmlSecKeyDataPtr data) {
     case NID_ML_KEM_1024:
         return 1024;
     default:
-        xmlSecInvalidIntegerTypeError("evp key type", EVP_PKEY_base_id(pKey),
+        xmlSecInvalidIntegerTypeError("evp key type", xmlSecOpenSSLEvpKeyGetId(pKey),
                 "unsupported evp key type", NULL);
         return(-1);
     }
@@ -4118,7 +4273,7 @@ xmlSecOpenSSLKeyDataMLKEMGetKL(xmlSecKeyDataPtr data) {
 /**
  * @brief Gets the OpenSSL EVP key from ML-KEM key data.
  * @param data the pointer to ML-KEM key data.
- * @return pointer to OpenSSL EVP key or NULL if an error occurs.
+ * @return a borrowed pointer to OpenSSL EVP key, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyDataMLKEMGetEvp(xmlSecKeyDataPtr data) {
@@ -4163,6 +4318,7 @@ xmlSecOpenSSLKeyDataEdDSAGetKlass(void) {
 
 /**
  * @brief Sets the EdDSA key data value to OpenSSL EVP key.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to EdDSA key data.
  * @param pKey the pointer to OpenSSL EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -4179,7 +4335,7 @@ xmlSecOpenSSLKeyDataEdDSAAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
 /**
  * @brief Gets the OpenSSL EVP key from EdDSA key data.
  * @param data the pointer to EdDSA key data.
- * @return pointer to OpenSSL EVP key or NULL if an error occurs.
+ * @return a borrowed pointer to OpenSSL EVP key, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyDataEdDSAGetEvp(xmlSecKeyDataPtr data) {
@@ -4223,6 +4379,7 @@ xmlSecOpenSSLKeyDataXdhGetKlass(void) {
 
 /**
  * @brief Sets the XDH key data value to OpenSSL EVP key.
+ * @details On success, ownership of @p pKey transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to XDH key data.
  * @param pKey the pointer to OpenSSL EVP key.
  * @return 0 on success or a negative value otherwise.
@@ -4249,7 +4406,7 @@ xmlSecOpenSSLKeyDataXdhAdoptEvp(xmlSecKeyDataPtr data, EVP_PKEY* pKey) {
 /**
  * @brief Gets the OpenSSL EVP key from XDH key data.
  * @param data the pointer to XDH key data.
- * @return pointer to OpenSSL EVP key or NULL if an error occurs.
+ * @return a borrowed pointer to OpenSSL EVP key, or NULL if an error occurs; the caller must NOT free it.
  */
 EVP_PKEY*
 xmlSecOpenSSLKeyDataXdhGetEvp(xmlSecKeyDataPtr data) {
@@ -4285,7 +4442,7 @@ xmlSecOpenSSLKeyDataXdhGetEvp(xmlSecKeyDataPtr data) {
  *         determined or an error occurs.
  */
 const xmlChar*
-xmlSecOpenSslEvpGetProviderQuery(EVP_PKEY_CTX* pKeyCtx, xmlChar* buf, int bufSize) {
+xmlSecOpenSSLEvpGetProviderQuery(EVP_PKEY_CTX* pKeyCtx, xmlChar* buf, int bufSize) {
     EVP_PKEY *pKey;
     const OSSL_PROVIDER *keyProv;
     const char *provName;
@@ -4313,6 +4470,12 @@ xmlSecOpenSslEvpGetProviderQuery(EVP_PKEY_CTX* pKeyCtx, xmlChar* buf, int bufSiz
     ret = xmlStrPrintf(buf, bufSize, "provider=%s", provName);
     if(ret < 0) {
         xmlSecXmlError("xmlStrPrintf", NULL);
+        return(NULL);
+    }
+    /* xmlStrPrintf returns the length of the formatted string; if it does not
+     * fit the buffer the query string would be truncated and is unusable */
+    if(ret >= bufSize) {
+        xmlSecInvalidSizeOtherError("provider query buffer is too small", NULL);
         return(NULL);
     }
 

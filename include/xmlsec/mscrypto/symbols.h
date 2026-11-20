@@ -6,10 +6,10 @@
  * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
  */
-#ifndef __XMLSEC_MSCRYPTO_SYMBOLS_H__
-#define __XMLSEC_MSCRYPTO_SYMBOLS_H__
+#ifndef XMLSEC_MSCRYPTO_SYMBOLS_H
+#define XMLSEC_MSCRYPTO_SYMBOLS_H
 /**
- * @brief MsCrypto back-end function symbol mappings.
+ * @brief MSCrypto back-end function symbol mappings.
  */
 
 #if !defined(IN_XMLSEC) && defined(XMLSEC_CRYPTO_DYNAMIC_LOADING)
@@ -45,15 +45,19 @@ extern "C" {
 #define xmlSecKeyDataGostR3410_2012_512Id       xmlSecMSCryptoKeyDataGost2012_512Id
 #define xmlSecKeyDataHmacId                     xmlSecMSCryptoKeyDataHmacId
 #define xmlSecKeyDataRsaId                      xmlSecMSCryptoKeyDataRsaId
+#ifndef XMLSEC_NO_X509
 #define xmlSecKeyDataX509Id                     xmlSecMSCryptoKeyDataX509Id
 #define xmlSecKeyDataRawX509CertId              xmlSecMSCryptoKeyDataRawX509CertId
+#endif /* XMLSEC_NO_X509 */
 
 /******************************************************************************
  *
  * Key data store ids
- *
-  *****************************************************************************/
+  *
+   *****************************************************************************/
+#ifndef XMLSEC_NO_X509
 #define xmlSecX509StoreId                       xmlSecMSCryptoX509StoreId
+#endif /* XMLSEC_NO_X509 */
 
 /******************************************************************************
  *
@@ -100,6 +104,19 @@ extern "C" {
 #define xmlSecTransformSha512Id                 xmlSecMSCryptoTransformSha512Id
 
 #define xmlSecTransformGost2001GostR3411_94Id               xmlSecMSCryptoTransformGost2001GostR3411_94Id
+
+/*
+ * Note: xmlSecTransformGost2012_256Id / xmlSecTransformGost2012_512Id are
+ * aliases for the MSCrypto GOST R 34.10-2012 *signature* transforms
+ * (GOST R 34.10-2012 - GOST R 34.11-2012 256/512-bit signatures), i.e. the
+ * same klasses as xmlSecTransformGostR3410_2012GostR3411_2012_256Id /
+ * xmlSecTransformGostR3410_2012GostR3411_2012_512Id below. They are NOT the
+ * GOST R 34.11-2012 256/512-bit *digest* transforms (those are
+ * xmlSecTransformGostR3411_2012_256Id / xmlSecTransformGostR3411_2012_512Id).
+ * The aliases are kept for backward compatibility (removing them would break
+ * existing consumers) and are not part of the other backends' symbol lists
+ * (see openssl/symbols.h and gnutls/symbols.h).
+ */
 #define xmlSecTransformGost2012_256Id                       xmlSecMSCryptoTransformGost2012_256Id
 #define xmlSecTransformGost2012_512Id                       xmlSecMSCryptoTransformGost2012_512Id
 #define xmlSecTransformGostR3410_2012GostR3411_2012_256Id   xmlSecMSCryptoTransformGost2012_256Id
@@ -113,7 +130,7 @@ extern "C" {
  *
  * High-level routines for the xmlsec command-line utility
  *
-  *****************************************************************************/
+ *****************************************************************************/
 #define xmlSecCryptoAppInit                     xmlSecMSCryptoAppInit
 #define xmlSecCryptoAppShutdown                 xmlSecMSCryptoAppShutdown
 #define xmlSecCryptoAppDefaultKeysMngrInit      xmlSecMSCryptoAppDefaultKeysMngrInit
@@ -121,17 +138,23 @@ extern "C" {
 #define xmlSecCryptoAppDefaultKeysMngrVerifyKey xmlSecMSCryptoAppDefaultKeysMngrVerifyKey
 #define xmlSecCryptoAppDefaultKeysMngrLoad      xmlSecMSCryptoAppDefaultKeysMngrLoad
 #define xmlSecCryptoAppDefaultKeysMngrSave      xmlSecMSCryptoAppDefaultKeysMngrSave
+#ifndef XMLSEC_NO_X509
 #define xmlSecCryptoAppKeysMngrCertLoad         xmlSecMSCryptoAppKeysMngrCertLoad
 #define xmlSecCryptoAppKeysMngrCertLoadMemory   xmlSecMSCryptoAppKeysMngrCertLoadMemory
 #define xmlSecCryptoAppKeysMngrCrlLoad          xmlSecMSCryptoAppKeysMngrCrlLoad
 #define xmlSecCryptoAppKeysMngrCrlLoadMemory    xmlSecMSCryptoAppKeysMngrCrlLoadMemory
 #define xmlSecCryptoAppKeysMngrCrlLoadAndVerify xmlSecMSCryptoAppKeysMngrCrlLoadAndVerify
+#endif /* XMLSEC_NO_X509 */
 #define xmlSecCryptoAppKeyLoadEx                xmlSecMSCryptoAppKeyLoadEx
+#ifndef XMLSEC_NO_X509
 #define xmlSecCryptoAppPkcs12Load               xmlSecMSCryptoAppPkcs12Load
 #define xmlSecCryptoAppKeyCertLoad              xmlSecMSCryptoAppKeyCertLoad
+#endif /* XMLSEC_NO_X509 */
 #define xmlSecCryptoAppKeyLoadMemory            xmlSecMSCryptoAppKeyLoadMemory
+#ifndef XMLSEC_NO_X509
 #define xmlSecCryptoAppPkcs12LoadMemory         xmlSecMSCryptoAppPkcs12LoadMemory
 #define xmlSecCryptoAppKeyCertLoadMemory        xmlSecMSCryptoAppKeyCertLoadMemory
+#endif /* XMLSEC_NO_X509 */
 #define xmlSecCryptoAppGetDefaultPwdCallback    xmlSecMSCryptoAppGetDefaultPwdCallback
 
 #endif /* XMLSEC_CRYPTO_MSCRYPTO */
@@ -140,4 +163,4 @@ extern "C" {
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_MSCRYPTO_SYMBOLS_H__ */
+#endif /* XMLSEC_MSCRYPTO_SYMBOLS_H */

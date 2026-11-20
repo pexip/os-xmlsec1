@@ -3,8 +3,8 @@
  *
  * This is free software; see the Copyright file in the source distribution for precise wording.
  *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
- * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2005-2006 Cryptocom LTD (http://www.cryptocom.ru).
  */
 /**
@@ -92,12 +92,12 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
 
 #ifndef XMLSEC_NO_GOST
     gXmlSecMSCryptoFunctions->keyDataGost2001GetKlass           = xmlSecMSCryptoKeyDataGost2001GetKlass;
-#endif /* XMLSEC_NO_GOST*/
+#endif /* XMLSEC_NO_GOST */
 
 #ifndef XMLSEC_NO_GOST2012
     gXmlSecMSCryptoFunctions->keyDataGostR3410_2012_256GetKlass = xmlSecMSCryptoKeyDataGost2012_256GetKlass;
     gXmlSecMSCryptoFunctions->keyDataGostR3410_2012_512GetKlass = xmlSecMSCryptoKeyDataGost2012_512GetKlass;
-#endif /* XMLSEC_NO_GOST2012*/
+#endif /* XMLSEC_NO_GOST2012 */
 
 #ifndef XMLSEC_NO_X509
     gXmlSecMSCryptoFunctions->keyDataX509GetKlass               = xmlSecMSCryptoKeyDataX509GetKlass;
@@ -259,7 +259,7 @@ xmlSecCryptoGetFunctions_mscrypto(void) {
 #endif /* XMLSEC_NO_X509 */
     gXmlSecMSCryptoFunctions->cryptoAppKeyLoadEx                = xmlSecMSCryptoAppKeyLoadEx;
     gXmlSecMSCryptoFunctions->cryptoAppKeyLoadMemory            = xmlSecMSCryptoAppKeyLoadMemory;
-    gXmlSecMSCryptoFunctions->cryptoAppDefaultPwdCallback       = (void*)xmlSecMSCryptoAppGetDefaultPwdCallback();
+    gXmlSecMSCryptoFunctions->cryptoAppDefaultPwdCallback       = xmlSecMSCryptoAppGetDefaultPwdCallback();
 
     return(gXmlSecMSCryptoFunctions);
 }
@@ -277,7 +277,7 @@ xmlSecMSCryptoInit (void)  {
         return(-1);
     }
 
-    /* set default errors callback for xmlsec to us */
+    /* set default errors callback for xmlsec to use MSCrypto specific callback */
     xmlSecErrorsSetSystemCallback(xmlSecMSCryptoErrorsDefaultCallback);
 
     /* register our klasses */
@@ -346,7 +346,7 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Random[] = {
  * @brief Generates @p size random bytes into @p buffer.
  * @details Generates @p size random bytes and puts result in @p buffer.
  * @param buffer the destination buffer.
- * @param size the numer of bytes to generate.
+ * @param size the number of bytes to generate.
  * @return 0 on success or a negative value otherwise.
  */
 int
@@ -382,65 +382,62 @@ xmlSecMSCryptoGenerateRandom(xmlSecBufferPtr buffer, xmlSecSize size) {
 done:
     /* cleanup */
     if (hProv != 0) {
-        CryptReleaseContext(hProv, 0);
+        if (!CryptReleaseContext(hProv, 0)) {
+            xmlSecMSCryptoError("CryptReleaseContext", NULL);
+            /* cleanup path: best-effort teardown, keep the original result */
+        }
     }
     return(res);
 }
 
 /**
- * @brief Returns the system error message for the give error code.
+ * @brief Returns the system error message for the given error code.
  * @param dwError the error code.
- * @param out the output buffer.
- * @param outLen the output buffer size.
- *
+ * @param out the output buffer, provided (and sized) by the caller.
+ * @param outLen the exact size, in bytes, of the out buffer; the caller must
+ *   guarantee out != NULL and outLen > 0. If the converted message does not
+ *   fit, the result is truncated and always NUL-terminated within outLen.
  */
 void
-xmlSecMSCryptoGetErrorMessage(DWORD dwError, xmlChar * out, int outLen) {
-#ifndef UNICODE
-    WCHAR errorTextW[XMLSEC_MSCRYPTO_ERROR_MSG_BUFFER_SIZE];
-#endif /* UNICODE */
-    LPTSTR errorText = NULL;
+xmlSecMSCryptoGetErrorMessage(DWORD dwError, xmlChar * out, size_t outLen) {
+    LPWSTR errorTextW = NULL;
     DWORD dwRet;
     int ret;
+    int cbOutLen;
 
     xmlSecAssert(out != NULL);
     xmlSecAssert(outLen > 0);
     out[0] = '\0';
 
-    /* Use system message tables to retrieve error text, allocate buffer on local
-       heap for error text, don't use any inserts/parameters */
-    dwRet = FormatMessage(FORMAT_MESSAGE_FROM_SYSTEM
+    XMLSEC_SAFE_CAST_SIZE_T_TO_INT(outLen, cbOutLen, return, NULL);
+
+    /* Use system message tables to retrieve error text, allocate the buffer on
+       the local heap, don't use any inserts/parameters */
+    dwRet = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM
                       | FORMAT_MESSAGE_ALLOCATE_BUFFER
                       | FORMAT_MESSAGE_IGNORE_INSERTS,
                       NULL,
                       dwError,
                       MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), /* Default language */
-                      (LPTSTR)&errorText,
+                      (LPWSTR)&errorTextW,
                       0,
                       NULL);
-    if((dwRet <= 0) || (errorText == NULL)) {
+    if((dwRet <= 0) || (errorTextW == NULL)) {
         goto done;
     }
 
-#ifdef UNICODE
-    ret = WideCharToMultiByte(CP_UTF8, 0, errorText, -1, (LPSTR)out, outLen, NULL, NULL);
+    ret = WideCharToMultiByte(CP_UTF8, 0, errorTextW, -1, (LPSTR)out, cbOutLen, NULL, NULL);
     if(ret <= 0) {
         goto done;
     }
-#else /* UNICODE */
-    ret = MultiByteToWideChar(CP_ACP, 0, errorText, -1, errorTextW, XMLSEC_MSCRYPTO_ERROR_MSG_BUFFER_SIZE);
-    if(ret <= 0) {
-        goto done;
-    }
-    ret = WideCharToMultiByte(CP_UTF8, 0, errorTextW, -1, (LPSTR)out, outLen, NULL, NULL);
-    if(ret <= 0) {
-        goto done;
-    }
-#endif /* UNICODE */
+    /* MSDN: when the output buffer is too small, WideCharToMultiByte performs a
+     * partial conversion and does NOT NUL-terminate; force termination so `out`
+     * is always a valid C string (truncated to cbOutLen-1 characters) */
+    out[outLen - 1] = '\0';
 
 done:
-    if(errorText != NULL) {
-        LocalFree(errorText);
+    if(errorTextW != NULL) {
+        LocalFree(errorTextW);
     }
     return;
 }
@@ -451,7 +448,7 @@ done:
  * @param file the error location file name (__FILE__ macro).
  * @param line the error location line number (__LINE__ macro).
  * @param func the error location function name (__FUNCTION__ macro).
- * @param errorObject the error specific error object
+ * @param errorObject the specific error object
  * @param errorSubject the error specific error subject.
  * @param reason the error code.
  * @param msg the additional error message.
@@ -491,6 +488,10 @@ xmlSecMSCryptoFindProvider(const xmlSecMSCryptoProviderInfo * providers,
     xmlSecAssert2(providers != NULL, 0);
 
     for(ii = 0; (res == 0) && (providers[ii].providerName != NULL) && (providers[ii].providerType != 0); ++ii) {
+        /* CryptAcquireContext is not documented to zero *phProv on failure, so
+         * reset it before each attempt to keep the loop condition correct. */
+        res = 0;
+
         /* first try */
         ret = CryptAcquireContext(&res,
                     pszContainer,
@@ -501,16 +502,17 @@ xmlSecMSCryptoFindProvider(const xmlSecMSCryptoProviderInfo * providers,
             return (res);
         }
 
-        /* check errors */
+        /* CryptoAPI sets the last error to an NTE_* code, so compare against it directly. */
         dwLastError = GetLastError();
-        switch(HRESULT_FROM_WIN32(dwLastError)) {
-        case NTE_BAD_KEYSET:
+        switch(dwLastError) {
+        case (DWORD)NTE_BAD_KEYSET:
             /* This error can indicate that a newly installed provider
              * does not have a usable key container yet. It needs to be
              * created, and then we have to try again CryptAcquireContext.
              * This is also referenced in
              * http://www.microsoft.com/mind/0697/crypto.asp (inituser)
              */
+            res = 0;
             ret = CryptAcquireContext(&res,
                         pszContainer,
                         providers[ii].providerName,
@@ -521,22 +523,28 @@ xmlSecMSCryptoFindProvider(const xmlSecMSCryptoProviderInfo * providers,
             }
             break;
 
-        case NTE_EXISTS:
+        case (DWORD)NTE_EXISTS:
+            /* All current callers pass CRYPT_VERIFYCONTEXT, so no persistent key
+             * container is created or accessed; this branch only applies to
+             * future callers that request a persistent container. */
             /* If we can, try our container */
             if(bUseXmlSecContainer == TRUE) {
+                res = 0;
                 ret = CryptAcquireContext(&res,
                             XMLSEC_CONTAINER_NAME,
                             providers[ii].providerName,
                             providers[ii].providerType,
                             CRYPT_NEWKEYSET | dwFlags);
                 if((ret == TRUE) && (res != 0)) {
-                    /* TODO - NEED TO DELETE ALL THE TEMP CONTEXTS ON SHUTDOWN
-
-                        CryptAcquireContext(&tmp, XMLSEC_CONTAINER_NAME,
-                            providers[ii].providerName,
-                            providers[ii].providerType,
-                            CRYPT_DELETEKEYSET);
-
+                    /* NOTE: this branch is unreachable for all current callers (they
+                     * pass CRYPT_VERIFYCONTEXT, see the NTE_EXISTS comment above).
+                     * A future caller that requests a persistent key container must
+                     * delete the container created here on shutdown, e.g.:
+                     *
+                     *   CryptAcquireContext(&tmp, XMLSEC_CONTAINER_NAME,
+                     *       providers[ii].providerName,
+                     *       providers[ii].providerType,
+                     *       CRYPT_DELETEKEYSET);
                      */
                     return (res);
                 }
@@ -558,8 +566,16 @@ xmlSecMSCryptoFindProvider(const xmlSecMSCryptoProviderInfo * providers,
  * Utils
  *
   *****************************************************************************/
+/**
+ * @brief Reverses the byte order of @p src into @p dst.
+ * @details Copies @p size bytes from @p src to @p dst in reversed order.
+ * @param src the source buffer.
+ * @param dst the destination buffer.
+ * @param size the number of bytes to reverse.
+ * @return 0 on success or a negative value otherwise.
+ */
 int
-ConvertEndian(const xmlSecByte * src, xmlSecByte * dst, xmlSecSize size) {
+xmlSecMSCryptoConvertEndian(const xmlSecByte * src, xmlSecByte * dst, xmlSecSize size) {
     xmlSecByte * p;
 
     xmlSecAssert2(src != NULL, -1);
@@ -573,8 +589,15 @@ ConvertEndian(const xmlSecByte * src, xmlSecByte * dst, xmlSecSize size) {
     return (0);
 }
 
+/**
+ * @brief Reverses the byte order of @p buf in place.
+ * @details Byte-swaps the first @p size bytes of @p buf in place.
+ * @param buf the buffer to reverse in place.
+ * @param size the number of bytes to reverse.
+ * @return 0 on success or a negative value otherwise.
+ */
 int
-ConvertEndianInPlace(xmlSecByte * buf, xmlSecSize size) {
+xmlSecMSCryptoConvertEndianInPlace(xmlSecByte * buf, xmlSecSize size) {
     xmlSecByte * p;
     xmlSecByte ch;
 

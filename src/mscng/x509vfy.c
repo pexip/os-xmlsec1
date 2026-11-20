@@ -46,18 +46,16 @@ struct _xmlSecMSCngX509StoreCtx {
 XMLSEC_KEY_DATA_STORE_DECLARE(MSCngX509Store, xmlSecMSCngX509StoreCtx)
 #define xmlSecMSCngX509StoreSize XMLSEC_KEY_DATA_STORE_SIZE(MSCngX509Store)
 
-// https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certclosestore
-//
-// CERT_CLOSE_STORE_CHECK_FLAG should only be used as a diagnostic tool in the development
-// of applications.
-#ifdef _DEBUG
-#define XMLSEC_CLOSE_STORE_FLAG     (CERT_CLOSE_STORE_CHECK_FLAG)
-#else  // _DEBUG
-#define XMLSEC_CLOSE_STORE_FLAG     (0)
-#endif // _DEBUG
+static int              xmlSecMSCngUnixTimeToFileTime               (time_t in,
+                                                                     LPFILETIME out);
 
-static int              xmlSecMSCngUnixTimeToFileTime            (time_t in,
-                                                                   LPFILETIME out);
+static int              xmlSecMSCngX509StoreVerifyCertificateChain  (PCCERT_CONTEXT cert,
+                                                                     FILETIME* time,
+                                                                     HCERTSTORE trustedStore,
+                                                                     HCERTSTORE untrustedStore,
+                                                                     HCERTSTORE certStore,
+                                                                     HCERTSTORE crlStore,
+                                                                     int checkRevocation);
 
 static FILETIME*
 xmlSecMSCngX509StoreGetVerificationTime(xmlSecKeyInfoCtxPtr keyInfoCtx, FILETIME* timeContainer) {
@@ -110,6 +108,11 @@ xmlSecMSCngX509StoreFinalize(xmlSecKeyDataStorePtr store) {
     ctx = xmlSecMSCngX509StoreGetCtx(store);
     xmlSecAssert(ctx != NULL);
 
+    /* The collection stores (ctx->trusted, ctx->untrusted) and their member
+     * stores are independent: closing a collection does not close its members
+     * (per the CertCloseStore() documentation), so each member store is closed
+      * explicitly. XMLSEC_CLOSE_STORE_FLAG is CERT_CLOSE_STORE_CHECK_FLAG in
+      * debug builds and 0 in release builds, never the FORCE variant. */
     if(ctx->trusted != NULL) {
         ret = CertCloseStore(ctx->trusted, XMLSEC_CLOSE_STORE_FLAG);
         if(ret == FALSE) {
@@ -139,7 +142,7 @@ xmlSecMSCngX509StoreFinalize(xmlSecKeyDataStorePtr store) {
         if(ret == FALSE) {
             xmlSecMSCngLastError("CertCloseStore", xmlSecKeyDataStoreGetName(store));
             /* ignore error */
-         }
+        }
     }
 
     if(ctx->crlMemStore != NULL) {
@@ -155,14 +158,14 @@ xmlSecMSCngX509StoreFinalize(xmlSecKeyDataStorePtr store) {
 
 /**
  * @brief Adds @p keyStore to the list of key stores.
- * @param store the pointer to X509 key data store klass.
+  * @param store the pointer to the X509 key data store instance.
  * @param keyStore the pointer to keys store.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecMSCngX509StoreAdoptKeyStore(xmlSecKeyDataStorePtr store, HCERTSTORE keyStore) {
     xmlSecMSCngX509StoreCtxPtr ctx;
-    int ret;
+    BOOL bRet;
 
     xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecMSCngX509StoreId), -1);
     xmlSecAssert2(keyStore != NULL, -1);
@@ -171,9 +174,10 @@ xmlSecMSCngX509StoreAdoptKeyStore(xmlSecKeyDataStorePtr store, HCERTSTORE keySto
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->trusted != NULL, -1);
 
-    ret = CertAddStoreToCollection(ctx->trusted, keyStore, CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 2);
-    if(ret != TRUE) {
-    xmlSecMSCngLastError("CertAddStoreToCollection",
+    /* the 4th argument is dwPriority (the store's search priority level) */
+    bRet = CertAddStoreToCollection(ctx->trusted, keyStore, CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 2);
+    if(bRet == FALSE) {
+        xmlSecMSCngLastError("CertAddStoreToCollection",
             xmlSecKeyDataStoreGetName(store));
         return(-1);
     }
@@ -184,7 +188,7 @@ xmlSecMSCngX509StoreAdoptKeyStore(xmlSecKeyDataStorePtr store, HCERTSTORE keySto
 /**
  * @brief Adds @p trustedStore to the trusted certs list.
  * @details Adds @p trustedStore to the list of trusted certs stores.
- * @param store the pointer to X509 key data store klass.
+ * @param store the pointer to the X509 key data store instance.
  * @param trustedStore the pointer to certs store.
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -194,13 +198,14 @@ xmlSecMSCngX509StoreAdoptTrustedStore(xmlSecKeyDataStorePtr store, HCERTSTORE tr
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecMSCngX509StoreId), -1);
-    xmlSecAssert2( trustedStore != NULL, -1);
+    xmlSecAssert2(trustedStore != NULL, -1);
 
     ctx = xmlSecMSCngX509StoreGetCtx(store);
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->trusted != NULL, -1);
 
-    ret = CertAddStoreToCollection(ctx->trusted , trustedStore , CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG , 3);
+    /* the 4th argument is dwPriority (the store's search priority level) */
+    ret = CertAddStoreToCollection(ctx->trusted, trustedStore, CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 3);
     if(ret == FALSE) {
         xmlSecMSCngLastError("CertAddStoreToCollection",
             xmlSecKeyDataStoreGetName(store));
@@ -211,9 +216,9 @@ xmlSecMSCngX509StoreAdoptTrustedStore(xmlSecKeyDataStorePtr store, HCERTSTORE tr
 }
 
 /**
- * @brief Adds @p trustedStore to the untrusted certs list.
- * @details Adds @p trustedStore to the list of untrusted certs stores.
- * @param store the pointer to X509 key data store klass.
+ * @brief Adds @p untrustedStore to the untrusted certs list.
+ * @details Adds @p untrustedStore to the list of untrusted certs stores.
+ * @param store the pointer to the X509 key data store instance.
  * @param untrustedStore the pointer to certs store.
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -229,7 +234,8 @@ xmlSecMSCngX509StoreAdoptUntrustedStore(xmlSecKeyDataStorePtr store, HCERTSTORE 
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->untrusted != NULL, -1);
 
-    ret = CertAddStoreToCollection(ctx->untrusted, untrustedStore, CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG , 2);
+    /* the 4th argument is dwPriority (the store's search priority level) */
+    ret = CertAddStoreToCollection(ctx->untrusted, untrustedStore, CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 2);
     if(ret == FALSE) {
         xmlSecMSCngLastError("CertAddStoreToCollection",
             xmlSecKeyDataStoreGetName(store));
@@ -241,7 +247,7 @@ xmlSecMSCngX509StoreAdoptUntrustedStore(xmlSecKeyDataStorePtr store, HCERTSTORE 
 
 static int
 xmlSecMSCngX509StoreInitialize(xmlSecKeyDataStorePtr store) {
-    int ret;
+    BOOL bRet;
     xmlSecMSCngX509StoreCtxPtr ctx;
 
     xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecMSCngX509StoreId), -1);
@@ -275,13 +281,14 @@ xmlSecMSCngX509StoreInitialize(xmlSecKeyDataStorePtr store) {
         return(-1);
     }
 
-    /* add the store to the trusted collection */
-    ret = CertAddStoreToCollection(
+    /* add the store to the trusted collection (the last argument is dwPriority,
+     * the store's search priority level) */
+    bRet = CertAddStoreToCollection(
         ctx->trusted,
         ctx->trustedMemStore,
         CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG,
         1);
-    if(ret == 0) {
+    if(bRet == FALSE) {
         xmlSecMSCngLastError("CertAddStoreToCollection", xmlSecKeyDataStoreGetName(store));
         xmlSecMSCngX509StoreFinalize(store);
         return(-1);
@@ -313,13 +320,14 @@ xmlSecMSCngX509StoreInitialize(xmlSecKeyDataStorePtr store) {
         return(-1);
     }
 
-    /* add the store to the untrusted collection */
-    ret = CertAddStoreToCollection(
+    /* add the store to the untrusted collection (the last argument is dwPriority,
+     * the store's search priority level) */
+    bRet = CertAddStoreToCollection(
         ctx->untrusted,
         ctx->untrustedMemStore,
         CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG,
         1);
-    if(ret == 0) {
+    if(bRet == FALSE) {
         xmlSecMSCngLastError("CertAddStoreToCollection", xmlSecKeyDataStoreGetName(store));
         xmlSecMSCngX509StoreFinalize(store);
         return(-1);
@@ -369,7 +377,7 @@ xmlSecMSCngX509StoreGetKlass(void) {
 /**
  * @brief Adds trusted or untrusted certificate to the store.
  * @details Adds trusted (root) or untrusted certificate to the store.
- * @param store the pointer to X509 key data store klass.
+  * @param store the pointer to the X509 key data store instance.
  * @param pCert the pointer to PCCERT_CONTEXT X509 certificate.
  * @param type the certificate type (trusted/untrusted).
  * @return 0 on success or a negative value if an error occurs.
@@ -400,20 +408,21 @@ xmlSecMSCngX509StoreAdoptCert(xmlSecKeyDataStorePtr store, PCCERT_CONTEXT pCert,
     ret = CertAddCertificateContextToStore(
         hCertStore,
         pCert,
-        CERT_STORE_ADD_ALWAYS,
+        CERT_STORE_ADD_USE_EXISTING,
         NULL);
     if(ret == FALSE) {
         xmlSecMSCngLastError("CertAddCertificateContextToStore", xmlSecKeyDataStoreGetName(store));
         return(-1);
     }
-    CertFreeCertificateContext(pCert);
 
+    /* caller expects store to own the cert on success. */
+    CertFreeCertificateContext(pCert);
     return(0);
 }
 
 /**
  * @brief Adds CRL to the store for revocation checking.
- * @param store the pointer to X509 key data store klass.
+  * @param store the pointer to the X509 key data store instance.
  * @param crl the pointer to PCCRL_CONTEXT X509 CRL.
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -428,65 +437,204 @@ xmlSecMSCngX509StoreAdoptCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl) {
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->crlMemStore != NULL, -1);
 
-    if(!CertAddCRLContextToStore(ctx->crlMemStore, crl, CERT_STORE_ADD_ALWAYS, NULL)) {
+    /* CertAddCRLContextToStore creates a new copy of the certificate context
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certaddcrlcontexttostore */
+    if(!CertAddCRLContextToStore(ctx->crlMemStore, crl, CERT_STORE_ADD_USE_EXISTING, NULL)) {
         xmlSecMSCngLastError("CertAddCRLContextToStore", xmlSecKeyDataStoreGetName(store));
         return(-1);
     }
-    CertFreeCRLContext(crl);
 
+    /* caller expects data to own the crl on success. */
+    CertFreeCRLContext(crl);
+    return(0);
+}
+
+/* Returns 1 if the CRL signature verifies against a trusted issuer
+ * certificate, 0 if it does not, or a negative value if an error occurs.
+ * Issuers found outside the trusted store must still chain to trust, but that
+ * chain validation skips revocation to avoid recursively consulting the CRL
+ * being verified. */
+static int
+xmlSecMSCngX509StoreVerifyCrlSignature(
+    HCERTSTORE trustedStore,
+    HCERTSTORE untrustedStore,
+    HCERTSTORE certStore,
+    PCCRL_CONTEXT crl,
+    FILETIME* time
+) {
+    PCCERT_CONTEXT issuerCert = NULL;
+    HCERTSTORE stores[2];
+    int numStores = 0;
+    int ii;
+    BOOL verified = FALSE;
+
+    xmlSecAssert2(trustedStore != NULL, -1);
+    xmlSecAssert2(crl != NULL, -1);
+    xmlSecAssert2(crl->pCrlInfo != NULL, -1);
+
+    /* find the issuer certificate in the trusted store and verify the CRL signature */
+    issuerCert = CertFindCertificateInStore(trustedStore,
+        X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+        0,
+        CERT_FIND_SUBJECT_NAME,
+        &(crl->pCrlInfo->Issuer),
+        NULL);
+    while (issuerCert != NULL) {
+        verified = CryptVerifyCertificateSignatureEx(
+            (HCRYPTPROV_LEGACY)NULL,
+            X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+            CRYPT_VERIFY_CERT_SIGN_SUBJECT_CRL, (void*)crl,
+            CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT, (void*)issuerCert,
+            0, NULL);
+        if (verified == TRUE) {
+            CertFreeCertificateContext(issuerCert);
+            return(1);
+        }
+        /* try next matching cert; CertFindCertificateInStore frees issuerCert
+         * (see https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certfindcertificateinstore) */
+        issuerCert = CertFindCertificateInStore(trustedStore,
+            X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+            0,
+            CERT_FIND_SUBJECT_NAME,
+            &(crl->pCrlInfo->Issuer),
+            issuerCert);
+    }
+
+    if ((certStore != NULL) && (certStore != trustedStore)) {
+        stores[numStores++] = certStore;
+    }
+    if ((untrustedStore != NULL) && (untrustedStore != trustedStore) && (untrustedStore != certStore)) {
+        stores[numStores++] = untrustedStore;
+    }
+
+    for (ii = 0; ii < numStores; ++ii) {
+        issuerCert = CertFindCertificateInStore(stores[ii],
+            X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+            0,
+            CERT_FIND_SUBJECT_NAME,
+            &(crl->pCrlInfo->Issuer),
+            NULL);
+        while (issuerCert != NULL) {
+            verified = CryptVerifyCertificateSignatureEx(
+                (HCRYPTPROV_LEGACY)NULL,
+                X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                CRYPT_VERIFY_CERT_SIGN_SUBJECT_CRL, (void*)crl,
+                CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT, (void*)issuerCert,
+                0, NULL);
+            if (verified == TRUE) {
+                int ret;
+
+                ret = xmlSecMSCngX509StoreVerifyCertificateChain(
+                    issuerCert, time, trustedStore, untrustedStore, certStore,
+                    NULL, 0); /* do not check for revocation while verifying the CRL to avoid circular dependency */
+                if (ret < 0) {
+                    xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertificateChain", NULL);
+                    CertFreeCertificateContext(issuerCert);
+                    return(-1);
+                }
+                if (ret == 1) {
+                    CertFreeCertificateContext(issuerCert);
+                    return(1);
+                }
+            }
+            issuerCert = CertFindCertificateInStore(stores[ii],
+                X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                0,
+                CERT_FIND_SUBJECT_NAME,
+                &(crl->pCrlInfo->Issuer),
+                issuerCert);
+        }
+    }
+
+    /* CRL issuer certificate not found or signature does not verify, or the
+     * issuer certificate does not chain to a trusted root. */
     return(0);
 }
 
 /**
  * @brief Checks if @p cert is in the CRL of @p store.
  * @param store may contain a CRL
+ * @param trustedStore trusted certificates added via xmlSecMSCngX509StoreAdoptCert()
+ * @param untrustedStore untrusted certificates added via xmlSecMSCngX509StoreAdoptCert()
+ * @param certStore additional certificates that may be needed for chain building
  * @param cert the certificate that is revoked (or not)
  * @param time the time for CRL validity check (can be NULL)
- * @return 0 on success or a negative value if an errors occurs.
+ * @return 1 if the certificate is NOT revoked, 0 if it is revoked, or a negative value if an error occurs.
  */
 static int
-xmlSecMSCngCheckRevocation(HCERTSTORE store, PCCERT_CONTEXT cert, LPFILETIME time) {
+xmlSecMSCngCheckRevocation(
+    HCERTSTORE store,
+    HCERTSTORE trustedStore,
+    HCERTSTORE untrustedStore,
+    HCERTSTORE certStore,
+    PCCERT_CONTEXT cert,
+    LPFILETIME time
+) {
     PCCRL_CONTEXT crlCtx = NULL;
     PCRL_ENTRY crlEntry = NULL;
     int isCrlTimeValid;
+    BOOL bRet;
     int ret;
 
     xmlSecAssert2(store != NULL, -1);
     xmlSecAssert2(cert != NULL, -1);
 
+    /* CertEnumCRLsInStore automatically frees the previous CRL context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcrlsinstore) */
     while((crlCtx = CertEnumCRLsInStore(store, crlCtx)) != NULL) {
+        /* only trust CRLs whose signature verifies against a trusted issuer; a CRL
+         * embedded in the document is controlled by the document author, so an
+         * unverified (forged) CRL must not be able to revoke a certificate */
+        ret = xmlSecMSCngX509StoreVerifyCrlSignature(trustedStore,
+            untrustedStore, certStore, crlCtx, time);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecMSCngX509StoreVerifyCrlSignature", NULL);
+            CertFreeCRLContext(crlCtx);
+            return(-1);
+        } else if(ret == 0) {
+            continue;
+        }
+
         isCrlTimeValid = xmlSecMSCngX509StoreIsCrlTimeValid(crlCtx, time);
         if(isCrlTimeValid < 0) {
             xmlSecInternalError("xmlSecMSCngX509StoreIsCrlTimeValid", NULL);
             CertFreeCRLContext(crlCtx);
             return(-1);
         } else if(isCrlTimeValid == 0) {
+            /* CRL is not valid at the given time, skip it */
             continue;
         }
 
-        ret = CertFindCertificateInCRL(cert,
+        bRet = CertFindCertificateInCRL(cert,
             crlCtx,
             0,
             NULL,
             &crlEntry);
-        if(ret == 0) {
-            continue;
+        if(bRet == FALSE) {
+            /* CertFindCertificateInCRL returns FALSE only on a genuine failure (not when
+             * the cert is simply not listed), so fail closed instead of skipping the CRL. */
+            xmlSecMSCngLastError("CertFindCertificateInCRL", NULL);
+            CertFreeCRLContext(crlCtx);
+            return(-1);
         }
         if(crlEntry == NULL) {
+            /* Certificate is not listed in the CRL, continue checking other CRLs */
             continue;
         }
 
-        xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED, NULL,
-            "cert found in CRL");
+        /* Certificate is listed in the CRL, verification failed */
+        xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED, NULL, "cert found in CRL");
         CertFreeCRLContext(crlCtx);
-        return(-1);
+        return(0);
     }
 
-    return(0);
+    /* No CRL listed the certificate, verification succeeded */
+    return(1);
 }
 
-/* this function does NOT check for time validity (see xmlSecMSCngVerifyCertTime)
-*  returns <0 if there is an error; 0 if verification failed and >0 if verification succeeded */
+/* this function does NOT check for time validity (see
+ * xmlSecMSCngX509StoreVerifyCertificateValidityAndRevocation)
+ * returns <0 if there is an error; 0 if verification failed and >0 if verification succeeded */
 static int
 xmlSecMSCngX509StoreVerifySubject(PCCERT_CONTEXT cert, PCCERT_CONTEXT issuerCert) {
     DWORD flags;
@@ -526,14 +674,11 @@ xmlSecMSCngX509StoreVerifySubject(PCCERT_CONTEXT cert, PCCERT_CONTEXT issuerCert
  * @param store the certificate store
  * @param name the name of the subject or issuer to find
  * @param cert the certificate
- *
- *
- * @return 1 and 0 if find does or does not succeed, or a negative value if an
+ * @return 1 or 0 if find does or does not succeed, or a negative value if an
  * error occurs.
  */
 static int
-xmlSecMSCngX509StoreContainsCert(HCERTSTORE store, CERT_NAME_BLOB* name,
-        PCCERT_CONTEXT cert)
+xmlSecMSCngX509StoreContainsCert(HCERTSTORE store, CERT_NAME_BLOB* name, PCCERT_CONTEXT cert)
 {
     PCCERT_CONTEXT storeCert = NULL;
     int ret;
@@ -543,6 +688,8 @@ xmlSecMSCngX509StoreContainsCert(HCERTSTORE store, CERT_NAME_BLOB* name,
     xmlSecAssert2(cert != NULL, -1);
 
     while (TRUE) {
+        /* storeCert will be released in the next CertFindCertificateInStore() call
+         * (see https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certfindcertificateinstore) */
         storeCert = CertFindCertificateInStore(store,
             X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
             0,
@@ -556,77 +703,93 @@ xmlSecMSCngX509StoreContainsCert(HCERTSTORE store, CERT_NAME_BLOB* name,
         ret = xmlSecMSCngX509StoreVerifySubject(cert, storeCert);
         if (ret < 0) {
             xmlSecInternalError("xmlSecMSCngX509StoreVerifySubject", NULL);
-            continue; /* storeCert will be released in the next CertFindCertificateInStore() call */
+            continue;
         } else if (ret == 0) {
             xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED, NULL, "xmlSecMSCngX509StoreVerifySubject");
-            continue; /* storeCert will be released in the next CertFindCertificateInStore() call */
+            continue;
         }
 
         /* success */
         CertFreeCertificateContext(storeCert);
         return(1);
     }
-
-    /* no luck */
-    return (0);
-}
-
-static int
-xmlSecMSCngVerifyCertTime(PCCERT_CONTEXT cert, LPFILETIME time) {
-    xmlSecAssert2(cert != NULL, -1);
-    xmlSecAssert2(cert->pCertInfo != NULL, -1);
-    xmlSecAssert2(time != NULL, -1);
-
-    if(CompareFileTime(&(cert->pCertInfo->NotBefore), time) == 1) {
-        xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED,
-            NULL,
-            "CompareFileTime");
-        return(-1);
-    }
-
-    if(CompareFileTime(&(cert->pCertInfo->NotAfter), time) == -1) {
-        xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED,
-            NULL,
-            "CompareFileTime");
-        return(-1);
-    }
-
-    return(0);
 }
 
 /* returns 1 if verified, 0 if not, or a negative value if an error occurs */
 static int
-xmlSecMSCngX509StoreVerifyCertificateItself(PCCERT_CONTEXT cert, FILETIME* time, HCERTSTORE trustedStore, HCERTSTORE certStore)
+xmlSecMSCngX509StoreVerifyCertificateValidityAndRevocation(
+    PCCERT_CONTEXT cert,
+    FILETIME* time,
+    HCERTSTORE trustedStore,
+    HCERTSTORE untrustedStore,
+    HCERTSTORE certStore,
+    HCERTSTORE crlStore,
+    int checkRevocation
+) {
+    int ret;
+
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(cert->pCertInfo != NULL, -1);
+    xmlSecAssert2(trustedStore != NULL, -1);
+    xmlSecAssert2(untrustedStore != NULL, -1);
+    xmlSecAssert2(certStore != NULL, -1);
+
+    /* if time is specified, check certificate notBefore/notAfter */
+    if (time != NULL) {
+        if(CompareFileTime(&(cert->pCertInfo->NotBefore), time) == 1) {
+            xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED, NULL, "certificate not yet valid");
+            return(0);
+        }
+
+        if(CompareFileTime(&(cert->pCertInfo->NotAfter), time) == -1) {
+            xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED, NULL, "certificate expired");
+            return(0);
+        }
+    }
+
+    if(checkRevocation != 0) {
+        /* check certificate revocation */
+        ret = xmlSecMSCngCheckRevocation(certStore, trustedStore,
+            untrustedStore, certStore, cert, time);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecMSCngCheckRevocation", NULL);
+            return(-1);
+        } else if (ret != 1) {
+            /* certificate is revoked */
+            return(0);
+        }
+        if(crlStore != NULL) {
+            ret = xmlSecMSCngCheckRevocation(crlStore, trustedStore,
+                untrustedStore, certStore, cert, time);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecMSCngCheckRevocation", NULL);
+                return(-1);
+            } else if (ret != 1) {
+                /* certificate is revoked */
+                return(0);
+            }
+        }
+    }
+
+    /* success */
+    return(1);
+}
+
+/* returns 1 if verified, 0 if not, or a negative value if an error occurs */
+static int
+xmlSecMSCngX509StoreVerifyCertificateTrust(PCCERT_CONTEXT cert, HCERTSTORE trustedStore)
 {
     int ret;
 
     xmlSecAssert2(cert != NULL, -1);
     xmlSecAssert2(trustedStore != NULL, -1);
-    xmlSecAssert2(certStore != NULL, -1);
-
-
-    /* if time is specified, check certificate notBefore/notAfter */
-    if (time != NULL) {
-        ret = xmlSecMSCngVerifyCertTime(cert, time);
-        if (ret < 0) {
-            xmlSecInternalError("xmlSecMSCngVerifyCertTime", NULL);
-            return(-1);
-        }
-    }
-
-    /* check certificate revokation */
-    ret = xmlSecMSCngCheckRevocation(certStore, cert, time);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCngCheckRevocation", NULL);
-        return(-1);
-    }
 
     /* does trustedStore contain cert directly? */
     ret = xmlSecMSCngX509StoreContainsCert(trustedStore, &(cert->pCertInfo->Subject), cert);
     if(ret < 0) {
         xmlSecInternalError("xmlSecMSCngX509StoreContainsCert", NULL);
         return(-1);
-    } else  if(ret == 1) {
+    } else if(ret == 1) {
         /* success */
         return(1);
     }
@@ -636,7 +799,7 @@ xmlSecMSCngX509StoreVerifyCertificateItself(PCCERT_CONTEXT cert, FILETIME* time,
     if(ret < 0) {
         xmlSecInternalError("xmlSecMSCngX509StoreContainsCert", NULL);
         return(-1);
-    } else  if(ret == 1) {
+    } else if(ret == 1) {
         /* success */
         return(1);
     }
@@ -645,36 +808,48 @@ xmlSecMSCngX509StoreVerifyCertificateItself(PCCERT_CONTEXT cert, FILETIME* time,
     return(0);
 }
 
+
+
+/* Returns the issuer certificate context (owned by the caller; must be
+ * CertFreeCertificateContext()-ed) whose subject name matches the issuer of
+ * the given certificate and whose signature verifies against that certificate,
+ * or NULL if no such certificate is in the store or an error occurs. */
 static PCCERT_CONTEXT
 xmlSecMSCngX509StoreFindIssuer(HCERTSTORE store, PCCERT_CONTEXT cert) {
-    PCCERT_CONTEXT issuerCert = NULL;
+    PCCERT_CONTEXT candidate = NULL;
     int ret;
 
     xmlSecAssert2(store != NULL, NULL);
     xmlSecAssert2(cert != NULL, NULL);
+    xmlSecAssert2(cert->pCertInfo != NULL, NULL);
 
-    issuerCert = CertFindCertificateInStore(store,
-        X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
-        0,
-        CERT_FIND_SUBJECT_NAME,
-        &(cert->pCertInfo->Issuer),
-        NULL);
-    if(issuerCert == NULL) {
-        return(NULL);
+    /* scan every certificate in the store: CertFindCertificateInStore would only
+     * return the first name match, but another certificate with the same issuer
+     * name may actually verify (same iteration pattern as VerifyCrlSignature) */
+    while((candidate = CertEnumCertificatesInStore(store, candidate)) != NULL) {
+        if (candidate->pCertInfo == NULL) {
+            continue;
+        }
+        if (CertCompareCertificateName(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                &(cert->pCertInfo->Issuer), &(candidate->pCertInfo->Subject)) != TRUE) {
+            continue;
+        }
+        ret = xmlSecMSCngX509StoreVerifySubject(cert, candidate);
+        if (ret < 0) {
+            xmlSecInternalError("xmlSecMSCngX509StoreVerifySubject", NULL);
+            /* internal error, not a verification failure: stop scanning; the
+             * enumerated handle is not owned by the caller on this path */
+            CertFreeCertificateContext(candidate);
+            return(NULL);
+        } else if (ret == 1) {
+            /* success: the enumerated handle is owned by the caller */
+            return(candidate);
+        }
+        /* verification failed keep scanning other candidates
+         * with the same issuer name */
     }
 
-    ret = xmlSecMSCngX509StoreVerifySubject(cert, issuerCert);
-    if (ret < 0) {
-        xmlSecInternalError("xmlSecMSCngX509StoreVerifySubject", NULL);
-        CertFreeCertificateContext(issuerCert);
-        return(NULL);
-    } else if (ret == 0) {
-        xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED, NULL, "xmlSecMSCngX509StoreVerifySubject");
-        CertFreeCertificateContext(issuerCert);
-        return(NULL);
-    }
-
-    return(issuerCert);
+    return(NULL);
 }
 
 struct xmlSecMSCngX509StoreVerifyCertificateChainStep {
@@ -682,6 +857,25 @@ struct xmlSecMSCngX509StoreVerifyCertificateChainStep {
     BOOL freeCert;
 };
 #define XMLSEC_MSCNG_X509_STORE_VERIFY_CERTIFICATE_CHAIN_STEP_SIZE 32
+#define XMLSEC_MSCNG_X509_STORE_VERIFY_CERTIFICATE_CHAIN_MAX_DEPTH 100
+#define XMLSEC_MSCNG_X509_CERT_HASH_SIZE 20
+
+/* Returns the SHA1 hash of @p pCert in @p pHash. Returns 0 on success, -1 on error. */
+static int
+xmlSecMSCngX509GetCertHash(PCCERT_CONTEXT pCert, BYTE* pHash, DWORD* hashSize) {
+    BOOL ret;
+
+    xmlSecAssert2(pCert != NULL, -1);
+    xmlSecAssert2(pHash != NULL, -1);
+    xmlSecAssert2(hashSize != NULL, -1);
+
+    ret = CertGetCertificateContextProperty(pCert, CERT_HASH_PROP_ID, pHash, hashSize);
+    if((ret == FALSE) || (*hashSize != (DWORD)XMLSEC_MSCNG_X509_CERT_HASH_SIZE)) {
+        xmlSecMSCngLastError("CertGetCertificateContextProperty(CERT_HASH_PROP_ID)", NULL);
+        return(-1);
+    }
+    return(0);
+}
 
 /**
  * @brief Verifies @p cert against the trusted store.
@@ -691,14 +885,27 @@ struct xmlSecMSCngX509StoreVerifyCertificateChainStep {
  * @param trustedStore trusted certificates added via xmlSecMSCngX509StoreAdoptCert().
  * @param untrustedStore untrusted certificates stack.
  * @param certStore the certificates stack from the document.
+ * @param crlStore the CRL store containing certificate revocation lists.
+ * @param checkRevocation if non-zero, perform revocation checks; otherwise
+ * skip revocation and verify only time validity and trust chain.
  * @return 1 on success (cert verified), 0 if cert can't be verified, or a negative value if an error occurs.
  */
 static int
-xmlSecMSCngX509StoreVerifyCertificateChain(PCCERT_CONTEXT cert, FILETIME* time,
-    HCERTSTORE trustedStore, HCERTSTORE untrustedStore, HCERTSTORE certStore
+xmlSecMSCngX509StoreVerifyCertificateChain(
+    PCCERT_CONTEXT cert,
+    FILETIME* time,
+    HCERTSTORE trustedStore,
+    HCERTSTORE untrustedStore,
+    HCERTSTORE certStore,
+    HCERTSTORE crlStore,
+    int checkRevocation
 ) {
     struct xmlSecMSCngX509StoreVerifyCertificateChainStep * queue = NULL;
     xmlSecSize queueSize = 0, queueMaxSize = 0;
+    BYTE seenHashes[XMLSEC_MSCNG_X509_STORE_VERIFY_CERTIFICATE_CHAIN_MAX_DEPTH][XMLSEC_MSCNG_X509_CERT_HASH_SIZE];
+    xmlSecSize seenSize = 0;
+    BYTE hash[XMLSEC_MSCNG_X509_CERT_HASH_SIZE];
+    DWORD hashSize;
     PCCERT_CONTEXT currentCert = NULL;
     BOOL freeCurrentCert = FALSE;
     int res = -1;
@@ -706,6 +913,7 @@ xmlSecMSCngX509StoreVerifyCertificateChain(PCCERT_CONTEXT cert, FILETIME* time,
 
     xmlSecAssert2(cert != NULL, -1);
     xmlSecAssert2(trustedStore != NULL, -1);
+    xmlSecAssert2(untrustedStore != NULL, -1);
     xmlSecAssert2(certStore != NULL, -1);
 
     /* setup queue */
@@ -722,21 +930,71 @@ xmlSecMSCngX509StoreVerifyCertificateChain(PCCERT_CONTEXT cert, FILETIME* time,
 
     while(queueSize > 0) {
         PCCERT_CONTEXT issuerCert = NULL;
+        xmlSecSize ii;
+        BOOL alreadySeen = FALSE;
 
         currentCert = queue[queueSize - 1].cert;
         freeCurrentCert = queue[queueSize - 1].freeCert;
         --queueSize;
 
+        /* limit the chain depth to avoid excessive work on crafted inputs */
+        if(seenSize >= XMLSEC_MSCNG_X509_STORE_VERIFY_CERTIFICATE_CHAIN_MAX_DEPTH) {
+            xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED, NULL,
+                "certificate chain is too deep");
+            res = 0;
+            goto done;
+        }
+
+        /* cycle detection: make sure we have not seen this certificate before */
+        hashSize = sizeof(hash);
+        ret = xmlSecMSCngX509GetCertHash(currentCert, hash, &hashSize);
+        if((ret < 0) || (hashSize != XMLSEC_MSCNG_X509_CERT_HASH_SIZE)) {
+            xmlSecInternalError("xmlSecMSCngX509GetCertHash", NULL);
+            goto done;
+        }
+        for(ii = 0; ii < seenSize; ++ii) {
+            if(memcmp(&seenHashes[ii], hash, XMLSEC_MSCNG_X509_CERT_HASH_SIZE) == 0) {
+                alreadySeen = TRUE;
+                break;
+            }
+        }
+        if(alreadySeen) {
+            /* The same certificate can be reached through multiple stores/branches;
+             * we only need to process each cert once. */
+            if(freeCurrentCert == TRUE) {
+                CertFreeCertificateContext(currentCert);
+            }
+            currentCert = NULL;
+            freeCurrentCert = FALSE;
+            continue;
+        }
+
+        /* remember this certificate */
+        memcpy(&seenHashes[seenSize], hash, XMLSEC_MSCNG_X509_CERT_HASH_SIZE);
+        ++seenSize;
+
         /* check certificate itself */
-        ret = xmlSecMSCngX509StoreVerifyCertificateItself(currentCert, time, trustedStore, certStore);
+        ret = xmlSecMSCngX509StoreVerifyCertificateValidityAndRevocation(currentCert, time,
+            trustedStore, untrustedStore, certStore, crlStore, checkRevocation);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertificateItself", NULL);
+            xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertificateValidityAndRevocation", NULL);
+            goto done;
+        } else if (ret != 1) {
+            /* the certificate failed verification (e.g. expired or revoked),
+             * stop the chain verification process immediately */
+            res = 0;
+            goto done;
+        }
+        ret = xmlSecMSCngX509StoreVerifyCertificateTrust(currentCert, trustedStore);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertificateTrust", NULL);
             goto done;
         } else if (ret == 1) {
             /* success */
             res = 1;
             goto done;
         }
+        /* the certificate is valid but not trusted, continue with the chain */
 
         /* is cert self-signed? no recursion in that case */
         if(CertCompareCertificateName(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
@@ -768,7 +1026,12 @@ xmlSecMSCngX509StoreVerifyCertificateChain(PCCERT_CONTEXT cert, FILETIME* time,
             /* try issuer in untrustedStore */
             issuerCert = xmlSecMSCngX509StoreFindIssuer(untrustedStore, currentCert);
             if(issuerCert != NULL) {
-                xmlSecAssert2(queueSize < queueMaxSize, -1);
+                if(queueSize >= queueMaxSize) {
+                    /* can't happen: the queue was resized above to fit two more entries */
+                    CertFreeCertificateContext(issuerCert);
+                    xmlSecInternalError("queue is full", NULL);
+                    goto done;
+                }
                 queue[queueSize].cert = issuerCert;
                 queue[queueSize].freeCert = TRUE;
                 ++queueSize;
@@ -801,11 +1064,77 @@ done:
     return(res);
 }
 
+/* Trust status bits caused only by certificate/CRL time validity checks. */
+#define XMLSEC_MSCNG_X509_CHAIN_TIME_ERROR_FLAGS \
+    (CERT_TRUST_IS_NOT_TIME_VALID | CERT_TRUST_IS_NOT_TIME_NESTED | CERT_TRUST_CTL_IS_NOT_TIME_VALID)
+
+/**
+ * @brief Verifies @p cert's chain using CertGetCertificateChain() at the given time.
+ * @param cert the certificate to verify
+ * @param time the time to verify at; if NULL then CertGetCertificateChain()
+ * uses the current system time
+ * @param chainStore the store with the additional (untrusted and document) certificates
+ * @param ignoredErrorStatus trust-status bits to ignore when evaluating the
+ * resulting chain status
+ * @return 1 on success (chain verified), 0 if the chain can't be verified, or a negative value if an error occurs.
+ */
+static int
+xmlSecMSCngX509StoreVerifyCertChainAtTime(PCCERT_CONTEXT cert, FILETIME* time, HCERTSTORE chainStore, DWORD ignoredErrorStatus) {
+    PCCERT_CHAIN_CONTEXT pChainContext = NULL;
+    CERT_CHAIN_PARA chainPara;
+    DWORD errorStatus;
+    int res = -1;
+    int ret;
+
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(chainStore != NULL, -1);
+
+    /* initialize data structures */
+    memset(&chainPara, 0, sizeof(CERT_CHAIN_PARA));
+    chainPara.cbSize = sizeof(CERT_CHAIN_PARA);
+
+    /* build a chain using CertGetCertificateChain and the certificate retrieved */
+    ret = CertGetCertificateChain(NULL, cert, time, chainStore, &chainPara,
+        CERT_CHAIN_REVOCATION_CHECK_CHAIN, NULL, &pChainContext);
+    if(ret == FALSE) {
+        xmlSecMSCngLastError("CertGetCertificateChain", NULL);
+        return(-1);
+    }
+
+    /* retry excluding the root if the revocation status is unknown; the
+     * unknown bit may be combined with other ignorable bits, so use a mask
+     * rather than an exact equality to avoid skipping the retry */
+    if((pChainContext->TrustStatus.dwErrorStatus & CERT_TRUST_REVOCATION_STATUS_UNKNOWN) != 0) {
+        CertFreeCertificateChain(pChainContext);
+        pChainContext = NULL;
+        ret = CertGetCertificateChain(NULL, cert, time, chainStore, &chainPara,
+            CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, NULL,
+            &pChainContext);
+        if(ret == FALSE) {
+            xmlSecMSCngLastError("CertGetCertificateChain", NULL);
+            return(-1);
+        }
+    }
+
+    errorStatus = pChainContext->TrustStatus.dwErrorStatus & (~ignoredErrorStatus);
+    if(errorStatus == CERT_TRUST_NO_ERROR) {
+        /* success: verified */
+        res = 1;
+    } else {
+        /* not verified */
+        res = 0;
+    }
+
+    CertFreeCertificateChain(pChainContext);
+    return(res);
+}
+
 /**
  * @brief Verifies @p cert against system trusted certs.
  * @details Verifies @p cert based on system trusted certificates.
  * @param cert the certificate we check
- * @param time pointer to FILETIME that we are interested in (can be NULL, don't check certificate notBefore/notAfter)
+ * @param time pointer to FILETIME that we are interested in; if NULL then the
+ * caller requested to skip certificate/CRL time checks
  * @param untrustedStore untrusted certificates added via API
  * @param docStore untrusted certificates/CRLs extracted from a document
  * @param crlStore CRLs store (can be NULL)
@@ -815,17 +1144,12 @@ static int
 xmlSecMSCngX509StoreVerifyCertificateSystem(PCCERT_CONTEXT cert, FILETIME* time,
     HCERTSTORE untrustedStore, HCERTSTORE docStore, HCERTSTORE crlStore
 ) {
-    PCCERT_CHAIN_CONTEXT pChainContext = NULL;
-    CERT_CHAIN_PARA chainPara;
     HCERTSTORE chainStore = NULL;
+    DWORD ignoredErrorStatus = 0;
     int res = -1;
     int ret;
 
     xmlSecAssert2(cert != NULL, -1);
-
-    /* initialize data structures */
-    memset(&chainPara, 0, sizeof(CERT_CHAIN_PARA));
-    chainPara.cbSize = sizeof(CERT_CHAIN_PARA);
 
     /* create additional store for CertGetCertificateChain() */
     chainStore = CertOpenStore(CERT_STORE_PROV_COLLECTION, 0, 0, 0, NULL);
@@ -860,41 +1184,29 @@ xmlSecMSCngX509StoreVerifyCertificateSystem(PCCERT_CONTEXT cert, FILETIME* time,
         }
     }
 
-    /* build a chain using CertGetCertificateChain
-     and the certificate retrieved */
-    ret = CertGetCertificateChain(NULL, cert, time, chainStore, &chainPara,
-        CERT_CHAIN_REVOCATION_CHECK_CHAIN, NULL, &pChainContext);
-    if(ret == FALSE) {
-        xmlSecMSCngLastError("CertGetCertificateChain", NULL);
+    if(time == NULL) {
+        /* The caller explicitly requested to skip certificate/CRL time checks.
+         * CertGetCertificateChain() will still evaluate the chain at the current
+         * system time, so ignore only the time-related trust status bits. */
+        ignoredErrorStatus = XMLSEC_MSCNG_X509_CHAIN_TIME_ERROR_FLAGS;
+    }
+
+    /* verify the chain at the requested time
+     * (CertGetCertificateChain() uses the current system time when time is NULL) */
+    ret = xmlSecMSCngX509StoreVerifyCertChainAtTime(cert, time, chainStore, ignoredErrorStatus);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertChainAtTime", NULL);
         goto done;
     }
-
-    if (pChainContext->TrustStatus.dwErrorStatus == CERT_TRUST_REVOCATION_STATUS_UNKNOWN) {
-        CertFreeCertificateChain(pChainContext);
-        pChainContext = NULL;
-        ret = CertGetCertificateChain(NULL, cert, time, chainStore, &chainPara,
-            CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, NULL,
-            &pChainContext);
-        if(ret == FALSE) {
-            xmlSecMSCngLastError("CertGetCertificateChain", NULL);
-            goto done;
-        }
-    }
-
-    if(pChainContext->TrustStatus.dwErrorStatus == CERT_TRUST_NO_ERROR) {
-        /* success: verified */
-        res = 1;
-    } else {
-        /* not verified */
-        res = 0;
-    }
+    res = ret;
 
 done:
-    if(pChainContext != NULL) {
-        CertFreeCertificateChain(pChainContext);
-    }
     if(chainStore != NULL) {
-        CertCloseStore(chainStore, 0);
+        ret = CertCloseStore(chainStore, XMLSEC_CLOSE_STORE_FLAG);
+        if(ret == FALSE) {
+            xmlSecMSCngLastError("CertCloseStore", NULL);
+            /* ignore error */
+        }
     }
     return (res);
 }
@@ -910,6 +1222,15 @@ xmlSecMSCngUnixTimeToFileTime(time_t in, LPFILETIME out) {
 
     xmlSecAssert2(out != NULL, -1);
 
+    /* FILETIME counts 100-nanosecond intervals since 1601-01-01 in a 64-bit
+     * value; reject time stamps that cannot be represented (before 1601-01-01
+     * or after the FILETIME maximum) instead of silently overflowing */
+    if ((LONGLONG)in > 910692730085LL || (LONGLONG)in < -11644473600LL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "time stamp out of FILETIME representable range");
+        return(-1);
+    }
+
     /* seconds -> 100 nanoseconds */
     /* 1970-01-01 epoch -> 1601-01-01 epoch */
     ll = in * 10000000LL + 116444736000000000LL;
@@ -921,7 +1242,7 @@ xmlSecMSCngUnixTimeToFileTime(time_t in, LPFILETIME out) {
 
 /**
  * @brief Verifies @p cert.
- * @param ctx the pointer to X509 certificate context store klass.
+ * @param ctx the pointer to the X509 store data context.
  * @param cert the certificate to verify.
  * @param certStore the untrusted certificates stack.
  * @param keyInfoCtx the pointer to &lt;dsig:KeyInfo/&gt; element processing context.
@@ -949,28 +1270,23 @@ xmlSecMSCngX509StoreVerifyCertificate(xmlSecMSCngX509StoreCtxPtr ctx, PCCERT_CON
     }
 
     time = xmlSecMSCngX509StoreGetVerificationTime(keyInfoCtx, &timeContainer);
-
-    /* check certificate revocation against externally loaded CRLs */
-    if(ctx->crlMemStore != NULL) {
-        ret = xmlSecMSCngCheckRevocation(ctx->crlMemStore, cert, time);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecMSCngCheckRevocation", NULL);
-            return(-1);
-        }
+    if(time == NULL) {
+        /* time checks are skipped only when explicitly requested */
+        xmlSecAssert2((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_TIME_CHECKS) != 0, -1);
     }
 
     /* verify based on the own trusted certificates */
-    ret = xmlSecMSCngX509StoreVerifyCertificateChain(cert, time,
-        ctx->trusted, ctx->untrusted, certStore);
-    if(ret < 0){
-        xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertificateOwn", NULL);
+    ret = xmlSecMSCngX509StoreVerifyCertificateChain(cert, time, ctx->trusted,
+        ctx->untrusted, certStore, ctx->crlMemStore, 1); /* check for revocation when verifying the certificate */
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertificateChain", NULL);
         return(-1);
     } else if(ret == 1) {
         /* success */
         return(1);
     }
 
-    /* verify based on the system certificates */
+    /* verify based on the system certificates (if time == NULL: skip time checks) */
     ret = xmlSecMSCngX509StoreVerifyCertificateSystem(cert, time, ctx->untrusted, certStore, ctx->crlMemStore);
     if (ret < 0) {
         xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertificateSystem", NULL);
@@ -985,17 +1301,14 @@ xmlSecMSCngX509StoreVerifyCertificate(xmlSecMSCngX509StoreCtxPtr ctx, PCCERT_CON
 }
 
 /**
- * @brief Verifies @p key with the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
- * @param store the pointer to X509 key data store klass.
+ * @brief Verifies @p key.
+  * @param store the pointer to the X509 key data store instance.
  * @param key the pointer to key.
  * @param keyInfoCtx the key info context for verification.
  *
  * function:
  * - Checks that key certificate is present
  * - Checks that key certificate is valid
- *
- * Adds @p key to the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
- * function.
  *
  * @return 1 if key is verified, 0 otherwise, or a negative value if an error occurs.
  */
@@ -1026,8 +1339,8 @@ xmlSecMSCngX509StoreVerifyKey(xmlSecKeyDataStorePtr store, xmlSecKeyPtr key, xml
         return(0); /* key cannot be verified w/o key cert */
     }
     certStore = xmlSecMSCngKeyDataX509GetCertStore(x509Data);
-    if (certStore == 0) {
-        xmlSecInternalError("xmlSecMSCngKeyDataX509GetKeyCert", xmlSecKeyDataStoreGetName(store));
+    if (certStore == NULL) {
+        xmlSecInternalError("xmlSecMSCngKeyDataX509GetCertStore", xmlSecKeyDataStoreGetName(store));
         return(-1);
     }
 
@@ -1045,8 +1358,8 @@ xmlSecMSCngX509StoreVerifyKey(xmlSecKeyDataStorePtr store, xmlSecKeyPtr key, xml
 }
 
 /**
- * @brief Verifies @p crl by checking:
- * @param store the pointer to X509 key data store klass.
+ * @brief Verifies @p crl.
+  * @param store the pointer to the X509 key data store instance.
  * @param crl the CRL to verify.
  * @param keyInfoCtx the key info context for verification parameters.
  *
@@ -1064,6 +1377,7 @@ xmlSecMSCngX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl,
     FILETIME timeContainer;
     FILETIME* time;
     BOOL verified = FALSE;
+    BOOL issuerFound = FALSE;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecMSCngX509StoreId), -1);
@@ -1077,8 +1391,14 @@ xmlSecMSCngX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl,
 
     ctx = xmlSecMSCngX509StoreGetCtx(store);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->trusted != NULL, -1);
+    xmlSecAssert2(ctx->untrusted != NULL, -1);
 
     time = xmlSecMSCngX509StoreGetVerificationTime(keyInfoCtx, &timeContainer);
+    if(time == NULL) {
+        /* time checks are skipped only when explicitly requested */
+        xmlSecAssert2((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_TIME_CHECKS) != 0, -1);
+    }
 
     /* find the issuer certificate in the trusted store and verify the CRL signature */
     issuerCert = CertFindCertificateInStore(ctx->trusted,
@@ -1088,6 +1408,7 @@ xmlSecMSCngX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl,
         &(crl->pCrlInfo->Issuer),
         NULL);
     while (issuerCert != NULL) {
+        issuerFound = TRUE;
         verified = CryptVerifyCertificateSignatureEx(
             (HCRYPTPROV_LEGACY)NULL,
             X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
@@ -1099,7 +1420,8 @@ xmlSecMSCngX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl,
             issuerCert = NULL;
             break;
         }
-        /* try next matching cert; CertFindCertificateInStore frees issuerCert */
+        /* try next matching cert; CertFindCertificateInStore frees issuerCert
+         * (see https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certfindcertificateinstore) */
         issuerCert = CertFindCertificateInStore(ctx->trusted,
             X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
             0,
@@ -1117,6 +1439,7 @@ xmlSecMSCngX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl,
             &(crl->pCrlInfo->Issuer),
             NULL);
         while (issuerCert != NULL) {
+            issuerFound = TRUE;
             if (CryptVerifyCertificateSignatureEx(
                     (HCRYPTPROV_LEGACY)NULL,
                     X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
@@ -1124,10 +1447,10 @@ xmlSecMSCngX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl,
                     CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT, (void*)issuerCert,
                     0, NULL) == TRUE) {
                 /* verify that the issuer cert itself chains to a trusted root */
-                ret = xmlSecMSCngX509StoreVerifyCertificateChain(issuerCert, time,
-                    ctx->trusted, ctx->untrusted, ctx->untrusted);
+                ret = xmlSecMSCngX509StoreVerifyCertificateChain(issuerCert,
+                    time, ctx->trusted, ctx->untrusted, ctx->untrusted, NULL, 0); /* do not check for revocation while verifying the issuer cert to avoid circular dependency */
                 if (ret < 0) {
-                    xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertificateOwn", NULL);
+                    xmlSecInternalError("xmlSecMSCngX509StoreVerifyCertificateChain", NULL);
                     CertFreeCertificateContext(issuerCert);
                     return(-1);
                 }
@@ -1138,7 +1461,8 @@ xmlSecMSCngX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl,
                     break;
                 }
             }
-            /* try next matching cert; CertFindCertificateInStore frees issuerCert */
+            /* try next matching cert; CertFindCertificateInStore frees issuerCert
+             * (see https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certfindcertificateinstore) */
             issuerCert = CertFindCertificateInStore(ctx->untrusted,
                 X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
                 0,
@@ -1149,31 +1473,38 @@ xmlSecMSCngX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl,
     }
 
     if (verified == FALSE) {
-        xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED,
-            xmlSecKeyDataStoreGetName(store),
-            "CRL signature verification failed");
+        if (issuerFound) {
+            xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED,
+                xmlSecKeyDataStoreGetName(store),
+                "CRL signature verification failed");
+        } else {
+            xmlSecOtherError(XMLSEC_ERRORS_R_CERT_NOT_FOUND,
+                xmlSecKeyDataStoreGetName(store),
+                "CRL issuer certificate not found in the trusted or untrusted stores");
+        }
         return(0);
     }
 
     /* check time validity */
-    if (time != NULL) {
+    ret = xmlSecMSCngX509StoreIsCrlTimeValid(crl, time);
+    if (ret < 0) {
+        xmlSecInternalError("xmlSecMSCngX509StoreIsCrlTimeValid", NULL);
+        return(-1);
+    } else if (ret == 0) {
+        /* CRL is not time valid, print error message */
         if (CompareFileTime(time, &(crl->pCrlInfo->ThisUpdate)) < 0) {
             xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED,
                 xmlSecKeyDataStoreGetName(store),
                 "CRL is not yet valid (thisUpdate is in the future)");
-            return(0);
+        } else {
+            xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED,
+                xmlSecKeyDataStoreGetName(store),
+                "CRL has expired (nextUpdate is in the past)");
         }
-        if ((crl->pCrlInfo->NextUpdate.dwLowDateTime != 0) ||
-                (crl->pCrlInfo->NextUpdate.dwHighDateTime != 0)) {
-            if (CompareFileTime(time, &(crl->pCrlInfo->NextUpdate)) > 0) {
-                xmlSecOtherError(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED,
-                    xmlSecKeyDataStoreGetName(store),
-                    "CRL has expired (nextUpdate is in the past)");
-                return(0);
-            }
-        }
+        return(0);
     }
 
+    /* done, CRL is valid */
     return(1);
 }
 
@@ -1185,7 +1516,7 @@ xmlSecMSCngX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, PCCRL_CONTEXT crl,
  * @return pointer to the first verified certificate from @p certs.
  */
 PCCERT_CONTEXT
-xmlSecMSCngX509StoreVerify(xmlSecKeyDataStorePtr store, HCERTSTORE certs, xmlSecKeyInfoCtx* keyInfoCtx) {
+xmlSecMSCngX509StoreVerify(xmlSecKeyDataStorePtr store, HCERTSTORE certs, xmlSecKeyInfoCtxPtr keyInfoCtx) {
     xmlSecMSCngX509StoreCtxPtr ctx;
     PCCERT_CONTEXT cert = NULL;
     int ret;
@@ -1197,6 +1528,8 @@ xmlSecMSCngX509StoreVerify(xmlSecKeyDataStorePtr store, HCERTSTORE certs, xmlSec
     ctx = xmlSecMSCngX509StoreGetCtx(store);
     xmlSecAssert2(ctx != NULL, NULL);
 
+    /* CertEnumCertificatesInStore automatically frees the previous certificate context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore) */
     while((cert = CertEnumCertificatesInStore(certs, cert)) != NULL) {
         PCCERT_CONTEXT foundCert = NULL;
         int skip = 0;
@@ -1215,7 +1548,16 @@ xmlSecMSCngX509StoreVerify(xmlSecKeyDataStorePtr store, HCERTSTORE certs, xmlSec
                     !CertCompareCertificateName(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
                                                 &(foundCert->pCertInfo->Subject),
                                                 &(foundCert->pCertInfo->Issuer))) {
-                skip = 1;
+                /* make sure foundCert is actually signed by cert; the issuer name
+                 * match alone can be forged and would skip a legitimate key cert */
+                if(CryptVerifyCertificateSignatureEx(
+                        (HCRYPTPROV_LEGACY)NULL,
+                        X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                        CRYPT_VERIFY_CERT_SIGN_SUBJECT_CERT, (void*)foundCert,
+                        CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT, (void*)cert,
+                        0, NULL) == TRUE) {
+                    skip = 1;
+                }
             }
         } while(skip == 0 && foundCert != NULL);
         if(foundCert != NULL) {
@@ -1273,13 +1615,17 @@ xmlSecMSCngX509GetCertName(const xmlChar* name) {
 static BYTE*
 xmlSecMSCngCertStrToName(DWORD dwCertEncodingType, LPTSTR pszX500, DWORD dwStrType, DWORD* len) {
     BYTE* str = NULL;
-    LPCTSTR ppszError = NULL;
 
     xmlSecAssert2(pszX500 != NULL, NULL);
     xmlSecAssert2(len != NULL, NULL);
 
-    if (!CertStrToName(dwCertEncodingType, pszX500, dwStrType,
-                        NULL, NULL, len, &ppszError)) {
+    /* CertStrToName's pcbEncoded out-parameter is a byte count (not a TCHAR count), per
+     * the SDK SAL annotation _Out_writes_bytes_to_opt_(*pcbEncoded, *pcbEncoded). So the
+     * callers can assign *len directly to CERT_NAME_BLOB.cbData / CERT_INFO.Issuer.cbData
+     * (both byte counts), even in a Unicode build where sizeof(TCHAR) == 2; the buffer
+     * below is sized as sizeof(TCHAR) * (*len + 1), which is always >= *len + 1 bytes.
+     * See https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certstrtoname */
+    if (!CertStrToName(dwCertEncodingType, pszX500, dwStrType, NULL, NULL, len, NULL)) {
         /* this might not be an error, string might just not exist */
         return(NULL);
     }
@@ -1289,10 +1635,9 @@ xmlSecMSCngCertStrToName(DWORD dwCertEncodingType, LPTSTR pszX500, DWORD dwStrTy
         xmlSecMallocError(sizeof(TCHAR) * ((*len) + 1), NULL);
         return(NULL);
     }
-    memset(str, 0, (*len) + 1);
+    memset(str, 0, sizeof(TCHAR) * ((*len) + 1));
 
-    if (!CertStrToName(dwCertEncodingType, pszX500, dwStrType,
-                        NULL, str, len, NULL)) {
+    if (!CertStrToName(dwCertEncodingType, pszX500, dwStrType, NULL, str, len, NULL)) {
         xmlSecMSCngLastError("CertStrToName", NULL);
         xmlFree(str);
         return(NULL);
@@ -1304,7 +1649,7 @@ xmlSecMSCngCertStrToName(DWORD dwCertEncodingType, LPTSTR pszX500, DWORD dwStrTy
 static PCCERT_CONTEXT
 xmlSecMSCngX509FindCertByIssuerNameAndSerial(HCERTSTORE store, LPTSTR wcIssuerName, xmlSecBnPtr issuerSerialBn, DWORD dwCertEncodingType) {
     PCCERT_CONTEXT res = NULL;
-    CERT_INFO certInfo;
+    CERT_INFO certInfo = {0};
     BYTE* bdata = NULL;
     xmlSecSize issuerSerialSize;
     DWORD len;
@@ -1359,7 +1704,49 @@ xmlSecMSCngX509FindCertByIssuerNameAndSerial(HCERTSTORE store, LPTSTR wcIssuerNa
         }
     }
 
-    /* CASE 3: UNICODE, DN */
+    /* CASE 2: UTF8, DN */
+    if (NULL == res) {
+        bdata = xmlSecMSCngCertStrToName(dwCertEncodingType,
+            wcIssuerName,
+            CERT_NAME_STR_FORCE_UTF8_DIR_STR_FLAG  | CERT_OID_NAME_STR,
+            &len);
+        if (bdata != NULL) {
+            certInfo.Issuer.cbData = len;
+            certInfo.Issuer.pbData = bdata;
+
+            res = CertFindCertificateInStore(store,
+                dwCertEncodingType,
+                0,
+                CERT_FIND_SUBJECT_CERT,
+                &certInfo,
+                NULL);
+            xmlFree(bdata);
+            bdata = NULL;
+        }
+    }
+
+    /* CASE 3: UTF8, REVERSE DN */
+    if (NULL == res) {
+        bdata = xmlSecMSCngCertStrToName(dwCertEncodingType,
+            wcIssuerName,
+            CERT_NAME_STR_FORCE_UTF8_DIR_STR_FLAG  | CERT_OID_NAME_STR | CERT_NAME_STR_REVERSE_FLAG,
+            &len);
+        if (bdata != NULL) {
+            certInfo.Issuer.cbData = len;
+            certInfo.Issuer.pbData = bdata;
+
+            res = CertFindCertificateInStore(store,
+                dwCertEncodingType,
+                0,
+                CERT_FIND_SUBJECT_CERT,
+                &certInfo,
+                NULL);
+            xmlFree(bdata);
+            bdata = NULL;
+        }
+    }
+
+    /* CASE 4: UNICODE, DN */
     if (NULL == res) {
         bdata = xmlSecMSCngCertStrToName(dwCertEncodingType,
             wcIssuerName,
@@ -1380,7 +1767,7 @@ xmlSecMSCngX509FindCertByIssuerNameAndSerial(HCERTSTORE store, LPTSTR wcIssuerNa
         }
     }
 
-    /* CASE 4: UNICODE, REVERSE DN */
+    /* CASE 5: UNICODE, REVERSE DN */
     if (NULL == res) {
         bdata = xmlSecMSCngCertStrToName(dwCertEncodingType,
             wcIssuerName,
@@ -1401,6 +1788,7 @@ xmlSecMSCngX509FindCertByIssuerNameAndSerial(HCERTSTORE store, LPTSTR wcIssuerNa
         }
     }
 
+    /* just in case, make sure to cleanup */
     if (bdata != NULL) {
         xmlFree(bdata);
     }
@@ -1426,14 +1814,15 @@ xmlSecMSCngX509FindCertBySki(HCERTSTORE store, const xmlSecByte* ski, DWORD skiL
         NULL));
 }
 
-/* ONLY SHA1 DIGEST IS CURRENTLY SUPPORTED */
+/* SHA1 and SHA256 digests are currently supported */
 static PCCERT_CONTEXT
-xmlSecMSCngX509FindCertByDigest(HCERTSTORE store, const xmlSecByte* digest, DWORD digestLen, DWORD dwCertEncodingType) {
+xmlSecMSCngX509FindCertByDigest(HCERTSTORE store, const xmlSecByte* digest, DWORD digestLen, DWORD dwCertEncodingType, DWORD findType) {
     CRYPT_HASH_BLOB blob;
 
     xmlSecAssert2(store != 0, NULL);
     xmlSecAssert2(digest != NULL, NULL);
     xmlSecAssert2(digestLen > 0, NULL);
+    xmlSecAssert2(findType != 0, NULL);
 
     blob.pbData = (PBYTE)digest; /* remove const */
     blob.cbData = digestLen;
@@ -1441,7 +1830,7 @@ xmlSecMSCngX509FindCertByDigest(HCERTSTORE store, const xmlSecByte* digest, DWOR
     return(CertFindCertificateInStore(store,
         dwCertEncodingType,
         0,
-        CERT_FIND_SHA1_HASH,
+        findType,
         &blob,
         NULL));
 }
@@ -1465,8 +1854,8 @@ xmlSecMSCngX509FindCert(HCERTSTORE store, xmlSecMSCngX509FindCertCtxPtr findCert
     if((cert == NULL) &&  (findCertCtx->ski != NULL) && (findCertCtx->skiLen > 0)) {
         cert = xmlSecMSCngX509FindCertBySki(store, findCertCtx->ski, findCertCtx->skiLen, dwCertEncodingType);
     }
-    if ((cert == NULL) && (findCertCtx->digestValue != NULL) && (findCertCtx->digestLen > 0)) {
-        cert = xmlSecMSCngX509FindCertByDigest(store, findCertCtx->digestValue, findCertCtx->digestLen, dwCertEncodingType);
+    if ((cert == NULL) && (findCertCtx->digestValue != NULL) && (findCertCtx->digestLen > 0) && (findCertCtx->digestFindType != 0)) {
+        cert = xmlSecMSCngX509FindCertByDigest(store, findCertCtx->digestValue, findCertCtx->digestLen, dwCertEncodingType, findCertCtx->digestFindType);
     }
 
     return(cert);
@@ -1477,17 +1866,17 @@ LPCWSTR
 xmlSecMSCngX509GetFriendlyNameUnicode(PCCERT_CONTEXT cert) {
     DWORD dwPropSize;
     PBYTE pbFriendlyName;
-    BOOL ret;
+    BOOL bRet;
 
     xmlSecAssert2(cert != 0, NULL);
 
     /* CERT_FRIENDLY_NAME_PROP_ID: Returns a null-terminated Unicode character
      * string that contains the display name for the certificate. */
-    ret = CertGetCertificateContextProperty(cert,
+    bRet = CertGetCertificateContextProperty(cert,
         CERT_FRIENDLY_NAME_PROP_ID,
         NULL, &dwPropSize);
-    if (ret != TRUE) {
-        /* name might not exists */
+    if (bRet == FALSE) {
+        /* name might not exist */
         return(NULL);
     }
 
@@ -1497,11 +1886,11 @@ xmlSecMSCngX509GetFriendlyNameUnicode(PCCERT_CONTEXT cert) {
         return(NULL);
     }
 
-    ret = CertGetCertificateContextProperty(cert,
+    bRet = CertGetCertificateContextProperty(cert,
         CERT_FRIENDLY_NAME_PROP_ID,
         pbFriendlyName,
         &dwPropSize);
-    if ((ret != TRUE) || (dwPropSize <= 0)) {
+    if ((bRet == FALSE) || (dwPropSize <= 0)) {
         xmlSecMSCngLastError("CertGetCertificateContextProperty", NULL);
         xmlFree(pbFriendlyName);
         return(NULL);
@@ -1521,7 +1910,7 @@ xmlSecMSCngX509GetFriendlyNameUtf8(PCCERT_CONTEXT cert) {
 
     str = xmlSecMSCngX509GetFriendlyNameUnicode(cert);
     if (str == NULL) {
-        /* name might not exists */
+        /* name might not exist */
         return(NULL);
     }
 
@@ -1540,7 +1929,7 @@ xmlSecMSCngX509GetFriendlyNameUtf8(PCCERT_CONTEXT cert) {
 
 /**
  * @brief Searches @p store for a certificate that matches given criteria.
- * @param store the pointer to X509 key data store klass.
+  * @param store the pointer to the X509 key data store instance.
  * @param subjectName the desired certificate name.
  * @param issuerName the desired certificate issuer name.
  * @param issuerSerial the desired certificate issuer serial number.
@@ -1554,7 +1943,7 @@ xmlSecMSCngX509GetFriendlyNameUtf8(PCCERT_CONTEXT cert) {
 PCCERT_CONTEXT
 xmlSecMSCngX509StoreFindCert(xmlSecKeyDataStorePtr store, xmlChar *subjectName,
                             xmlChar* issuerName, xmlChar* issuerSerial, xmlChar* ski,
-                            xmlSecKeyInfoCtx* keyInfoCtx) {
+                            xmlSecKeyInfoCtxPtr keyInfoCtx) {
     if (ski != NULL) {
         xmlSecSize skiDecodedSize = 0;
         int ret;
@@ -1578,7 +1967,7 @@ xmlSecMSCngX509StoreFindCert(xmlSecKeyDataStorePtr store, xmlChar *subjectName,
 
 /**
  * @brief Searches @p store for a certificate that matches given criteria.
- * @param store the pointer to X509 key data store klass.
+  * @param store the pointer to the X509 key data store instance.
  * @param subjectName the desired certificate name.
  * @param issuerName the desired certificate issuer name.
  * @param issuerSerial the desired certificate issuer serial number.
@@ -1594,14 +1983,14 @@ PCCERT_CONTEXT
 xmlSecMSCngX509StoreFindCert_ex(xmlSecKeyDataStorePtr store, xmlChar* subjectName,
                                 xmlChar* issuerName, xmlChar* issuerSerial,
                                 xmlSecByte* ski, xmlSecSize skiSize,
-                                xmlSecKeyInfoCtx* keyInfoCtx XMLSEC_ATTRIBUTE_UNUSED) {
+                                xmlSecKeyInfoCtxPtr keyInfoCtx XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecMSCngX509FindCertCtx findCertCtx;
     xmlSecMSCngX509StoreCtxPtr ctx;
     PCCERT_CONTEXT cert = NULL;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecMSCngX509StoreId), NULL);
-    UNREFERENCED_PARAMETER(keyInfoCtx);
+    XMLSEC_UNREFERENCED(keyInfoCtx);
 
     ctx = xmlSecMSCngX509StoreGetCtx(store);
     xmlSecAssert2(ctx != NULL, NULL);
@@ -1680,7 +2069,7 @@ xmlSecMSCngX509FindCertBySubject(HCERTSTORE store, LPTSTR wcSubject,
         DWORD dwCertEncodingType) {
     PCCERT_CONTEXT res = NULL;
     CERT_NAME_BLOB cnb;
-    BYTE* bdata;
+    BYTE* bdata = NULL;
     DWORD len;
 
     xmlSecAssert2(store != NULL, NULL);
@@ -1703,6 +2092,7 @@ xmlSecMSCngX509FindCertBySubject(HCERTSTORE store, LPTSTR wcSubject,
                         &cnb,
                         NULL);
             xmlFree(bdata);
+            bdata = NULL;
         }
     }
 
@@ -1723,10 +2113,54 @@ xmlSecMSCngX509FindCertBySubject(HCERTSTORE store, LPTSTR wcSubject,
                         &cnb,
                         NULL);
             xmlFree(bdata);
+            bdata = NULL;
         }
     }
 
-    /* CASE 3: UNICODE, DN */
+
+    /* CASE 3: UTF8, DN */
+    if(res == NULL) {
+        bdata = xmlSecMSCngCertStrToName(dwCertEncodingType,
+                    wcSubject,
+                    CERT_NAME_STR_FORCE_UTF8_DIR_STR_FLAG  | CERT_OID_NAME_STR,
+                    &len);
+        if(bdata != NULL) {
+            cnb.cbData = len;
+            cnb.pbData = bdata;
+
+            res = CertFindCertificateInStore(store,
+                        dwCertEncodingType,
+                        0,
+                        CERT_FIND_SUBJECT_NAME,
+                        &cnb,
+                        NULL);
+            xmlFree(bdata);
+            bdata = NULL;
+        }
+    }
+
+    /* CASE 4: UTF8, REVERSE DN */
+    if(res == NULL) {
+        bdata = xmlSecMSCngCertStrToName(dwCertEncodingType,
+                    wcSubject,
+                    CERT_NAME_STR_FORCE_UTF8_DIR_STR_FLAG  | CERT_OID_NAME_STR | CERT_NAME_STR_REVERSE_FLAG,
+                    &len);
+        if(bdata != NULL) {
+            cnb.cbData = len;
+            cnb.pbData = bdata;
+
+            res = CertFindCertificateInStore(store,
+                        dwCertEncodingType,
+                        0,
+                        CERT_FIND_SUBJECT_NAME,
+                        &cnb,
+                        NULL);
+            xmlFree(bdata);
+            bdata = NULL;
+        }
+    }
+
+    /* CASE 5: UNICODE, DN */
     if(res == NULL) {
         bdata = xmlSecMSCngCertStrToName(dwCertEncodingType,
                     wcSubject,
@@ -1743,10 +2177,11 @@ xmlSecMSCngX509FindCertBySubject(HCERTSTORE store, LPTSTR wcSubject,
                         &cnb,
                         NULL);
             xmlFree(bdata);
+            bdata = NULL;
         }
     }
 
-    /* CASE 4: UNICODE, REVERSE DN */
+    /* CASE 6: UNICODE, REVERSE DN */
     if(res == NULL) {
         bdata = xmlSecMSCngCertStrToName(dwCertEncodingType,
                     wcSubject,
@@ -1763,9 +2198,14 @@ xmlSecMSCngX509FindCertBySubject(HCERTSTORE store, LPTSTR wcSubject,
                         &cnb,
                         NULL);
             xmlFree(bdata);
+            bdata = NULL;
         }
     }
 
+    /* just in case, make sure to cleanup */
+    if (bdata != NULL) {
+        xmlFree(bdata);
+    }
     return(res);
 }
 
@@ -1821,6 +2261,15 @@ xmlSecMSCngX509FindCertCtxInitialize(xmlSecMSCngX509FindCertCtxPtr ctx,
             xmlSecMSCngX509FindCertCtxFinalize(ctx);
             return(-1);
         }
+        /* the certificate serial number is a DER INTEGER, which carries a leading
+         * 0x00 byte when the most significant bit is set; add it so the blob
+         * matches the serial number stored in the certificate */
+        ret = xmlSecBnPrependZeroIfMsbSet(ctx->issuerSerialBn);
+        if (ret < 0) {
+            xmlSecInternalError("xmlSecBnPrependZeroIfMsbSet(issuerSerial)", NULL);
+            xmlSecMSCngX509FindCertCtxFinalize(ctx);
+            return(-1);
+        }
         /* MS Windows wants this in the opposite order */
         ret = xmlSecBnReverse(ctx->issuerSerialBn);
         if (ret < 0) {
@@ -1855,8 +2304,12 @@ xmlSecMSCngX509FindCertCtxInitializeFromValue(xmlSecMSCngX509FindCertCtxPtr ctx,
     if ((!xmlSecBufferIsEmpty(&(x509Value->digest))) && (x509Value->digestAlgorithm != NULL)) {
         xmlSecSize digestSize;
 
-        /* only SHA1 algorithm is currently supported */
-        if (xmlStrcmp(x509Value->digestAlgorithm, xmlSecHrefSha1) != 0) {
+        /* SHA1 and SHA256 algorithms are currently supported */
+        if (xmlStrcmp(x509Value->digestAlgorithm, xmlSecHrefSha1) == 0) {
+            ctx->digestFindType = CERT_FIND_SHA1_HASH;
+        } else if (xmlStrcmp(x509Value->digestAlgorithm, xmlSecHrefSha256) == 0) {
+            ctx->digestFindType = CERT_FIND_SHA256_HASH;
+        } else {
             xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
                 "href=%s", xmlSecErrorsSafeString(x509Value->digestAlgorithm));
             xmlSecMSCngX509FindCertCtxFinalize(ctx);
@@ -1864,7 +2317,7 @@ xmlSecMSCngX509FindCertCtxInitializeFromValue(xmlSecMSCngX509FindCertCtxPtr ctx,
         }
         ctx->digestValue = xmlSecBufferGetData(&(x509Value->digest));
         digestSize = xmlSecBufferGetSize(&(x509Value->digest));
-        XMLSEC_SAFE_CAST_SIZE_TO_UINT(digestSize, ctx->digestLen, return(-1), NULL);
+        XMLSEC_SAFE_CAST_SIZE_TO_UINT(digestSize, ctx->digestLen, { xmlSecMSCngX509FindCertCtxFinalize(ctx); return(-1); }, NULL);
     }
 
     /* done */
@@ -1885,5 +2338,10 @@ void xmlSecMSCngX509FindCertCtxFinalize(xmlSecMSCngX509FindCertCtxPtr ctx) {
     }
     memset(ctx, 0, sizeof(*ctx));
 }
+
+#else /* XMLSEC_NO_X509 */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_X509 */

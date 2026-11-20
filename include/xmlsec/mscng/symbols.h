@@ -6,10 +6,10 @@
  * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
-#ifndef __XMLSEC_MSCNG_SYMBOLS_H__
-#define __XMLSEC_MSCNG_SYMBOLS_H__
+#ifndef XMLSEC_MSCNG_SYMBOLS_H
+#define XMLSEC_MSCNG_SYMBOLS_H
 /**
- * @brief MsCng back-end function symbol mappings.
+ * @brief MSCng back-end function symbol mappings.
  */
 
 #if !defined(IN_XMLSEC) && defined(XMLSEC_CRYPTO_DYNAMIC_LOADING)
@@ -39,19 +39,19 @@ extern "C" {
   *****************************************************************************/
 #define xmlSecKeyDataAesId                      xmlSecMSCngKeyDataAesId
 #define xmlSecKeyDataConcatKdfId                xmlSecMSCngKeyDataConcatKdfId
+#define xmlSecKeyDataDEREncodedKeyValueId       xmlSecMSCngKeyDataDEREncodedKeyValueId
 #define xmlSecKeyDataDesId                      xmlSecMSCngKeyDataDesId
 #define xmlSecKeyDataDhId                       xmlSecMSCngKeyDataDhId
 #define xmlSecKeyDataDsaId                      xmlSecMSCngKeyDataDsaId
-#define xmlSecKeyDataEcdsaId                    xmlSecMSCngKeyDataEcId
 #define xmlSecKeyDataEcId                       xmlSecMSCngKeyDataEcId
+#define xmlSecKeyDataEcdsaId                    xmlSecMSCngKeyDataEcId
 #define xmlSecKeyDataHkdfId                     xmlSecMSCngKeyDataHkdfId
 #define xmlSecKeyDataHmacId                     xmlSecMSCngKeyDataHmacId
 #define xmlSecKeyDataPbkdf2Id                   xmlSecMSCngKeyDataPbkdf2Id
+#define xmlSecKeyDataRawX509CertId              xmlSecMSCngKeyDataRawX509CertId
 #define xmlSecKeyDataRsaId                      xmlSecMSCngKeyDataRsaId
 #define xmlSecKeyDataX509Id                     xmlSecMSCngKeyDataX509Id
-#define xmlSecKeyDataRawX509CertId              xmlSecMSCngKeyDataRawX509CertId
 #define xmlSecKeyDataXdhId                      xmlSecMSCngKeyDataXdhId
-#define xmlSecKeyDataDEREncodedKeyValueId       xmlSecMSCngKeyDataDEREncodedKeyValueId
 
 /******************************************************************************
  *
@@ -62,7 +62,7 @@ extern "C" {
 
 /******************************************************************************
  *
- * Crypto transforms ids:
+ * Crypto transforms ids
  *
  * https://www.aleksey.com/xmlsec/xmldsig.html
  * https://www.aleksey.com/xmlsec/xmlenc.html
@@ -128,6 +128,7 @@ extern "C" {
 #define xmlSecTransformRsaPssSha3_512Id         xmlSecMSCngTransformRsaPssSha3_512Id
 
 #define xmlSecTransformRsaPkcs1Id               xmlSecMSCngTransformRsaPkcs1Id
+
 #define xmlSecTransformRsaOaepId                xmlSecMSCngTransformRsaOaepId
 #define xmlSecTransformRsaOaepEnc11Id           xmlSecMSCngTransformRsaOaepEnc11Id
 
@@ -170,4 +171,4 @@ extern "C" {
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_MSCNG_SYMBOLS_H__ */
+#endif /* XMLSEC_MSCNG_SYMBOLS_H */

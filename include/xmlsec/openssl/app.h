@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_OPENSSL_APP_H__
-#define __XMLSEC_OPENSSL_APP_H__
+#ifndef XMLSEC_OPENSSL_APP_H
+#define XMLSEC_OPENSSL_APP_H
 
 /**
  * @defgroup xmlsec_openssl_app OpenSSL Application Helpers
@@ -15,14 +15,12 @@
  * @{
  */
 
-#include <openssl/pem.h>
 #include <openssl/bio.h>
 
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keysmngr.h>
-#include <xmlsec/transforms.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,7 +31,7 @@ extern "C" {
  * Init/shutdown
  *
   *****************************************************************************/
-XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLAppInit            (const char* config);
+XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLAppInit            (const char *config);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLAppShutdown        (void);
 
 
@@ -49,9 +47,9 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLAppDefaultKeysMngrVerifyKey
                                                                          xmlSecKeyPtr key,
                                                                          xmlSecKeyInfoCtxPtr keyInfoCtx);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr,
-                                                                         const char* uri);
+                                                                         const char *uri);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr,
-                                                                         const char* filename,
+                                                                         const char *filename,
                                                                          xmlSecKeyDataType type);
 #ifndef XMLSEC_NO_X509
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr,
@@ -115,22 +113,22 @@ XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr       xmlSecOpenSSLAppKeyLoadBIO      (BIO* bi
                                                                          void* pwdCallbackCtx);
 
 #ifndef XMLSEC_NO_X509
-XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr       xmlSecOpenSSLAppPkcs12Load      (const char* filename,
-                                                                         const char* pwd,
+XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr       xmlSecOpenSSLAppPkcs12Load      (const char *filename,
+                                                                         const char *pwd,
                                                                          void* pwdCallback,
                                                                          void* pwdCallbackCtx);
 XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr       xmlSecOpenSSLAppPkcs12LoadMemory(const xmlSecByte* data,
                                                                          xmlSecSize dataSize,
-                                                                         const char* pwd,
+                                                                         const char *pwd,
                                                                          void* pwdCallback,
                                                                          void* pwdCallbackCtx);
 XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr       xmlSecOpenSSLAppPkcs12LoadBIO   (BIO* bio,
-                                                                         const char* pwd,
+                                                                         const char *pwd,
                                                                          void* pwdCallback,
                                                                          void* pwdCallbackCtx);
 
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLAppKeyCertLoad     (xmlSecKeyPtr key,
-                                                                         const char* filename,
+                                                                         const char *filename,
                                                                          xmlSecKeyDataFormat format);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLAppKeyCertLoadMemory(xmlSecKeyPtr key,
                                                                          const xmlSecByte* data,
@@ -149,6 +147,6 @@ XMLSEC_CRYPTO_EXPORT void*              xmlSecOpenSSLAppGetDefaultPwdCallback(vo
 }
 #endif /* __cplusplus */
 
-/** @} */
+/** @} */ /* xmlsec_openssl_app */
 
-#endif /* __XMLSEC_OPENSSL_APP_H__ */
+#endif /* XMLSEC_OPENSSL_APP_H */

@@ -6,8 +6,8 @@
  * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
-#ifndef __XMLSEC_MSCNG_CRYPTO_H__
-#define __XMLSEC_MSCNG_CRYPTO_H__
+#ifndef XMLSEC_MSCNG_CRYPTO_H
+#define XMLSEC_MSCNG_CRYPTO_H
 
 /**
  * @defgroup xmlsec_mscng XML Security Library for Microsoft CNG
@@ -15,7 +15,7 @@
  */
 
 /**
- * @defgroup xmlsec_mscng_crypto MsCng Crypto Engine
+ * @defgroup xmlsec_mscng_crypto MSCng Crypto Engine
  * @ingroup xmlsec_mscng
  * @brief Cryptographic operations provided by the MsCng back-end.
  * @{
@@ -33,8 +33,6 @@ extern "C" {
 
 XMLSEC_CRYPTO_EXPORT xmlSecCryptoDLFunctionsPtr xmlSecCryptoGetFunctions_mscng(void);
 
-XMLSEC_CRYPTO_EXPORT int xmlSecMSCngGenerateRandom(xmlSecBufferPtr buffer, xmlSecSize size);
-
 /******************************************************************************
  *
  * Init shutdown
@@ -44,6 +42,8 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngInit              (void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngShutdown          (void);
 
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngKeysMngrInit      (xmlSecKeysMngrPtr mngr);
+XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngGenerateRandom    (xmlSecBufferPtr buffer,
+                                                                      xmlSecSize size);
 
 /******************************************************************************
  *
@@ -52,8 +52,8 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngKeysMngrInit      (xmlSecKeys
   *****************************************************************************/
 #ifndef XMLSEC_NO_CONCATKDF
 
- /**
- * @brief The ConcatKDF key klass.
+/**
+ * @brief The ConcatKDF key data klass.
  */
 #define xmlSecMSCngKeyDataConcatKdfId \
         xmlSecMSCngKeyDataConcatKdfGetKlass()
@@ -230,8 +230,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformRsaPkcs1GetKlass(void
 
 #ifndef XMLSEC_NO_RSA_OAEP
 /**
- * @brief The RSA OAEP key transport klass (XMLEnc 1.0).
- * @details The RSA OAEP key transport transform klass (XMLEnc 1.0).
+ * @brief The RSA OAEP key transport transform klass.
  */
 #define xmlSecMSCngTransformRsaOaepId \
         xmlSecMSCngTransformRsaOaepGetKlass()
@@ -239,8 +238,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformRsaOaepGetKlass(void)
 
 
 /**
- * @brief The RSA OAEP key transport klass (XMLEnc 1.1).
- * @details The RSA OAEP key transport transform klass (XMLEnc 1.1).
+ * @brief The RSA OAEP-Enc11 key transport transform klass.
  */
 #define xmlSecMSCngTransformRsaOaepEnc11Id \
         xmlSecMSCngTransformRsaOaepEnc11GetKlass()
@@ -260,7 +258,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformRsaOaepEnc11GetKlass(
  * @brief The EC key klass.
  */
 #define xmlSecMSCngKeyDataEcId          xmlSecMSCngKeyDataEcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCngKeyDataEcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId xmlSecMSCngKeyDataEcGetKlass(void);
 
 #ifndef XMLSEC_NO_SHA1
 /**
@@ -414,7 +412,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformKWDes3GetKlass(void);
 #ifndef XMLSEC_NO_HMAC
 
 /**
- * @brief The HMAC key klass.
+ * @brief The HMAC key data klass.
  */
 #define xmlSecMSCngKeyDataHmacId \
         xmlSecMSCngKeyDataHmacGetKlass()
@@ -489,14 +487,14 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformMd5GetKlass(void);
 #ifndef XMLSEC_NO_PBKDF2
 
 /**
-* @brief The PBKDF2 key klass.
-*/
+ * @brief The PBKDF2 key data klass.
+ */
 #define xmlSecMSCngKeyDataPbkdf2Id \
         xmlSecMSCngKeyDataPbkdf2GetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId xmlSecMSCngKeyDataPbkdf2GetKlass(void);
 
 /**
- * @brief The PBDKF2 key derivation transform klass.
+ * @brief The PBKDF2 key derivation transform klass.
  */
 #define xmlSecMSCngTransformPbkdf2Id \
        xmlSecMSCngTransformPbkdf2GetKlass()
@@ -511,7 +509,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformPbkdf2GetKlass(void);
 #ifndef XMLSEC_NO_HKDF
 
 /**
- * @brief The HKDF key klass.
+ * @brief The HKDF key data klass.
  */
 #define xmlSecMSCngKeyDataHkdfId \
         xmlSecMSCngKeyDataHkdfGetKlass()
@@ -584,7 +582,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformSha512GetKlass(void);
 /******************************************************************************
  *
  * SHA3 transforms (SHA3-256, SHA3-384, SHA3-512 are natively supported
- * in Windows CNG; SHA3-224 is not and therefore not implemented here)
+ * in Windows CNG; SHA3-224 is not supported and therefore not implemented here)
  *
   *****************************************************************************/
 #ifndef XMLSEC_NO_SHA3
@@ -621,49 +619,49 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformSha3_512GetKlass(void
  */
 #define xmlSecMSCngKeyDataAesId \
         xmlSecMSCngKeyDataAesGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCngKeyDataAesGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId xmlSecMSCngKeyDataAesGetKlass(void);
 
 /**
  * @brief The AES128 CBC cipher transform klass.
  */
 #define xmlSecMSCngTransformAes128CbcId \
         xmlSecMSCngTransformAes128CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCngTransformAes128CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformAes128CbcGetKlass(void);
 
 /**
  * @brief The AES192 CBC cipher transform klass.
  */
 #define xmlSecMSCngTransformAes192CbcId \
         xmlSecMSCngTransformAes192CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCngTransformAes192CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformAes192CbcGetKlass(void);
 
 /**
  * @brief The AES256 CBC cipher transform klass.
  */
 #define xmlSecMSCngTransformAes256CbcId \
         xmlSecMSCngTransformAes256CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCngTransformAes256CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformAes256CbcGetKlass(void);
 
 /**
  * @brief The AES128 GCM cipher transform klass.
  */
 #define xmlSecMSCngTransformAes128GcmId \
         xmlSecMSCngTransformAes128GcmGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCngTransformAes128GcmGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformAes128GcmGetKlass(void);
 
 /**
  * @brief The AES192 GCM cipher transform klass.
  */
 #define xmlSecMSCngTransformAes192GcmId \
         xmlSecMSCngTransformAes192GcmGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCngTransformAes192GcmGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformAes192GcmGetKlass(void);
 
 /**
  * @brief The AES256 GCM cipher transform klass.
  */
 #define xmlSecMSCngTransformAes256GcmId \
         xmlSecMSCngTransformAes256GcmGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCngTransformAes256GcmGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformAes256GcmGetKlass(void);
 
 /**
  * @brief The AES 128 key wrap transform klass.
@@ -691,14 +689,14 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCngTransformKWAes256GetKlass(void
 /**
  * @brief The MSCng DEREncodedKeyValue data klass.
  */
-#define xmlSecMSCngKeyDataDEREncodedKeyValueId   xmlSecMSCngKeyDataDEREncodedKeyValueGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId             xmlSecMSCngKeyDataDEREncodedKeyValueGetKlass(void);
+#define xmlSecMSCngKeyDataDEREncodedKeyValueId xmlSecMSCngKeyDataDEREncodedKeyValueGetKlass()
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId xmlSecMSCngKeyDataDEREncodedKeyValueGetKlass(void);
 
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
-/** @} */ /** xmlsec_mscng_crypto */
+/** @} */ /* xmlsec_mscng_crypto */
 
-#endif /* __XMLSEC_MSCNG_CRYPTO_H__ */
+#endif /* XMLSEC_MSCNG_CRYPTO_H */

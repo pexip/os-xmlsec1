@@ -46,7 +46,7 @@ struct _xmlSecGnuTLSAsymKeyDataCtx {
 
 /******************************************************************************
  *
- * GnuTLS asym key data (dsa/rsa/ec)
+ * GnuTLS asym key data (dsa/rsa/ec/gost/ml-dsa/eddsa/xdh)
  *
   *****************************************************************************/
 XMLSEC_KEY_DATA_DECLARE(GnuTLSAsymKeyData, xmlSecGnuTLSAsymKeyDataCtx)
@@ -62,8 +62,63 @@ static int              xmlSecGnuTLSAsymKeyDataGenerate         (xmlSecKeyDataPt
                                                                  gnutls_pk_algorithm_t algo,
                                                                  xmlSecSize key_size);
 static int              xmlSecGnuTLSAsymKeyDataDuplicate        (xmlSecKeyDataPtr dst,
-                                                                 xmlSecKeyDataPtr src);
+                                                                  xmlSecKeyDataPtr src);
 
+int
+xmlSecGnuTLSAsymKeyDataIsValidId(xmlSecKeyDataId id) {
+#ifndef XMLSEC_NO_DSA
+    if(id == xmlSecGnuTLSKeyDataDsaId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_DSA */
+
+#ifndef XMLSEC_NO_EC
+    if(id == xmlSecGnuTLSKeyDataEcId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_EC */
+
+#ifndef XMLSEC_NO_RSA
+    if(id == xmlSecGnuTLSKeyDataRsaId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_RSA */
+
+#ifndef XMLSEC_NO_GOST
+    if(id == xmlSecGnuTLSKeyDataGost2001Id) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_GOST */
+
+#ifndef XMLSEC_NO_GOST2012
+    if(id == xmlSecGnuTLSKeyDataGost2012_256Id) {
+        return(1);
+    }
+    if(id == xmlSecGnuTLSKeyDataGost2012_512Id) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_GOST2012 */
+
+#ifndef XMLSEC_NO_MLDSA
+    if(id == xmlSecGnuTLSKeyDataMLDSAId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_MLDSA */
+
+#ifndef XMLSEC_NO_EDDSA
+    if(id == xmlSecGnuTLSKeyDataEdDSAId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_EDDSA */
+
+#ifndef XMLSEC_NO_XDH
+    if(id == xmlSecGnuTLSKeyDataXdhId) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_XDH */
+
+    return(0);
+}
 
 /* Helper macro to define the asymmetric key data klass */
 #define XMLSEC_GNUTLS_ASYMKEY_KLASS_EX(klassName, keyName,  href, usage, dataNodeName, dataNodeNs, generate, xmlRead, xmlWrite)     \
@@ -79,7 +134,7 @@ static xmlSecKeyDataKlass xmlSecGnuTLSKeyData ## klassName ## Klass = {         
     dataNodeNs,                                 /* const xmlChar* dataNodeNs; */                                                    \
                                                                                                                                     \
     /* constructors/destructor */                                                                                                   \
-    xmlSecGnuTLSAsymKeyDataInitialize,          /* xmlSecKeyDataInitializeMethod initialize; */                                     \
+    xmlSecGnuTLSAsymKeyDataInitialize,          /* xmlSecKeyDataInitMethod initialize; */                                     \
     xmlSecGnuTLSAsymKeyDataDuplicate,           /* xmlSecKeyDataDuplicateMethod duplicate; */                                       \
     xmlSecGnuTLSAsymKeyDataFinalize,            /* xmlSecKeyDataFinalizeMethod finalize; */                                         \
     generate,                                   /* xmlSecKeyDataGenerateMethod generate; */                                         \
@@ -114,7 +169,7 @@ xmlSecGnuTLSAsymKeyDataInitialize(xmlSecKeyDataPtr data) {
     xmlSecGnuTLSAsymKeyDataCtxPtr ctx;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), -1);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecGnuTLSAsymKeyDataSize), -1);
+    xmlSecAssert2(xmlSecGnuTLSAsymKeyDataIsValidId(data->id), -1);
 
     ctx = xmlSecGnuTLSAsymKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
@@ -129,7 +184,7 @@ xmlSecGnuTLSAsymKeyDataFinalize(xmlSecKeyDataPtr data) {
     xmlSecGnuTLSAsymKeyDataCtxPtr ctx;
 
     xmlSecAssert(xmlSecKeyDataIsValid(data));
-    xmlSecAssert(xmlSecKeyDataCheckSize(data, xmlSecGnuTLSAsymKeyDataSize));
+    xmlSecAssert(xmlSecGnuTLSAsymKeyDataIsValidId(data->id));
 
     ctx = xmlSecGnuTLSAsymKeyDataGetCtx(data);
     xmlSecAssert(ctx != NULL);
@@ -138,7 +193,7 @@ xmlSecGnuTLSAsymKeyDataFinalize(xmlSecKeyDataPtr data) {
         gnutls_pubkey_deinit(ctx->pubkey);
     }
     if(ctx->privkey != NULL) {
-        gnutls_privkey_deinit (ctx->privkey);
+        gnutls_privkey_deinit(ctx->privkey);
     }
     memset(ctx, 0, sizeof(xmlSecGnuTLSAsymKeyDataCtx));
 }
@@ -149,20 +204,11 @@ xmlSecGnuTLSAsymKeyDataAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, g
     int err;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), -1);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecGnuTLSAsymKeyDataSize), -1);
+    xmlSecAssert2(xmlSecGnuTLSAsymKeyDataIsValidId(data->id), -1);
+    xmlSecAssert2((pubkey != NULL) || (privkey != NULL), -1);
 
     ctx = xmlSecGnuTLSAsymKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
-
-    /* deinit if anything */
-    if(ctx->pubkey != NULL) {
-        gnutls_pubkey_deinit(ctx->pubkey);
-        ctx->pubkey = NULL;
-    }
-    if(ctx->privkey != NULL) {
-        gnutls_privkey_deinit(ctx->privkey);
-        ctx->privkey = NULL;
-    }
 
     /* if pubkey is not available, try to extract it from privkey */
     if((pubkey == NULL) && (privkey != NULL)) {
@@ -180,10 +226,18 @@ xmlSecGnuTLSAsymKeyDataAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, g
         }
     }
 
+    /* release the old keys only after the new keys are confirmed, so that
+     * a failure above leaves the existing keys intact */
+    if(ctx->pubkey != NULL) {
+        gnutls_pubkey_deinit(ctx->pubkey);
+    }
+    if(ctx->privkey != NULL) {
+        gnutls_privkey_deinit(ctx->privkey);
+    }
+
     /* set new keys */
     ctx->pubkey = pubkey;
     ctx->privkey = privkey;
-
 
     /* done */
     return(0);
@@ -198,7 +252,7 @@ xmlSecGnuTLSAsymKeyDataGenerate(xmlSecKeyDataPtr data, gnutls_pk_algorithm_t alg
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), -1);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecGnuTLSAsymKeyDataSize), -1);
+    xmlSecAssert2(xmlSecGnuTLSAsymKeyDataIsValidId(data->id), -1);
     xmlSecAssert2(algo != GNUTLS_PK_UNKNOWN, -1);
 
     ctx = xmlSecGnuTLSAsymKeyDataGetCtx(data);
@@ -238,9 +292,9 @@ xmlSecGnuTLSAsymKeyDataDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
     int err;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(dst), -1);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(dst, xmlSecGnuTLSAsymKeyDataSize), -1);
+    xmlSecAssert2(xmlSecGnuTLSAsymKeyDataIsValidId(dst->id), -1);
     xmlSecAssert2(xmlSecKeyDataIsValid(src), -1);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(src, xmlSecGnuTLSAsymKeyDataSize), -1);
+    xmlSecAssert2(xmlSecGnuTLSAsymKeyDataIsValidId(src->id), -1);
 
     ctxDst = xmlSecGnuTLSAsymKeyDataGetCtx(dst);
     xmlSecAssert2(ctxDst != NULL, -1);
@@ -270,6 +324,8 @@ xmlSecGnuTLSAsymKeyDataDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
         err = gnutls_pubkey_import(ctxDst->pubkey, &pubkey, GNUTLS_X509_FMT_DER);
         if (err != GNUTLS_E_SUCCESS) {
             xmlSecGnuTLSError("gnutls_pubkey_import", err, NULL);
+            gnutls_pubkey_deinit(ctxDst->pubkey);
+            ctxDst->pubkey = NULL;
             gnutls_free(pubkey.data);
             return(-1);
         }
@@ -296,6 +352,8 @@ xmlSecGnuTLSAsymKeyDataDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
         err = gnutls_privkey_import_x509(ctxDst->privkey, x509_privkey, GNUTLS_PRIVKEY_IMPORT_AUTO_RELEASE);
         if (err != GNUTLS_E_SUCCESS) {
             xmlSecGnuTLSError("gnutls_privkey_import_x509", err, NULL);
+            gnutls_privkey_deinit(ctxDst->privkey);
+            ctxDst->privkey = NULL;
             gnutls_x509_privkey_deinit(x509_privkey);
             return(-1);
         }
@@ -311,7 +369,7 @@ xmlSecGnuTLSAsymKeyDataGetPublicKey(xmlSecKeyDataPtr data) {
     xmlSecGnuTLSAsymKeyDataCtxPtr ctx;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), NULL);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecGnuTLSAsymKeyDataSize), NULL);
+    xmlSecAssert2(xmlSecGnuTLSAsymKeyDataIsValidId(data->id), NULL);
 
     ctx = xmlSecGnuTLSAsymKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, NULL);
@@ -324,7 +382,7 @@ xmlSecGnuTLSAsymKeyDataGetPrivateKey(xmlSecKeyDataPtr data) {
     xmlSecGnuTLSAsymKeyDataCtxPtr ctx;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), NULL);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecGnuTLSAsymKeyDataSize), NULL);
+    xmlSecAssert2(xmlSecGnuTLSAsymKeyDataIsValidId(data->id), NULL);
 
     ctx = xmlSecGnuTLSAsymKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, NULL);
@@ -337,7 +395,7 @@ xmlSecGnuTLSAsymKeyDataGetType(xmlSecKeyDataPtr data) {
     xmlSecGnuTLSAsymKeyDataCtxPtr ctx;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecGnuTLSAsymKeyDataSize), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecGnuTLSAsymKeyDataIsValidId(data->id), xmlSecKeyDataTypeUnknown);
 
     ctx = xmlSecGnuTLSAsymKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, xmlSecKeyDataTypeUnknown);
@@ -360,8 +418,8 @@ xmlSecGnuTLSAsymKeyDataGetSize(xmlSecKeyDataPtr data) {
     xmlSecSize res;
     int ret;
 
-    xmlSecAssert2(xmlSecKeyDataIsValid(data), xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecGnuTLSAsymKeyDataSize), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), 0);
+    xmlSecAssert2(xmlSecGnuTLSAsymKeyDataIsValidId(data->id), 0);
 
     ctx = xmlSecGnuTLSAsymKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, 0);
@@ -372,7 +430,7 @@ xmlSecGnuTLSAsymKeyDataGetSize(xmlSecKeyDataPtr data) {
             xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", ret, NULL);
             return(0);
         }
-        XMLSEC_SAFE_CAST_UINT_TO_SIZE(bits, res, return(-1), NULL);
+        XMLSEC_SAFE_CAST_UINT_TO_SIZE(bits, res, return(0), NULL);
         return(res);
     }
 
@@ -382,7 +440,7 @@ xmlSecGnuTLSAsymKeyDataGetSize(xmlSecKeyDataPtr data) {
             xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", ret, NULL);
             return(0);
         }
-        XMLSEC_SAFE_CAST_UINT_TO_SIZE(bits, res, return(-1), NULL);
+        XMLSEC_SAFE_CAST_UINT_TO_SIZE(bits, res, return(0), NULL);
         return(res);
     }
 
@@ -392,14 +450,14 @@ xmlSecGnuTLSAsymKeyDataGetSize(xmlSecKeyDataPtr data) {
 
 /******************************************************************************
  *
- * Asymetric keys helpers
+ * Asymmetric keys helpers
  *
   *****************************************************************************/
 
 /**
  * @brief Creates XMLSec key from GnuTLS public key.
  * @param pubkey the pointer to GnuTLS public key.
- * @return 0 on success or a negative value otherwise.
+ * @return pointer to newly created key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecGnuTLSAsymmetricKeyCreatePub(gnutls_pubkey_t pubkey) {
@@ -422,13 +480,9 @@ xmlSecGnuTLSAsymmetricKeyCreatePub(gnutls_pubkey_t pubkey) {
         return(NULL);
     }
 
-    /* this call should never fail, otherwise we might
-     * "double free" pubkey (it's owned by keyData and then caller)
-     */
     ret = xmlSecKeySetValue(key, keyData);
     if(ret < 0) {
         xmlSecInternalError("xmlSecKeySetValue", NULL);
-        xmlSecKeyDataDestroy(keyData);
         xmlSecKeyDestroy(key);
         return(NULL);
     }
@@ -437,22 +491,11 @@ xmlSecGnuTLSAsymmetricKeyCreatePub(gnutls_pubkey_t pubkey) {
     return(key);
 }
 
-/**
- * @brief Creates XMLSec key from GnuTLS public key.
- * @details Creates XMLSec key from GnuTLS public key (deprecated, use xmlSecGnuTLSAsymmetricKeyCreatePub() instead).
- * @param pubkey the pointer to GnuTLS public key.
- * @return pointer to newly created key or NULL if an error occurs.
- */
-xmlSecKeyPtr
-xmlSecGCryptAsymetricKeyCreatePub(gnutls_pubkey_t pubkey) {
-    return(xmlSecGnuTLSAsymmetricKeyCreatePub(pubkey));
-}
-
 
 /**
  * @brief Creates XMLSec key from GnuTLS private key.
  * @param privkey the pointer to GnuTLS private key.
- * @return 0 on success or a negative value otherwise.
+ * @return pointer to newly created key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecGnuTLSAsymmetricKeyCreatePriv(gnutls_privkey_t privkey) {
@@ -475,13 +518,9 @@ xmlSecGnuTLSAsymmetricKeyCreatePriv(gnutls_privkey_t privkey) {
         return(NULL);
     }
 
-    /* this call should never fail, otherwise we might
-     * "double free" privkey (it's owned by keyData and then caller)
-     */
     ret = xmlSecKeySetValue(key, keyData);
     if(ret < 0) {
         xmlSecInternalError("xmlSecKeySetValue", NULL);
-        xmlSecKeyDataDestroy(keyData);
         xmlSecKeyDestroy(key);
         return(NULL);
     }
@@ -489,18 +528,6 @@ xmlSecGnuTLSAsymmetricKeyCreatePriv(gnutls_privkey_t privkey) {
     /* done */
     return(key);
 }
-
-/**
- * @brief Creates XMLSec key from GnuTLS private key.
- * @details Creates XMLSec key from GnuTLS private key (deprecated, use xmlSecGnuTLSAsymmetricKeyCreatePriv() instead).
- * @param privkey the pointer to GnuTLS private key.
- * @return pointer to newly created key or NULL if an error occurs.
- */
-xmlSecKeyPtr
-xmlSecGCryptAsymetricKeyCreatePriv(gnutls_privkey_t privkey) {
-    return(xmlSecGnuTLSAsymmetricKeyCreatePriv(privkey));
-}
-
 
 /**
  * @brief Gets GnuTLS public key from an XMLSec @p key.
@@ -523,17 +550,6 @@ xmlSecGnuTLSAsymmetricKeyGetPub(xmlSecKeyPtr key) {
 }
 
 /**
- * @brief Gets GnuTLS public key from an XMLSec @p key.
- * @details Gets GnuTLS public key from an XMLSec @p key (deprecated, use xmlSecGnuTLSAsymmetricKeyGetPub() instead).
- * @param key the pointer to XMLSec key.
- * @return GnuTLS public key on success or a NULL value otherwise.
- */
-gnutls_pubkey_t
-xmlSecGCryptAsymetricKeyGetPub(xmlSecKeyPtr key) {
-    return(xmlSecGnuTLSAsymmetricKeyGetPub(key));
-}
-
-/**
  * @brief Gets GnuTLS private key from an XMLSec @p key.
  * @param key the pointer to XMLSec key.
  * @return GnuTLS private key on success or a NULL value otherwise.
@@ -552,18 +568,6 @@ xmlSecGnuTLSAsymmetricKeyGetPriv(xmlSecKeyPtr key) {
 
     return(xmlSecGnuTLSAsymKeyDataGetPrivateKey(keyData));
 }
-
-/**
- * @brief Gets GnuTLS private key from an XMLSec @p key.
- * @details Gets GnuTLS private key from an XMLSec @p key (deprecated, use xmlSecGnuTLSAsymmetricKeyGetPriv() instead).
- * @param key the pointer to XMLSec key.
- * @return GnuTLS private key on success or a NULL value otherwise.
- */
-gnutls_privkey_t
-xmlSecGCryptAsymetricKeyGetPriv(xmlSecKeyPtr key) {
-    return(xmlSecGnuTLSAsymmetricKeyGetPriv(key));
-}
-
 
 #ifndef XMLSEC_NO_DSA
 /******************************************************************************
@@ -626,6 +630,10 @@ xmlSecGnuTLSKeyDataDsaAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gn
     /* verify key type */
     if(pubkey != NULL) {
         ret = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if(ret != GNUTLS_PK_DSA) {
             xmlSecInternalError2("Invalid pubkey algorithm", NULL, "type=%d", ret);
             return(-1);
@@ -633,6 +641,10 @@ xmlSecGnuTLSKeyDataDsaAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gn
     }
     if(privkey != NULL) {
         ret = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if(ret != GNUTLS_PK_DSA) {
             xmlSecInternalError2("Invalid privkey algorithm", NULL, "type=%d", ret);
             return(-1);
@@ -699,7 +711,7 @@ xmlSecGnuTLSKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     xmlSecKeyDataPtr data = NULL;
     xmlSecKeyDataPtr res = NULL;
     xmlSecSize size;
-	gnutls_datum_t p, q, g, y;
+    gnutls_datum_t p, q, g, y;
     gnutls_privkey_t privkey = NULL;
     gnutls_pubkey_t pubkey = NULL;
     int err;
@@ -711,23 +723,22 @@ xmlSecGnuTLSKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     /* p */
     size = xmlSecBufferGetSize(&(dsaValue->p));
     p.data = xmlSecBufferGetData(&(dsaValue->p));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, p.size,  goto done, xmlSecKeyDataKlassGetName(id));
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, p.size, goto done, xmlSecKeyDataKlassGetName(id));
 
     /* q */
     size = xmlSecBufferGetSize(&(dsaValue->q));
     q.data = xmlSecBufferGetData(&(dsaValue->q));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, q.size,  goto done, xmlSecKeyDataKlassGetName(id));
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, q.size, goto done, xmlSecKeyDataKlassGetName(id));
 
     /* g */
     size = xmlSecBufferGetSize(&(dsaValue->g));
     g.data = xmlSecBufferGetData(&(dsaValue->g));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, g.size,  goto done, xmlSecKeyDataKlassGetName(id));
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, g.size, goto done, xmlSecKeyDataKlassGetName(id));
 
     /* y */
-
     size = xmlSecBufferGetSize(&(dsaValue->y));
     y.data = xmlSecBufferGetData(&(dsaValue->y));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, y.size,  goto done, xmlSecKeyDataKlassGetName(id));
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, y.size, goto done, xmlSecKeyDataKlassGetName(id));
 
     /* x (only for private key) */
     size = xmlSecBufferGetSize(&(dsaValue->x));
@@ -765,7 +776,7 @@ xmlSecGnuTLSKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
 
     /* create key data */
     data = xmlSecKeyDataCreate(id);
-    if(data == NULL ) {
+    if(data == NULL) {
         xmlSecInternalError("xmlSecKeyDataCreate", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
@@ -803,7 +814,7 @@ xmlSecGnuTLSKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
 {
     gnutls_privkey_t privkey = NULL;
     gnutls_pubkey_t pubkey = NULL;
-	gnutls_datum_t p = { NULL, 0 };
+    gnutls_datum_t p = { NULL, 0 };
     gnutls_datum_t q = { NULL, 0 };
     gnutls_datum_t g = { NULL, 0 };
     gnutls_datum_t y = { NULL, 0 };
@@ -822,7 +833,7 @@ xmlSecGnuTLSKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     pubkey = xmlSecGnuTLSKeyDataDsaGetPublicKey(data);
     if(privkey != NULL) {
         err = gnutls_privkey_export_dsa_raw2(privkey,
-			       &p, &q, &g, &y, &x,
+                   &p, &q, &g, &y, &x,
                    GNUTLS_EXPORT_FLAG_NO_LZ);
         if(err != GNUTLS_E_SUCCESS) {
             xmlSecGnuTLSError("gnutls_privkey_export_dsa_raw2", err, xmlSecKeyDataKlassGetName(id));
@@ -830,14 +841,14 @@ xmlSecGnuTLSKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         }
     } else if(pubkey != NULL) {
         err = gnutls_pubkey_export_dsa_raw2(pubkey,
-			       &p, &q, &g, &y,
+                   &p, &q, &g, &y,
                    GNUTLS_EXPORT_FLAG_NO_LZ);
         if(err != GNUTLS_E_SUCCESS) {
             xmlSecGnuTLSError("gnutls_pubkey_export_dsa_raw2", err, xmlSecKeyDataKlassGetName(id));
             goto done;
         }
     } else {
-        xmlSecInternalError("Neither private or public keys are available", xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("Neither private nor public keys are available", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -915,6 +926,7 @@ done:
         gnutls_free(y.data);
     }
     if(x.data != NULL) {
+        xmlSecMemCleanse(x.data, x.size);
         gnutls_free(x.data);
     }
 
@@ -931,6 +943,9 @@ done:
  *
   *****************************************************************************/
 
+static int              xmlSecGnuTLSKeyDataEcGenerate           (xmlSecKeyDataPtr data,
+                                                                 xmlSecSize sizeBits,
+                                                                 xmlSecKeyDataType type);
 static int              xmlSecGnuTLSKeyDataEcXmlRead            (xmlSecKeyDataId id,
                                                                  xmlSecKeyPtr key,
                                                                  xmlNodePtr node,
@@ -949,7 +964,7 @@ static int              xmlSecGnuTLSKeyDataEcWrite              (xmlSecKeyDataId
 XMLSEC_GNUTLS_ASYMKEY_KLASS_EX(Ec, xmlSecNameECKeyValue, xmlSecHrefECKeyValue,
     xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
     xmlSecNodeECKeyValue, xmlSecDSig11Ns,
-    NULL, xmlSecGnuTLSKeyDataEcXmlRead, xmlSecGnuTLSKeyDataEcXmlWrite)
+    xmlSecGnuTLSKeyDataEcGenerate, xmlSecGnuTLSKeyDataEcXmlRead, xmlSecGnuTLSKeyDataEcXmlWrite)
 
 /**
  * @brief The GnuTLS EC key data klass.
@@ -977,6 +992,10 @@ xmlSecGnuTLSKeyDataEcAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gnu
     /* verify key type */
     if(pubkey != NULL) {
         ret = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if(ret != GNUTLS_PK_ECDSA) {
             xmlSecInternalError2("Invalid pubkey algorithm", NULL, "type=%d", ret);
             return(-1);
@@ -984,6 +1003,10 @@ xmlSecGnuTLSKeyDataEcAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gnu
     }
     if(privkey != NULL) {
         ret = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if(ret != GNUTLS_PK_ECDSA) {
             xmlSecInternalError2("Invalid privkey algorithm", NULL, "type=%d", ret);
             return(-1);
@@ -1017,6 +1040,14 @@ xmlSecGnuTLSKeyDataEcGetPrivateKey(xmlSecKeyDataPtr data) {
 }
 
 static int
+xmlSecGnuTLSKeyDataEcGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGnuTLSKeyDataEcId), -1);
+    xmlSecAssert2(sizeBits > 0, -1);
+
+    return xmlSecGnuTLSAsymKeyDataGenerate(data, GNUTLS_PK_ECDSA, sizeBits);
+}
+
+static int
 xmlSecGnuTLSKeyDataEcXmlRead(xmlSecKeyDataId id,
                               xmlSecKeyPtr key,
                               xmlNodePtr node,
@@ -1042,7 +1073,7 @@ xmlSecGnuTLSKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
     xmlSecKeyDataPtr res = NULL;
     xmlSecSize size;
     gnutls_ecc_curve_t curve;
-	gnutls_datum_t pub_x, pub_y;
+    gnutls_datum_t pub_x, pub_y;
     gnutls_pubkey_t pubkey = NULL;
     int err;
     int ret;
@@ -1054,26 +1085,26 @@ xmlSecGnuTLSKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
     /* we need individual public key components x and y */
     ret = xmlSecKeyDataEcPublicKeySplitComponents(ecValue);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeyDataEcPublicKeySplitComponents",  xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecKeyDataEcPublicKeySplitComponents", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
     curve = gnutls_oid_to_ecc_curve((const char*)ecValue->curve);
     if(curve == GNUTLS_ECC_CURVE_INVALID) {
-        xmlSecGnuTLSError2("gnutls_oid_to_ecc_curve", GNUTLS_E_SUCCESS, xmlSecKeyDataKlassGetName(id),
+        xmlSecInternalError2("gnutls_oid_to_ecc_curve", xmlSecKeyDataKlassGetName(id),
             "curve oid=%s", xmlSecErrorsSafeString(ecValue->curve));
         goto done;
     }
 
-    /* pub: x  */
+    /* pub: x */
     size = xmlSecBufferGetSize(&(ecValue->pub_x));
     pub_x.data = xmlSecBufferGetData(&(ecValue->pub_x));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, pub_x.size,  goto done, xmlSecKeyDataKlassGetName(id));
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, pub_x.size, goto done, xmlSecKeyDataKlassGetName(id));
 
-    /* pub: y  */
+    /* pub: y */
     size = xmlSecBufferGetSize(&(ecValue->pub_y));
     pub_y.data = xmlSecBufferGetData(&(ecValue->pub_y));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, pub_y.size,  goto done, xmlSecKeyDataKlassGetName(id));
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, pub_y.size, goto done, xmlSecKeyDataKlassGetName(id));
 
     /* pub key */
     err = gnutls_pubkey_init(&pubkey);
@@ -1090,7 +1121,7 @@ xmlSecGnuTLSKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
 
     /* create key data */
     data = xmlSecKeyDataCreate(id);
-    if(data == NULL ) {
+    if(data == NULL) {
         xmlSecInternalError("xmlSecKeyDataCreate", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
@@ -1123,7 +1154,7 @@ xmlSecGnuTLSKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKeyV
     gnutls_privkey_t privkey = NULL;
     gnutls_pubkey_t pubkey = NULL;
     gnutls_ecc_curve_t curve = GNUTLS_ECC_CURVE_INVALID;
-	gnutls_datum_t pub_x = { NULL, 0 };
+    gnutls_datum_t pub_x = { NULL, 0 };
     gnutls_datum_t pub_y = { NULL, 0 };
     const char * curve_oid;
     int ret;
@@ -1143,19 +1174,19 @@ xmlSecGnuTLSKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKeyV
                 &curve, &pub_x, &pub_y, NULL,
                 GNUTLS_EXPORT_FLAG_NO_LZ);
         if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_privkey_export_ec_raw2", err, xmlSecKeyDataKlassGetName(id));
+            xmlSecGnuTLSError("gnutls_privkey_export_ecc_raw2", err, xmlSecKeyDataKlassGetName(id));
             goto done;
         }
     } else if(pubkey != NULL) {
         err = gnutls_pubkey_export_ecc_raw2(pubkey,
-			       &curve, &pub_x, &pub_y,
+                   &curve, &pub_x, &pub_y,
                    GNUTLS_EXPORT_FLAG_NO_LZ);
         if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_pubkey_export_ec_raw2", err, xmlSecKeyDataKlassGetName(id));
+            xmlSecGnuTLSError("gnutls_pubkey_export_ecc_raw2", err, xmlSecKeyDataKlassGetName(id));
             goto done;
         }
     } else {
-        xmlSecInternalError("Neither private or public keys are available", xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("Neither private nor public keys are available", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -1166,7 +1197,7 @@ xmlSecGnuTLSKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKeyV
     }
     curve_oid = gnutls_ecc_curve_get_oid(curve);
     if(curve_oid == NULL) {
-        xmlSecGnuTLSError("gnutls_ecc_curve_get_oid", GNUTLS_E_SUCCESS, xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("gnutls_ecc_curve_get_oid", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
     ecValue->curve = xmlStrdup(BAD_CAST curve_oid);
@@ -1199,7 +1230,7 @@ xmlSecGnuTLSKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKeyV
 
     ret = xmlSecKeyDataEcPublicKeyCombineComponents(ecValue);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeyDataEcPublicKeyCombineComponents",  xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecKeyDataEcPublicKeyCombineComponents", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -1278,6 +1309,10 @@ xmlSecGnuTLSKeyDataRsaAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gn
     /* verify key type */
     if(pubkey != NULL) {
         ret = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if(ret != GNUTLS_PK_RSA) {
             xmlSecInternalError2("Invalid pubkey algorithm", NULL, "type=%d", ret);
             return(-1);
@@ -1285,6 +1320,10 @@ xmlSecGnuTLSKeyDataRsaAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gn
     }
     if(privkey != NULL) {
         ret = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if(ret != GNUTLS_PK_RSA) {
             xmlSecInternalError2("Invalid privkey algorithm", NULL, "type=%d", ret);
             return(-1);
@@ -1324,6 +1363,7 @@ xmlSecGnuTLSKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSe
 
     return xmlSecGnuTLSAsymKeyDataGenerate(data, GNUTLS_PK_RSA, sizeBits);
 }
+
 static int
 xmlSecGnuTLSKeyDataRsaXmlRead(xmlSecKeyDataId id,
                               xmlSecKeyPtr key,
@@ -1349,7 +1389,7 @@ xmlSecGnuTLSKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
     xmlSecKeyDataPtr data = NULL;
     xmlSecKeyDataPtr res = NULL;
     xmlSecSize size;
-	gnutls_datum_t modulus, publicExponent;
+    gnutls_datum_t modulus, publicExponent;
     gnutls_pubkey_t pubkey = NULL;
     int err;
     int ret;
@@ -1360,17 +1400,23 @@ xmlSecGnuTLSKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
     /* modulus */
     size = xmlSecBufferGetSize(&(rsaValue->modulus));
     modulus.data = xmlSecBufferGetData(&(rsaValue->modulus));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, modulus.size,  goto done, xmlSecKeyDataKlassGetName(id));
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, modulus.size, goto done, xmlSecKeyDataKlassGetName(id));
 
     /* publicExponent */
     size = xmlSecBufferGetSize(&(rsaValue->publicExponent));
     publicExponent.data = xmlSecBufferGetData(&(rsaValue->publicExponent));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, publicExponent.size,  goto done, xmlSecKeyDataKlassGetName(id));
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, publicExponent.size, goto done, xmlSecKeyDataKlassGetName(id));
 
     /* privateExponent (only for private key) */
     size = xmlSecBufferGetSize(&(rsaValue->privateExponent));
     if(size > 0) {
-        xmlSecGnuTLSError("GnuTLS doesn't support reading private keys from RSAKeyValue", GNUTLS_E_SUCCESS, xmlSecKeyDataKlassGetName(id));
+        /* GnuTLS requires the RSA CRT parameters (p, q) to import a private
+         * key, and they cannot be derived from (modulus, e, d) alone. As a
+         * result, a private RSA key written by xmlSecGnuTLSKeyDataRsaWrite
+         * (which emits privateExponent) cannot be read back by this function. */
+        xmlSecInvalidDataError("private RSA keys are not supported: GnuTLS requires the RSA CRT parameters "
+            "(Prime1 and Prime2), which are not available in the RSAKeyValue format",
+            xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -1392,7 +1438,7 @@ xmlSecGnuTLSKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
 
     /* create key data */
     data = xmlSecKeyDataCreate(id);
-    if(data == NULL ) {
+    if(data == NULL) {
         xmlSecInternalError("xmlSecKeyDataCreate", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
@@ -1425,7 +1471,7 @@ xmlSecGnuTLSKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
 {
     gnutls_privkey_t privkey = NULL;
     gnutls_pubkey_t pubkey = NULL;
-	gnutls_datum_t modulus = { NULL, 0 };
+    gnutls_datum_t modulus = { NULL, 0 };
     gnutls_datum_t publicExponent = { NULL, 0 };
     gnutls_datum_t privateExponent = { NULL, 0 };
     int ret;
@@ -1465,7 +1511,7 @@ xmlSecGnuTLSKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
             goto done;
         }
     } else {
-        xmlSecInternalError("Neither private or public keys are available", xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("Neither private nor public keys are available", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -1491,9 +1537,17 @@ xmlSecGnuTLSKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /* GnuTLS doesn't support private exponent */
+    /* privateExponent (only if available and requested) */
     if((writePrivateKey != 0) && (privkey != NULL)) {
-        /* do nothing */
+        if((privateExponent.data == NULL) || (privateExponent.size <= 0)) {
+            xmlSecInternalError("RSA privateExponent parameter is NULL", xmlSecKeyDataKlassGetName(id));
+            goto done;
+        }
+        ret = xmlSecBufferAppend(&(rsaValue->privateExponent), privateExponent.data, privateExponent.size);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecBufferAppend(privateExponent)", xmlSecKeyDataKlassGetName(id));
+            goto done;
+        }
     }
 
     /* success */
@@ -1507,6 +1561,7 @@ done:
         gnutls_free(publicExponent.data);
     }
     if(privateExponent.data != NULL) {
+        xmlSecMemCleanse(privateExponent.data, privateExponent.size);
         gnutls_free(privateExponent.data);
     }
 
@@ -1530,6 +1585,10 @@ xmlSecGnuTLSKeyDataGostAdoptKey(int algo, xmlSecKeyDataPtr data, gnutls_pubkey_t
     /* verify key type */
     if(pubkey != NULL) {
         ret = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if(ret != algo) {
             xmlSecInternalError2("Invalid pubkey algorithm", NULL, "type=%d", ret);
             return(-1);
@@ -1537,6 +1596,10 @@ xmlSecGnuTLSKeyDataGostAdoptKey(int algo, xmlSecKeyDataPtr data, gnutls_pubkey_t
     }
     if(privkey != NULL) {
         ret = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if(ret != algo) {
             xmlSecInternalError2("Invalid privkey algorithm", NULL, "type=%d", ret);
             return(-1);
@@ -1753,6 +1816,8 @@ xmlSecGnuTLSKeyDataMLDSAGetKlass(void) {
  */
 int
 xmlSecGnuTLSKeyDataMLDSAAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gnutls_privkey_t privkey) {
+    int pubkey_algo = GNUTLS_PK_UNKNOWN;
+    int privkey_algo = GNUTLS_PK_UNKNOWN;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGnuTLSKeyDataMLDSAId), -1);
@@ -1760,17 +1825,32 @@ xmlSecGnuTLSKeyDataMLDSAAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, 
     /* verify key type */
     if(pubkey != NULL) {
         ret = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if((ret != GNUTLS_PK_MLDSA44) && (ret != GNUTLS_PK_MLDSA65) && (ret != GNUTLS_PK_MLDSA87)) {
             xmlSecInternalError2("Invalid pubkey algorithm", NULL, "type=%d", ret);
             return(-1);
         }
+        pubkey_algo = ret;
     }
     if(privkey != NULL) {
         ret = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if((ret != GNUTLS_PK_MLDSA44) && (ret != GNUTLS_PK_MLDSA65) && (ret != GNUTLS_PK_MLDSA87)) {
             xmlSecInternalError2("Invalid privkey algorithm", NULL, "type=%d", ret);
             return(-1);
         }
+        privkey_algo = ret;
+    }
+    if((pubkey_algo != GNUTLS_PK_UNKNOWN) && (privkey_algo != GNUTLS_PK_UNKNOWN) && (pubkey_algo != privkey_algo)) {
+        xmlSecInternalError3("different algorithms for public and private key", NULL,
+            "pubkey=%d; privkey=%d", pubkey_algo, privkey_algo);
+        return(-1);
     }
 
     /* do the work */
@@ -1802,11 +1882,8 @@ xmlSecGnuTLSKeyDataMLDSAGetPrivateKey(xmlSecKeyDataPtr data) {
 }
 
 /**
- * @brief Gets ML-DSA key (k, l) value: 44 corresponds to (4,4),
+ * @brief Gets ML-DSA key (k, l) value: 44 corresponds to (4,4), 65 to (6,5) or 87 to (8,7).
  * @param data the pointer to ML-DSA key data.
- *
- * 65 to (6,5) or 87 to (8,7).
- *
  * @return 44, 65, or 87 on success or a negative value otherwise.
  */
 int
@@ -1821,6 +1898,10 @@ xmlSecGnuTLSKeyDataMLDSAGetKL(xmlSecKeyDataPtr data) {
     pubkey = xmlSecGnuTLSKeyDataMLDSAGetPublicKey(data);
     if(pubkey != NULL) {
         algo = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        if(algo < 0) {
+            xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", algo, NULL);
+            return(-1);
+        }
         switch(algo) {
         case GNUTLS_PK_MLDSA44:
             return 44;
@@ -1830,7 +1911,7 @@ xmlSecGnuTLSKeyDataMLDSAGetKL(xmlSecKeyDataPtr data) {
             return 87;
         default:
             xmlSecInvalidIntegerTypeError("pubkey algorithm", algo,
-                    "unsupported ML-DSA algorithm", NULL);
+                    "44, 65 or 87", NULL);
             return(-1);
         }
     }
@@ -1839,6 +1920,10 @@ xmlSecGnuTLSKeyDataMLDSAGetKL(xmlSecKeyDataPtr data) {
     privkey = xmlSecGnuTLSKeyDataMLDSAGetPrivateKey(data);
     if(privkey != NULL) {
         algo = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        if(algo < 0) {
+            xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", algo, NULL);
+            return(-1);
+        }
         switch(algo) {
         case GNUTLS_PK_MLDSA44:
             return 44;
@@ -1848,7 +1933,7 @@ xmlSecGnuTLSKeyDataMLDSAGetKL(xmlSecKeyDataPtr data) {
             return 87;
         default:
             xmlSecInvalidIntegerTypeError("privkey algorithm", algo,
-                    "unsupported ML-DSA algorithm", NULL);
+                    "44, 65 or 87", NULL);
             return(-1);
         }
     }
@@ -1888,6 +1973,8 @@ xmlSecGnuTLSKeyDataEdDSAGetKlass(void) {
  */
 int
 xmlSecGnuTLSKeyDataEdDSAAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gnutls_privkey_t privkey) {
+    int pubkey_algo = GNUTLS_PK_UNKNOWN;
+    int privkey_algo = GNUTLS_PK_UNKNOWN;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGnuTLSKeyDataEdDSAId), -1);
@@ -1895,17 +1982,32 @@ xmlSecGnuTLSKeyDataEdDSAAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, 
     /* verify key type */
     if(pubkey != NULL) {
         ret = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if((ret != GNUTLS_PK_EDDSA_ED25519) && (ret != GNUTLS_PK_EDDSA_ED448)) {
             xmlSecInternalError2("Invalid pubkey algorithm", NULL, "type=%d", ret);
             return(-1);
         }
+        pubkey_algo = ret;
     }
     if(privkey != NULL) {
         ret = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if((ret != GNUTLS_PK_EDDSA_ED25519) && (ret != GNUTLS_PK_EDDSA_ED448)) {
             xmlSecInternalError2("Invalid privkey algorithm", NULL, "type=%d", ret);
             return(-1);
         }
+        privkey_algo = ret;
+    }
+    if((pubkey_algo != GNUTLS_PK_UNKNOWN) && (privkey_algo != GNUTLS_PK_UNKNOWN) && (pubkey_algo != privkey_algo)) {
+        xmlSecInternalError3("different algorithms for public and private key", NULL,
+            "pubkey=%d; privkey=%d", pubkey_algo, privkey_algo);
+        return(-1);
     }
 
     /* do the work */
@@ -1966,6 +2068,8 @@ xmlSecGnuTLSKeyDataXdhGetKlass(void) {
  */
 int
 xmlSecGnuTLSKeyDataXdhAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gnutls_privkey_t privkey) {
+    int pubkey_algo = GNUTLS_PK_UNKNOWN;
+    int privkey_algo = GNUTLS_PK_UNKNOWN;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGnuTLSKeyDataXdhId), -1);
@@ -1973,17 +2077,32 @@ xmlSecGnuTLSKeyDataXdhAdoptKey(xmlSecKeyDataPtr data, gnutls_pubkey_t pubkey, gn
     /* verify key type */
     if(pubkey != NULL) {
         ret = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if((ret != GNUTLS_PK_ECDH_X25519) && (ret != GNUTLS_PK_ECDH_X448)) {
             xmlSecInternalError2("Invalid pubkey algorithm", NULL, "type=%d", ret);
             return(-1);
         }
+        pubkey_algo = ret;
     }
     if(privkey != NULL) {
         ret = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", ret, NULL);
+            return(-1);
+        }
         if((ret != GNUTLS_PK_ECDH_X25519) && (ret != GNUTLS_PK_ECDH_X448)) {
             xmlSecInternalError2("Invalid privkey algorithm", NULL, "type=%d", ret);
             return(-1);
         }
+        privkey_algo = ret;
+    }
+    if((pubkey_algo != GNUTLS_PK_UNKNOWN) && (privkey_algo != GNUTLS_PK_UNKNOWN) && (pubkey_algo != privkey_algo)) {
+        xmlSecInternalError3("different algorithms for public and private key", NULL,
+            "pubkey=%d; privkey=%d", pubkey_algo, privkey_algo);
+        return(-1);
     }
 
     /* do the work */
@@ -2030,10 +2149,20 @@ xmlSecGnuTLSAsymKeyDataCreate(gnutls_pubkey_t pubkey, gnutls_privkey_t privkey) 
 
     /* if we have 2 keys, figure out if algo is the same */
     if(pubkey != NULL) {
-        pubkey_algo = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        ret = gnutls_pubkey_get_pk_algorithm(pubkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_pubkey_get_pk_algorithm", ret, NULL);
+            return(NULL);
+        }
+        pubkey_algo = ret;
     }
     if(privkey != NULL) {
-        privkey_algo = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        ret = gnutls_privkey_get_pk_algorithm(privkey, NULL);
+        if(ret < 0) {
+            xmlSecGnuTLSError("gnutls_privkey_get_pk_algorithm", ret, NULL);
+            return(NULL);
+        }
+        privkey_algo = ret;
     }
     if(pubkey_algo == GNUTLS_PK_UNKNOWN) {
         algo = privkey_algo;
@@ -2042,7 +2171,8 @@ xmlSecGnuTLSAsymKeyDataCreate(gnutls_pubkey_t pubkey, gnutls_privkey_t privkey) 
     } else if(pubkey_algo == privkey_algo) {
         algo = pubkey_algo;
     } else {
-        xmlSecGnuTLSError("different algorithms for public and private key", GNUTLS_E_SUCCESS, NULL);
+        xmlSecInternalError3("different algorithms for public and private key", NULL,
+            "pubkey=%d; privkey=%d", pubkey_algo, privkey_algo);
         return(NULL);
     }
     if(algo == GNUTLS_PK_UNKNOWN) {
@@ -2091,7 +2221,7 @@ xmlSecGnuTLSAsymKeyDataCreate(gnutls_pubkey_t pubkey, gnutls_privkey_t privkey) 
     case GNUTLS_PK_ECDSA:
         keyData = xmlSecKeyDataCreate(xmlSecGnuTLSKeyDataEcId);
         if(keyData == NULL) {
-            xmlSecInternalError("xmlSecKeyDataCreate(EcdsaId)", NULL);
+            xmlSecInternalError("xmlSecKeyDataCreate(xmlSecGnuTLSKeyDataEcId)", NULL);
             return(NULL);
         }
 
@@ -2141,7 +2271,7 @@ xmlSecGnuTLSAsymKeyDataCreate(gnutls_pubkey_t pubkey, gnutls_privkey_t privkey) 
 
         break;
 
-   case GNUTLS_PK_GOST_12_512:
+    case GNUTLS_PK_GOST_12_512:
         keyData = xmlSecKeyDataCreate(xmlSecGnuTLSKeyDataGost2012_512Id);
         if(keyData == NULL) {
             xmlSecInternalError("xmlSecKeyDataCreate(2012_512Id)", NULL);

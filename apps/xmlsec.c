@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <limits.h>
 
 #if !defined(_MSC_VER)
 #include <libgen.h>
@@ -49,6 +50,7 @@
 #include <xmlsec/xmlenc.h>
 #include <xmlsec/parser.h>
 #include <xmlsec/errors.h>
+#include <xmlsec/dl.h>
 
 #include "crypto.h"
 #include "cmdline.h"
@@ -135,7 +137,6 @@ static const char helpCheckTransforms[] =
 #define xmlSecAppCmdLineTopicEncCommon          0x0010
 #define xmlSecAppCmdLineTopicEncEncrypt         0x0020
 #define xmlSecAppCmdLineTopicEncDecrypt         0x0040
-/* #define UNUSED         0x0080 */
 #define xmlSecAppCmdLineTopicKeysMngr           0x1000
 #define xmlSecAppCmdLineTopicX509Certs          0x2000
 #define xmlSecAppCmdLineTopicVersion            0x4000
@@ -176,7 +177,13 @@ static xmlSecAppCmdLineParam cryptoConfigParam = {
     "--crypto-config",
     NULL,
     "--crypto-config <path>"
-    "\n\tpath to crypto engine configuration",
+    "\n\tcrypto engine configuration:"
+    "\n\t  openssl: the path to the OpenSSL trusted certificates folder;"
+    "\n\t  nss:     the path to the NSS database;"
+    "\n\t  mscng:   the Windows certificate store name (default \"MY:ROOT\"), one of:"
+    "\n\t    <name>              use <name> for both CurrentUser and LocalMachine stores"
+    "\n\t    <user>:<machine>    use <user> for CurrentUser, <machine> for LocalMachine;"
+    "\n\t  gnutls:  the parameter is ignored, GnuTLS uses the system default trusted certificates store",
     xmlSecAppCmdLineParamTypeString,
     xmlSecAppCmdLineParamFlagNone,
     NULL
@@ -198,7 +205,8 @@ static xmlSecAppCmdLineParam base64LineSizeParam = {
     "--base64-line-size",
     NULL,
     "--base64-line-size <size>"
-    "\n\tsets the max line size for base64 encodings to <size>",
+    "\n\tsets the max line size for base64 encodings to <size>; use 0 to disable"
+    "\n\tline breaks, otherwise <size> must be greater than 1",
     xmlSecAppCmdLineParamTypeNumber,
     xmlSecAppCmdLineParamFlagNone,
     NULL
@@ -264,7 +272,7 @@ static xmlSecAppCmdLineParam genKeyParam = {
     "\n\tgenerate new <keyKlass> key of <keySize> bits size,"
     "\n\tset the key name to <name> and add the result to keys"
     "\n\tmanager (for example, \"--gen:MyKeyName rsa-1024\" generates"
-    "\n\ta new 1024 bits RSA key and sets it's name to \"MyKeyName\")",
+    "\n\ta new 1024 bits RSA key and sets its name to \"MyKeyName\")",
     xmlSecAppCmdLineParamTypeString,
     xmlSecAppCmdLineParamFlagParamNameValue | xmlSecAppCmdLineParamFlagMultipleValues,
     NULL
@@ -383,7 +391,7 @@ static xmlSecAppCmdLineParam pubkeyOpensslStoreParam = {
     "--pubkey-openssl-store",
     NULL,
     "--pubkey-openssl-store[:<name>] <uri>"
-    "\n\tload pubkey key and certs through OpenSSL ossl_store interface (e.g. from HSM)",
+    "\n\tload public key and certs through OpenSSL ossl_store interface (e.g. from HSM)",
     xmlSecAppCmdLineParamTypeStringList,
     xmlSecAppCmdLineParamFlagParamNameValue | xmlSecAppCmdLineParamFlagMultipleValues,
     NULL
@@ -553,8 +561,8 @@ static xmlSecAppCmdLineParam enabledRetrievalMethodUrisParam = {
     "--enabled-retrieval-method-uris",
     NULL,
     "--enabled-retrieval-method-uris <list>"
-    "\n\tcomma separated list of of the following values:"
-    "\n\t\"empty\", \"same-doc\", \"local\",\"remote\" to restrict possible URI"
+    "\n\tcomma separated list of the following values:"
+    "\n\t\"empty\", \"same-doc\", \"local\", \"remote\" to restrict possible URI"
     "\n\tattribute values for the <dsig:RetrievalMethod> element.",
     xmlSecAppCmdLineParamTypeStringList,
     xmlSecAppCmdLineParamFlagNone,
@@ -566,8 +574,8 @@ static xmlSecAppCmdLineParam enabledKeyInfoReferenceUrisParam = {
     "--enabled-key-info-reference-uris",
     NULL,
     "--enabled-key-info-reference-uris <list>"
-    "\n\tcomma separated list of of the following values:"
-    "\n\t\"empty\", \"same-doc\", \"local\",\"remote\" to restrict possible URI"
+    "\n\tcomma separated list of the following values:"
+    "\n\t\"empty\", \"same-doc\", \"local\", \"remote\" to restrict possible URI"
     "\n\tattribute values for the <dsig11:KeyInfoReference> element.",
     xmlSecAppCmdLineParamTypeStringList,
     xmlSecAppCmdLineParamFlagNone,
@@ -636,7 +644,7 @@ static xmlSecAppCmdLineParam outputParam = {
     "-o",
     "--output <filename>"
     "\n\twrite result document to file <filename>; the <filename> can"
-    "\n\tbe a template and include '{inputfile}' which will be repaced"
+    "\n\tbe a template and include '{inputfile}' which will be replaced"
     "\n\twith the input filename",
     xmlSecAppCmdLineParamTypeString,
     xmlSecAppCmdLineParamFlagNone,
@@ -724,7 +732,7 @@ static xmlSecAppCmdLineParam idAttrParam = {
     NULL,
     "--id-attr[:<attr-name>] [<node-namespace-uri>:]<node-name>"
     "\n\tadds attributes <attr-name> (default value \"id\") from all nodes"
-    "\n\twith<node-name> and namespace <node-namespace-uri> to the list of"
+    "\n\twith <node-name> and namespace <node-namespace-uri> to the list of"
     "\n\tknown ID attributes; this is a hack and if you can use DTD or schema"
     "\n\tto declare ID attributes instead (see \"--dtd-file\" option)",
     xmlSecAppCmdLineParamTypeString,
@@ -770,6 +778,21 @@ static xmlSecAppCmdLineParam urlMapParam = {
     xmlSecAppCmdLineParamFlagParamNameValue | xmlSecAppCmdLineParamFlagMultipleValues,
     NULL
 };
+
+#ifndef XMLSEC_NO_XMLENC
+static xmlSecAppCmdLineParam maxEncryptedKeyLevelParam = {
+    xmlSecAppCmdLineTopicDSigCommon |
+    xmlSecAppCmdLineTopicEncCommon,
+    "--max-encrypted-key-level",
+    NULL,
+    "--max-encrypted-key-level <level>"
+    "\n\tsets the max depth level when processing encrypted keys, key agreements, etc."
+    "\n\tto <level>; default is 1",
+    xmlSecAppCmdLineParamTypeNumber,
+    xmlSecAppCmdLineParamFlagNone,
+    NULL
+};
+#endif /* XMLSEC_NO_XMLENC */
 
 
 /******************************************************************************
@@ -818,8 +841,8 @@ static xmlSecAppCmdLineParam enabledRefUrisParam = {
     "--enabled-reference-uris",
     NULL,
     "--enabled-reference-uris <list>"
-    "\n\tcomma separated list of of the following values:"
-    "\n\t\"empty\", \"same-doc\", \"local\",\"remote\" to restrict possible URI"
+    "\n\tcomma separated list of the following values:"
+    "\n\t\"empty\", \"same-doc\", \"local\", \"remote\" to restrict possible URI"
     "\n\tattribute values for the <dsig:Reference> element",
     xmlSecAppCmdLineParamTypeStringList,
     xmlSecAppCmdLineParamFlagNone,
@@ -852,6 +875,20 @@ static xmlSecAppCmdLineParam enableAsn1SignaturesHackParam = {
     NULL
 };
 
+static xmlSecAppCmdLineParam relationshipLegacyParam = {
+    xmlSecAppCmdLineTopicDSigCommon,
+    "--relationship-legacy",
+    NULL,
+    "--relationship-legacy"
+    "\n\tuse the legacy Relationship transform behaviour: keep foreign namespace"
+    "\n\tdeclarations (written as a single unprefixed xmlns=\"...\") and do not remove"
+    "\n\ttext/comment nodes. This restores the pre-spec-conformance output for backward"
+    "\n\tcompatibility with documents signed by older xmlsec versions.",
+    xmlSecAppCmdLineParamTypeFlag,
+    xmlSecAppCmdLineParamFlagNone,
+    NULL
+};
+
 
 #endif /* XMLSEC_NO_XMLDSIG */
 
@@ -866,8 +903,8 @@ static xmlSecAppCmdLineParam enabledCipherRefUrisParam = {
     "--enabled-cipher-reference-uris",
     NULL,
     "--enabled-cipher-reference-uris <list>"
-    "\n\tcomma separated list of of the following values:"
-    "\n\t\"empty\", \"same-doc\", \"local\",\"remote\" to restrict possible URI"
+    "\n\tcomma separated list of the following values:"
+    "\n\t\"empty\", \"same-doc\", \"local\", \"remote\" to restrict possible URI"
     "\n\tattribute values for the <enc:CipherReference> element",
     xmlSecAppCmdLineParamTypeStringList,
     xmlSecAppCmdLineParamFlagNone,
@@ -909,7 +946,7 @@ static xmlSecAppCmdLineParam pkcs12Param = {
     "--pkcs12",
     NULL,
     "--pkcs12[:<name>] <file>"
-    "\n\tload load private key from pkcs12 file <file>",
+    "\n\tload private key from pkcs12 file <file>",
     xmlSecAppCmdLineParamTypeString,
     xmlSecAppCmdLineParamFlagParamNameValue | xmlSecAppCmdLineParamFlagMultipleValues,
     NULL
@@ -1020,7 +1057,7 @@ static xmlSecAppCmdLineParam verificationTimeParam = {
     NULL,
     "--verification-time <time>"
     "\n\tthe local time in \"YYYY-MM-DD HH:MM:SS\" format"
-    "\n\tused certificates verification",
+    "\n\tused for certificates verification",
     xmlSecAppCmdLineParamTypeTime,
     xmlSecAppCmdLineParamFlagNone,
     NULL
@@ -1032,7 +1069,7 @@ static xmlSecAppCmdLineParam verificationGmtTimeParam = {
     NULL,
     "--verification-gmt-time <time>"
     "\n\tthe GMT time in \"YYYY-MM-DD HH:MM:SS\" format"
-    "\n\tused certificates verification",
+    "\n\tused for certificates verification",
     xmlSecAppCmdLineParamTypeGmtTime,
     xmlSecAppCmdLineParamFlagNone,
     NULL
@@ -1043,7 +1080,7 @@ static xmlSecAppCmdLineParam X509SkipTimeChecksParam = {
     "--X509-skip-time-checks",
     NULL,
     "--X509-skip-time-checks"
-    "\n\tskip time checking of X509 certificates and CLRs",
+    "\n\tskip time checking of X509 certificates and CRLs",
     xmlSecAppCmdLineParamTypeFlag,
     xmlSecAppCmdLineParamFlagNone,
     NULL
@@ -1092,6 +1129,7 @@ static xmlSecAppCmdLineParamPtr parameters[] = {
     &enabledRefUrisParam,
     &enableVisa3DHackParam,
     &enableAsn1SignaturesHackParam,
+    &relationshipLegacyParam,
 
 #ifndef XMLSEC_NO_HMAC
     &hmacMinOutputLenParam,
@@ -1117,6 +1155,9 @@ static xmlSecAppCmdLineParamPtr parameters[] = {
     &nodeXPathParam,
     &idAttrParam,
     &addIdAttrParam,
+#ifndef XMLSEC_NO_XMLENC
+    &maxEncryptedKeyLevelParam,
+#endif /* XMLSEC_NO_XMLENC */
 
     /* Keys Manager params */
     &enabledKeyDataParam,
@@ -1241,15 +1282,16 @@ static void                     xmlSecAppXmlDataDestroy         (xmlSecAppXmlDat
 
 static xmlSecAppCommand         xmlSecAppParseCommand           (const char* cmd,
                                                                  int level,
-                                                                 xmlSecAppCmdLineParamTopic* topics,
+                                                                 xmlSecAppCmdLineTopic* topics,
                                                                  xmlSecAppCommand* subCommand);
 static void                     xmlSecAppPrintHelp              (xmlSecAppCommand command,
-                                                                 xmlSecAppCmdLineParamTopic topics);
+                                                                 xmlSecAppCmdLineTopic topics);
 #define                         xmlSecAppPrintUsage()           xmlSecAppPrintHelp(xmlSecAppCommandUnknown, 0)
 static int                      xmlSecAppInit                   (void);
 static void                     xmlSecAppShutdown               (void);
 static int                      xmlSecAppLoadKeys               (void);
 static int                      xmlSecAppPrepareKeyInfoCtx      (xmlSecKeyInfoCtxPtr ctx);
+static int                      xmlSecAppDebugOutputRequested   (void);
 
 #ifndef XMLSEC_NO_XMLDSIG
 static int                      xmlSecAppSignFile               (const char* inputFileName,
@@ -1306,7 +1348,6 @@ xmlSecKeysMngrPtr g_keysManager = NULL;
 int g_repeats = 1;
 int g_printDebug = 0;
 int g_printVerboseDebug = 0;
-int g_blockNetworkIO = 0;
 clock_t g_totalTime = 0;
 const char* g_xmlSecCryptoLibrary = NULL;
 const char* gOutputFilename = NULL;
@@ -1315,6 +1356,17 @@ const char* gOutputFilename = NULL;
 static _CrtMemState g_memStateAfterInit;
 static int g_memStateAfterInitSet = 0;
 #endif /* defined(_MSC_VER) && defined(_CRTDBG_MAP_ALLOC) */
+
+/* returns 1 if the user requested debug output (via --verbose,
+ * --print-debug, --print-xml-debug, or --store-references/--store-signatures
+ * which enable debug output), and 0 otherwise */
+static int
+xmlSecAppDebugOutputRequested(void) {
+    return ((g_printDebug != 0) ||
+            (xmlSecAppCmdLineParamIsSet(&verboseParam)) ||
+            (xmlSecAppCmdLineParamIsSet(&printDebugParam)) ||
+            (xmlSecAppCmdLineParamIsSet(&printXmlDebugParam))) ? 1 : 0;
+}
 
 #if defined(XMLSEC_WINDOWS) && defined(UNICODE)
 int wmain(int argc, wchar_t *argv[]) {
@@ -1326,7 +1378,7 @@ int main(int argc, const char **argv) {
     int ii;
 #endif /* defined(XMLSEC_WINDOWS) */
     const char** utf8_argv = NULL; /* TODO: this should be xmlChar** but it will break things downstream */
-    xmlSecAppCmdLineParamTopic cmdLineTopics;
+    xmlSecAppCmdLineTopic cmdLineTopics;
     xmlSecAppCommand command, subCommand;
     int pos;
     int res = 1;
@@ -1368,7 +1420,6 @@ int main(int argc, const char **argv) {
     if(command == xmlSecAppCommandUnknown) {
         fprintf(stderr, "Error: unknown command \"%s\"\n", utf8_argv[1]);
         xmlSecAppPrintUsage();
-        res = 0;
         goto done;
     }
 
@@ -1384,7 +1435,7 @@ int main(int argc, const char **argv) {
     }
 
     /* parse command line */
-    pos = xmlSecAppCmdLineParamsListParse(parameters, cmdLineTopics, utf8_argv, argc, 2);
+    pos = xmlSecAppCmdLineParamsListParse(parameters, cmdLineTopics, argc, utf8_argv, 2);
     if(pos < 0) {
         fprintf(stderr, "Error: invalid parameters\n");
         xmlSecAppPrintUsage();
@@ -1394,7 +1445,8 @@ int main(int argc, const char **argv) {
     /* is it a help request? */
     if(xmlSecAppCmdLineParamIsSet(&helpParam)) {
         xmlSecAppPrintHelp(command, cmdLineTopics);
-        return(0);
+        res = 0;
+        goto done;
     }
 
     /* we need to have some files at the end */
@@ -1410,6 +1462,14 @@ int main(int argc, const char **argv) {
                 goto done;
             }
             break;
+        case xmlSecAppCommandCheckKeyData:
+        case xmlSecAppCommandCheckTransforms:
+            if(pos >= argc) {
+                fprintf(stderr, "Error: at least one <name> parameter is required for this command\n");
+                xmlSecAppPrintUsage();
+                goto done;
+            }
+            break;
         default:
             break;
     }
@@ -1420,7 +1480,7 @@ int main(int argc, const char **argv) {
         goto done;
     }
 
-    /* sucecss! */
+    /* success! */
     res = 0;
 
 done:
@@ -1451,7 +1511,9 @@ done:
     if(g_memStateAfterInitSet) {
         /* Use checkpoint-based comparison to exclude crypto library init
          * allocations that survive their own cleanup (e.g. OpenSSL 3.x
-         * providers loaded via OPENSSL_CONF). Use (ptrdiff_t) cast
+         * providers loaded via OPENSSL_CONF). _CrtMemDifference() computes
+         * (state2 - state3), so the (now, after-init) order makes blocks
+         * leaked after the checkpoint positive. Use (ptrdiff_t) cast
          * because lCounts is size_t (unsigned) and the difference can
          * be negative when pre-checkpoint blocks are freed. */
         _CrtMemState memStateNow, memStateDiff;
@@ -1522,14 +1584,15 @@ xmlSecAppExecute(xmlSecAppCommand command, const char** utf8_argv, int argc) {
 
     /* enable XXE? */
     if(xmlSecAppCmdLineParamIsSet(&xxeParam)) {
+        /* reset to libxml2's default handler */
+        xmlSecSetExternalEntityLoader(NULL);
+
         /* new parser option XML_PARSE_NO_XXE available since 2.13.0 */
-#if LIBXML_VERSION < 21300
-        xmlSecSetExternalEntityLoader(NULL);     /* reset to libxml2's default handler */
-#else  /* LIBXML_VERSION < 21300 */
+#if LIBXML_VERSION >= 21300
         int options = xmlSecParserGetDefaultOptions();
         options &= (~(XML_PARSE_NO_XXE));
         xmlSecParserSetDefaultOptions(options);
-#endif /* LIBXML_VERSION < 21300 */
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     /* enable verbose mode? */
@@ -1539,7 +1602,7 @@ xmlSecAppExecute(xmlSecAppCommand command, const char** utf8_argv, int argc) {
        xmlSecErrorsDefaultCallbackEnableOutput(0);
     }
 
-    /* enable deatiled crypto library errors on exit */
+    /* enable detailed crypto library errors on exit */
     if(xmlSecAppCmdLineParamIsSet(&printCryptoErrorsParam)) {
        xmlSecErrorsPrintCryptoLibraryLogOnExitSet(1);
     }
@@ -1548,8 +1611,8 @@ xmlSecAppExecute(xmlSecAppCommand command, const char** utf8_argv, int argc) {
     /* base64 line size */
     if(xmlSecAppCmdLineParamIsSet(&base64LineSizeParam)) {
         int lineSize = xmlSecAppCmdLineParamGetInt(&base64LineSizeParam, 0);
-        if(lineSize <= 0) {
-            fprintf(stderr, "Error: base64 line size should be greater than zero\n");
+        if((lineSize != 0) && (lineSize <= 1)) {
+            fprintf(stderr, "Error: base64 line size should be 0 or greater than 1\n");
             xmlSecAppPrintUsage();
             goto done;
         }
@@ -1586,10 +1649,14 @@ xmlSecAppExecute(xmlSecAppCommand command, const char** utf8_argv, int argc) {
     }
 
     /* get the "g_repeats" number */
-    if(xmlSecAppCmdLineParamIsSet(&repeatParam) &&
-       (xmlSecAppCmdLineParamGetInt(&repeatParam, 1) > 0)) {
-
-        g_repeats = xmlSecAppCmdLineParamGetInt(&repeatParam, 1);
+    if(xmlSecAppCmdLineParamIsSet(&repeatParam)) {
+        int repeats = xmlSecAppCmdLineParamGetInt(&repeatParam, 1);
+        if(repeats <= 0) {
+            fprintf(stderr, "Error: repeat count should be greater than zero\n");
+            xmlSecAppPrintUsage();
+            goto done;
+        }
+        g_repeats = repeats;
     }
 
     /* get the output file */
@@ -1620,7 +1687,7 @@ xmlSecAppExecute(xmlSecAppCommand command, const char** utf8_argv, int argc) {
                     fprintf(stderr, "Error: transform \"%s\" not found\n", utf8_argv[ii]);
                     goto done;
                 } else {
-                    fprintf(stdout, "Transforms \"%s\" found\n", utf8_argv[ii]);
+                    fprintf(stdout, "Transform \"%s\" found\n", utf8_argv[ii]);
                 }
             }
             break;
@@ -1684,7 +1751,7 @@ xmlSecAppExecute(xmlSecAppCommand command, const char** utf8_argv, int argc) {
 
         g_repeats = xmlSecAppCmdLineParamGetInt(&repeatParam, 1);
         msecs = (1000 * (long double)g_totalTime) / (long double)CLOCKS_PER_SEC;
-        fprintf(stderr, "Executed %d tests in %.2Lf msec\n", g_repeats, msecs);
+        fprintf(stderr, "Executed %d tests in %.2f msec\n", g_repeats, (double)msecs);
     }
 
     /* success! */
@@ -1738,7 +1805,7 @@ xmlSecAppSignFile(const char* inputFileName, const char* outputFileNameTmpl) {
     }
     g_totalTime += clock() - start_time;
 
-    /* return an error if siganture failed */
+    /* return an error if signature failed */
     if(dsigCtx.status != xmlSecDSigStatusSucceeded) {
         goto done;
     }
@@ -1762,7 +1829,7 @@ done:
     }
 
     /* print debug info if requested */
-    if(xmlSecAppCmdLineParamIsSet(&verboseParam)) {
+    if(xmlSecAppDebugOutputRequested()) {
         xmlSecAppPrintDSigCtx(&dsigCtx);
     }
     xmlSecDSigCtxFinalize(&dsigCtx);
@@ -1800,7 +1867,7 @@ xmlSecAppVerifyFile(const char* inputFileName) {
         goto done;
     }
 
-    /* sign */
+    /* verify */
     start_time = clock();
     if(xmlSecDSigCtxVerify(&dsigCtx, data->startNode) < 0) {
         /* caller will print the error */
@@ -1816,14 +1883,13 @@ xmlSecAppVerifyFile(const char* inputFileName) {
     res = 0;
 
 done:
-
     fprintf(stderr, "Verification status: %s\n", xmlSecDSigCtxGetStatusString(dsigCtx.status));
     if((dsigCtx.status == xmlSecDSigStatusInvalid) && (dsigCtx.failureReason != xmlSecDSigFailureReasonUnknown)) {
         fprintf(stderr, "Failure reason: %s\n", xmlSecDSigCtxGetFailureReasonString(dsigCtx.failureReason));
     }
 
     /* print debug info if requested */
-    if(xmlSecAppCmdLineParamIsSet(&verboseParam)) {
+    if(xmlSecAppDebugOutputRequested()) {
         xmlSecDSigReferenceCtxPtr dsigRefCtx;
         xmlSecSize good, i, size;
 
@@ -1833,7 +1899,7 @@ done:
             dsigRefCtx = (xmlSecDSigReferenceCtxPtr)xmlSecPtrListGetItem(&(dsigCtx.signedInfoReferences), i);
             if(dsigRefCtx == NULL) {
                 fprintf(stderr,"Error: reference ctx is null\n");
-                goto done;
+                goto done2;
             }
             if(dsigRefCtx->status == xmlSecDSigStatusSucceeded) {
                 ++good;
@@ -1847,7 +1913,7 @@ done:
             dsigRefCtx = (xmlSecDSigReferenceCtxPtr)xmlSecPtrListGetItem(&(dsigCtx.manifestReferences), i);
             if(dsigRefCtx == NULL) {
                 fprintf(stderr,"Error: reference ctx is null\n");
-                goto done;
+                goto done2;
             }
             if(dsigRefCtx->status == xmlSecDSigStatusSucceeded) {
                 ++good;
@@ -1858,6 +1924,8 @@ done:
 
         xmlSecAppPrintDSigCtx(&dsigCtx);
     }
+
+done2:
     xmlSecDSigCtxFinalize(&dsigCtx);
     if(data != NULL) {
         xmlSecAppXmlDataDestroy(data);
@@ -1911,12 +1979,19 @@ xmlSecAppPrepareDSigCtx(xmlSecDSigCtxPtr dsigCtx) {
     if(xmlSecAppCmdLineParamIsSet(&enableAsn1SignaturesHackParam)) {
         dsigCtx->flags |= XMLSEC_DSIG_FLAGS_USE_ASN1_SIGNATURE_VALUES;
     }
+    if(xmlSecAppCmdLineParamIsSet(&relationshipLegacyParam)) {
+        dsigCtx->flags |= XMLSEC_DSIG_FLAGS_RELATIONSHIP_LEGACY;
+    }
 
 #ifndef XMLSEC_NO_HMAC
     if(xmlSecAppCmdLineParamIsSet(&hmacMinOutputLenParam)) {
         int minHmacOutLen =  (int)xmlSecTransformHmacGetMinOutputBitsSize();
 
         minHmacOutLen = xmlSecAppCmdLineParamGetInt(&hmacMinOutputLenParam, minHmacOutLen);
+        if(minHmacOutLen < 0) {
+            fprintf(stderr, "Error: hmac min output length should be greater than or equal to zero\n");
+            return(-1);
+        }
         xmlSecTransformHmacSetMinOutputBitsSize((xmlSecSize)minHmacOutLen);
     }
 #endif  /* XMLSEC_NO_HMAC */
@@ -1976,17 +2051,18 @@ xmlSecAppEncryptFile(const char* inputFileName, const char* outputFileNameTmpl) 
         goto done;
     }
 
-    /* parse doc and find template node */
+    /* parse the template and find the <EncryptedData> node to fill. The
+     * --node-id/--node-name/--node-xpath options select the node in the
+     * --xml-data file (handled below), not the template node, so the template
+     * always uses the default <EncryptedData> node. */
     doc = xmlSecParseFile(inputFileName);
     if(doc == NULL) {
-        fprintf(stderr, "Error: failed to parse xml file \"%s\"\n",
-                inputFileName);
+        fprintf(stderr, "Error: failed to parse xml file \"%s\"\n", inputFileName);
         goto done;
     }
     startTmplNode = xmlSecFindNode(xmlDocGetRootElement(doc), xmlSecNodeEncryptedData, xmlSecEncNs);
     if(startTmplNode == NULL) {
-        fprintf(stderr, "Error: failed to find default node with name=\"%s\"\n",
-                xmlSecNodeEncryptedData);
+        fprintf(stderr, "Error: failed to find default node with name=\"%s\"\n", xmlSecNodeEncryptedData);
         goto done;
     }
 
@@ -1994,8 +2070,7 @@ xmlSecAppEncryptFile(const char* inputFileName, const char* outputFileNameTmpl) 
         /* encrypt */
         start_time = clock();
         if(xmlSecEncCtxUriEncrypt(&encCtx, startTmplNode, BAD_CAST xmlSecAppCmdLineParamGetString(&binaryDataParam)) < 0) {
-            fprintf(stderr, "Error: failed to encrypt file \"%s\"\n",
-                    xmlSecAppCmdLineParamGetString(&binaryDataParam));
+            fprintf(stderr, "Error: failed to encrypt file \"%s\"\n", xmlSecAppCmdLineParamGetString(&binaryDataParam));
             goto done;
         }
         g_totalTime += clock() - start_time;
@@ -2003,16 +2078,16 @@ xmlSecAppEncryptFile(const char* inputFileName, const char* outputFileNameTmpl) 
         /* parse file and select node for encryption */
         data = xmlSecAppXmlDataCreate(xmlSecAppCmdLineParamGetString(&xmlDataParam), NULL, NULL);
         if(data == NULL) {
-            fprintf(stderr, "Error: failed to load file \"%s\"\n",
-                    xmlSecAppCmdLineParamGetString(&xmlDataParam));
+            fprintf(stderr, "Error: failed to load file \"%s\"\n", xmlSecAppCmdLineParamGetString(&xmlDataParam));
             goto done;
         }
 
         /* encrypt */
         start_time = clock();
         if(xmlSecEncCtxXmlEncrypt(&encCtx, startTmplNode, data->startNode) < 0) {
-            fprintf(stderr, "Error: failed to encrypt xml file \"%s\"\n",
-                    xmlSecAppCmdLineParamGetString(&xmlDataParam));
+            fprintf(stderr, "Error: failed to encrypt xml file \"%s\"\n", xmlSecAppCmdLineParamGetString(&xmlDataParam));
+            xmlUnlinkNode(startTmplNode);
+            xmlFreeNode(startTmplNode);
             goto done;
         }
         g_totalTime += clock() - start_time;
@@ -2028,7 +2103,8 @@ xmlSecAppEncryptFile(const char* inputFileName, const char* outputFileNameTmpl) 
                 goto done;
             }
         } else {
-            if(xmlSecAppWriteResult(inputFileName, outputFileNameTmpl, NULL, encCtx.result, (data != NULL) ? data->doc->encoding : doc->encoding) < 0) {
+            /* raw binary results must be written without charset conversion */
+            if(xmlSecAppWriteResult(inputFileName, outputFileNameTmpl, NULL, encCtx.result, NULL) < 0) {
                 goto done;
             }
         }
@@ -2041,7 +2117,7 @@ done:
     }
 
     /* print debug info if requested */
-    if(xmlSecAppCmdLineParamIsSet(&verboseParam)) {
+    if(xmlSecAppDebugOutputRequested()) {
         xmlSecAppPrintEncCtx(&encCtx);
     }
     xmlSecEncCtxFinalize(&encCtx);
@@ -2097,7 +2173,8 @@ xmlSecAppDecryptFile(const char* inputFileName, const char* outputFileNameTmpl) 
                 goto done;
             }
         } else {
-            if(xmlSecAppWriteResult(inputFileName, outputFileNameTmpl, NULL, encCtx.result, data->doc->encoding) < 0) {
+            /* raw binary results must be written without charset conversion */
+            if(xmlSecAppWriteResult(inputFileName, outputFileNameTmpl, NULL, encCtx.result, NULL) < 0) {
                 goto done;
             }
         }
@@ -2110,7 +2187,7 @@ done:
     }
 
     /* print debug info if requested */
-    if(xmlSecAppCmdLineParamIsSet(&verboseParam)) {
+    if(xmlSecAppDebugOutputRequested()) {
         xmlSecAppPrintEncCtx(&encCtx);
     }
     xmlSecEncCtxFinalize(&encCtx);
@@ -2229,7 +2306,12 @@ xmlSecAppPrepareKeyInfoCtx(xmlSecKeyInfoCtxPtr keyInfoCtx) {
         keyInfoCtx->flags |= XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_TIME_CHECKS;
     }
     if(xmlSecAppCmdLineParamIsSet(&depthParam)) {
-        keyInfoCtx->certsVerificationDepth = xmlSecAppCmdLineParamGetInt(&depthParam, 0);
+        int depth = xmlSecAppCmdLineParamGetInt(&depthParam, 0);
+        if(depth < 0) {
+            fprintf(stderr, "Error: certificate verification depth should be greater than or equal to zero\n");
+            return(-1);
+        }
+        keyInfoCtx->certsVerificationDepth = depth;
     }
     if(xmlSecAppCmdLineParamIsSet(&X509SkipStrictChecksParam)) {
         keyInfoCtx->flags |= XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_STRICT_CHECKS;
@@ -2242,6 +2324,17 @@ xmlSecAppPrepareKeyInfoCtx(xmlSecKeyInfoCtxPtr keyInfoCtx) {
     if(xmlSecAppCmdLineParamIsSet(&laxKeySearchParam)) {
         keyInfoCtx->flags |= XMLSEC_KEYINFO_FLAGS_LAX_KEY_SEARCH;
     }
+
+#ifndef XMLSEC_NO_XMLENC
+    if(xmlSecAppCmdLineParamIsSet(&maxEncryptedKeyLevelParam)) {
+        int level = xmlSecAppCmdLineParamGetInt(&maxEncryptedKeyLevelParam, 1);
+        if(level < 1) {
+            fprintf(stderr, "Error: max encrypted key level should be greater than zero\n");
+            return(-1);
+        }
+        keyInfoCtx->maxEncryptedKeyLevel = level;
+    }
+#endif /* XMLSEC_NO_XMLENC */
 
     /* read enabled key data list */
     for(value = enabledKeyDataParam.value; value != NULL; value = value->next) {
@@ -2419,6 +2512,11 @@ xmlSecAppLoadKeys(void) {
     }
 
     /* read all crls*/
+    if((verifyCrls == 0) &&
+       ((crlPemParam.value != NULL) || (crlDerParam.value != NULL))) {
+        fprintf(stderr, "Warning: CRLs are loaded without verification;"
+                " use --verify-crls to verify CRL signatures and validity periods\n");
+    }
     for(value = crlPemParam.value; value != NULL; value = value->next) {
         if(value->strValue == NULL) {
             fprintf(stderr, "Error: invalid value for option \"%s\".\n", crlPemParam.fullName);
@@ -2733,7 +2831,7 @@ xmlSecAppLoadKeys(void) {
                     xmlSecKeyDataFormatPem,
                     keyInfoCtx,
                     verifyKeys) < 0) {
-            fprintf(stderr, "Error: failed to load private key from \"%s\".\n",
+            fprintf(stderr, "Error: failed to load public key from \"%s\".\n",
                     value->strListValue);
             xmlSecKeyInfoCtxDestroy(keyInfoCtx);
             return(-1);
@@ -2850,7 +2948,7 @@ xmlSecAppLoadKeys(void) {
     for(value = concatKdfKeyParam.value; value != NULL; value = value->next) {
         if(value->strValue == NULL) {
             fprintf(stderr, "Error: invalid value for option \"%s\".\n",
-                    hmacKeyParam.fullName);
+                    concatKdfKeyParam.fullName);
             xmlSecKeyInfoCtxDestroy(keyInfoCtx);
             return(-1);
         } else if(xmlSecAppCryptoSimpleKeysMngrBinaryKeyLoad(g_keysManager,
@@ -2904,7 +3002,7 @@ xmlSecAppLoadKeys(void) {
     for(value = pbkdf2KeyParam.value; value != NULL; value = value->next) {
         if(value->strValue == NULL) {
             fprintf(stderr, "Error: invalid value for option \"%s\".\n",
-                    hmacKeyParam.fullName);
+                    pbkdf2KeyParam.fullName);
             xmlSecKeyInfoCtxDestroy(keyInfoCtx);
             return(-1);
         } else if(xmlSecAppCryptoSimpleKeysMngrBinaryKeyLoad(g_keysManager,
@@ -2964,29 +3062,6 @@ xmlSecAppInputMatchCallback(char const* filename) {
         }
     }
 
-    if(g_blockNetworkIO != 0) {
-        static const xmlChar http[] = "http://";
-        static const xmlChar https[] = "https://";
-        static const xmlChar ftp[] = "ftp://";
-        if(xmlStrncasecmp(BAD_CAST filename, http, xmlStrlen(http)) == 0) {
-            if(g_printVerboseDebug != 0) {
-                fprintf(stderr, "Debug: blocking access to \"%s\"\n", filename);
-            }
-            return(1);
-        }
-        if(xmlStrncasecmp(BAD_CAST filename, https, xmlStrlen(https)) == 0) {
-            if(g_printVerboseDebug != 0) {
-                fprintf(stderr, "Debug: blocking access to \"%s\"\n", filename);
-            }
-            return(1);
-        }
-        if(xmlStrncasecmp(BAD_CAST filename, ftp, xmlStrlen(ftp)) == 0) {
-            if(g_printVerboseDebug != 0) {
-                fprintf(stderr, "Debug: blocking access to \"%s\"\n", filename);
-            }
-            return(1);
-        }
-    }
     return(0);
 }
 
@@ -3010,11 +3085,11 @@ xmlSecAppInputOpenCallback(char const* filename) {
             f = fopen(value->strValue, "rb");
 #endif /* defined(_MSC_VER) */
             if(f == NULL) {
-                fprintf(stdout, "Error: can not open file \"%s\" for url \"%s\"\n", value->strValue, filename);
+                fprintf(stderr, "Error: can not open file \"%s\" for url \"%s\"\n", value->strValue, filename);
                 return(NULL);
             }
             if(g_printVerboseDebug != 0) {
-                fprintf(stdout, "Debug: opened file \"%s\" for url \"%s\"\n", value->strValue, filename);
+                fprintf(stderr, "Debug: opened file \"%s\" for url \"%s\"\n", value->strValue, filename);
             }
             return(f);
         }
@@ -3052,13 +3127,13 @@ static int xmlSecAppInputCloseCallback(void* context) {
         return(-1);
     }
     if(g_printVerboseDebug != 0) {
-        fprintf(stdout, "Debug: closed file\n");
+        fprintf(stderr, "Debug: closed file\n");
     }
     return(0);
 }
 
 
-static int intialized = 0;
+static int initialized = 0;
 
 #ifndef XMLSEC_NO_XSLT
 static xsltSecurityPrefsPtr xsltSecPrefs = NULL;
@@ -3068,10 +3143,10 @@ static int
 xmlSecAppInit(void) {
     int ret;
 
-    if(intialized != 0) {
+    if(initialized != 0) {
         return(0);
     }
-    intialized = 1;
+    initialized = 1;
 
     /* Init LibXML2 */
     xmlInitParser();
@@ -3081,6 +3156,10 @@ xmlSecAppInit(void) {
 #ifndef XMLSEC_NO_XSLT
     /* disable everything */
     xsltSecPrefs = xsltNewSecurityPrefs();
+    if(xsltSecPrefs == NULL) {
+        fprintf(stderr, "Error: failed to create XSLT security preferences.\n");
+        return(-1);
+    }
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_CREATE_DIRECTORY, xsltSecurityForbid);
@@ -3092,7 +3171,7 @@ xmlSecAppInit(void) {
     /* Init xmlsec */
     ret = xmlSecInit();
     if(ret < 0) {
-        fprintf(stderr, "Error: xmlsec intialization failed.\n");
+        fprintf(stderr, "Error: xmlsec initialization failed.\n");
         return(-1);
     }
     if(xmlSecCheckVersion() != 1) {
@@ -3106,14 +3185,14 @@ xmlSecAppInit(void) {
                                     xmlSecAppInputReadCallback,
                                     xmlSecAppInputCloseCallback);
     if(ret < 0) {
-        fprintf(stderr, "Error: xmlsec IO callbacks intialization failed.\n");
+        fprintf(stderr, "Error: xmlsec IO callbacks initialization failed.\n");
         return(-1);
     }
 
 #if !defined(XMLSEC_NO_CRYPTO_DYNAMIC_LOADING) && defined(XMLSEC_CRYPTO_DYNAMIC_LOADING)
     if(xmlSecCryptoDLLoadLibrary(BAD_CAST g_xmlSecCryptoLibrary) < 0) {
         fprintf(stderr, "Error: unable to load xmlsec-%s library. Make sure that you have\n"
-                        "this it installed, check shared libraries path (LD_LIBRARY_PATH)\n"
+                        "it installed, check shared libraries path (LD_LIBRARY_PATH)\n"
                         "environment variable or use \"--crypto\" option to specify different\n"
                         "crypto engine.\n",
                         ((g_xmlSecCryptoLibrary != NULL) ? BAD_CAST g_xmlSecCryptoLibrary : xmlSecGetDefaultCrypto())
@@ -3124,7 +3203,7 @@ xmlSecAppInit(void) {
 
     /* Init Crypto */
     if(xmlSecAppCryptoInit(xmlSecAppCmdLineParamGetString(&cryptoConfigParam)) < 0) {
-        fprintf(stderr, "Error: xmlsec crypto intialization failed.\n");
+        fprintf(stderr, "Error: xmlsec crypto initialization failed.\n");
         return(-1);
     }
     return(0);
@@ -3132,7 +3211,7 @@ xmlSecAppInit(void) {
 
 static void
 xmlSecAppShutdown(void) {
-    if(intialized == 0) {
+    if(initialized == 0) {
         return;
     }
 
@@ -3146,7 +3225,7 @@ xmlSecAppShutdown(void) {
         fprintf(stderr, "Error: xmlsec shutdown failed.\n");
     }
 
-    /* Shutdown LibXSLT / LibXML2*/
+    /* shutdown LibXSLT / LibXML2 */
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
@@ -3250,7 +3329,7 @@ xmlSecAppXmlDataCreate(const char* filename, const xmlChar* defStartNodeName, co
 
         if(value->strValue == NULL) {
             fprintf(stderr, "Error: invalid value for option \"%s\".\n",
-                    idAttrParam.fullName);
+                    addIdAttrParam.fullName);
             xmlSecAppXmlDataDestroy(data);
             return(NULL);
         }
@@ -3395,7 +3474,7 @@ xmlSecAppXmlDataDestroy(xmlSecAppXmlDataPtr data) {
 }
 
 static xmlSecAppCommand
-xmlSecAppParseCommand(const char* cmd, int level, xmlSecAppCmdLineParamTopic* cmdLineTopics, xmlSecAppCommand* subCommand) {
+xmlSecAppParseCommand(const char* cmd, int level, xmlSecAppCmdLineTopic* cmdLineTopics, xmlSecAppCommand* subCommand) {
     if(subCommand != NULL) {
         (*subCommand) = xmlSecAppCommandUnknown;
     }
@@ -3519,7 +3598,7 @@ xmlSecAppParseCommand(const char* cmd, int level, xmlSecAppCmdLineParamTopic* cm
 }
 
 static void
-xmlSecAppPrintHelp(xmlSecAppCommand command, xmlSecAppCmdLineParamTopic topics) {
+xmlSecAppPrintHelp(xmlSecAppCommand command, xmlSecAppCmdLineTopic topics) {
     switch(command) {
     case xmlSecAppCommandUnknown:
     fprintf(stderr, "Unknown command\n");
@@ -3581,6 +3660,8 @@ xmlSecAppGetUriType(const char* string) {
             type |= xmlSecTransformUriTypeLocal;
         } else if(strcmp(string, "remote") == 0) {
             type |= xmlSecTransformUriTypeRemote;
+        } else if(strcmp(string, "any") == 0) {
+            type |= xmlSecTransformUriTypeAny;
         } else {
             fprintf(stderr, "Error: invalid uri type: \"%s\"\n", string);
             return(xmlSecTransformUriTypeNone);
@@ -3623,7 +3704,7 @@ static char*
 xmlSecAppGetOutputFilename(const char* inputFileName, const char* outputFileNameTmpl) {
     char* inputFileNameCopy = NULL;
     char* inputBasename;
-    char* outputFileNameTmplPointer;
+    const char* outputFileNameTmplPointer;
     size_t resSize;
     char* res = NULL;
 #if !defined(_MSC_VER)
@@ -3663,7 +3744,7 @@ xmlSecAppGetOutputFilename(const char* inputFileName, const char* outputFileName
     }
 #else /* !defined(_MSC_VER) */
     inputBasename = inputFileNameCopy;
-    err = _splitpath_s(inputFileName, NULL, 0, NULL, 0, inputBasename, strlen(inputBasename), NULL, 0);
+    err = _splitpath_s(inputFileName, NULL, 0, NULL, 0, inputBasename, strlen(inputFileName) + 1, NULL, 0);
     if(err != 0) {
         fprintf(stderr, "Error: failed to split the input filename \"%s\": %d\n", inputFileName, (int)err);
         goto done;
@@ -3689,13 +3770,13 @@ xmlSecAppGetOutputFilename(const char* inputFileName, const char* outputFileName
 #if !defined(_MSC_VER)
     tmp = strcat(res, inputBasename);
     if(tmp == NULL) {
-        fprintf(stderr, "Error: failed to append input basemame\n");
+        fprintf(stderr, "Error: failed to append input basename\n");
         goto done;
     }
 #else /* !defined(_MSC_VER) */
     err = strcat_s(res, resSize, inputBasename);
     if(err != 0) {
-        fprintf(stderr, "Error: failed to append input basemame: %d\n", (int)err);
+        fprintf(stderr, "Error: failed to append input basename: %d\n", (int)err);
         goto done;
     }
 #endif /* !defined(_MSC_VER) */
@@ -3704,7 +3785,7 @@ xmlSecAppGetOutputFilename(const char* inputFileName, const char* outputFileName
 #if !defined(_MSC_VER)
     tmp = strcat(res, outputFileNameTmplPointer);
     if(tmp == NULL) {
-        fprintf(stderr, "Error: failed to append  output template suffix\n");
+        fprintf(stderr, "Error: failed to append output template suffix\n");
         goto done;
     }
 #else /* !defined(_MSC_VER) */
@@ -3750,18 +3831,34 @@ xmlSecAppWriteResult(const char* inputFileName, const char* outputFileNameTmpl, 
     /* dump output */
     if(doc != NULL) {
         ret = xmlSaveFileTo(outBuffer, doc, (const char*)doc->encoding);
+        /* xmlSaveFileTo closes the output buffer on both success and error */
         if (ret < 0) {
             fprintf(stderr, "Error: failed to write xml output\n");
+            return(-1);
+        }
+    } else if(buffer != NULL) {
+        xmlSecSize bufSize;
+        const xmlSecByte* bufData;
+
+        bufData = xmlSecBufferGetData(buffer);
+        bufSize = xmlSecBufferGetSize(buffer);
+        if((bufData == NULL) && (bufSize != 0)) {
+            fprintf(stderr, "Error: buffer data is NULL but buffer size is not zero\n");
             (void)xmlOutputBufferClose(outBuffer);
             return(-1);
         }
-        /* xmlSaveFileTo closes the buffer */
-    } else if((buffer != NULL) && (xmlSecBufferGetData(buffer) != NULL)) {
-        ret = xmlOutputBufferWrite(outBuffer, (int)xmlSecBufferGetSize(buffer), (const char*)xmlSecBufferGetData(buffer));
-        if (ret < 0) {
-            fprintf(stderr, "Error: failed to write binary output\n");
+        if(bufSize > (size_t)INT_MAX) {
+            fprintf(stderr, "Error: binary output size exceeds int limit\n");
             (void)xmlOutputBufferClose(outBuffer);
             return(-1);
+        }
+        if(bufData != NULL) {
+            ret = xmlOutputBufferWrite(outBuffer, (int)bufSize, (const char*)bufData);
+            if (ret < 0) {
+                fprintf(stderr, "Error: failed to write binary output\n");
+                (void)xmlOutputBufferClose(outBuffer);
+                return(-1);
+            }
         }
         (void)xmlOutputBufferClose(outBuffer);
     } else {
@@ -3800,8 +3897,8 @@ xmlSecAppAddIDAttrCallback(xmlNodePtr cur, void* data) {
         return(1);
     }
 
-    /* if nsHref is set then it also should match */
-    if((ctx->nsHref != NULL) && (cur->ns != NULL) && (!xmlStrEqual(ctx->nsHref, cur->ns->href))) {
+    /* if nsHref is set then the node must have exactly that namespace */
+    if((ctx->nsHref != NULL) && ((cur->ns == NULL) || (!xmlStrEqual(ctx->nsHref, cur->ns->href)))) {
         return(1);
     }
 
@@ -3824,7 +3921,11 @@ xmlSecAppAddIDAttrCallback(xmlNodePtr cur, void* data) {
     /* check that we don't have same ID already */
     tmpAttr = xmlGetID(cur->doc, id);
     if(tmpAttr == NULL) {
-        xmlAddID(NULL, cur->doc, id, attr);
+        if(xmlAddID(NULL, cur->doc, id, attr) == NULL) {
+            fprintf(stderr, "Error: failed to register ID attribute \"%s\"\n", id);
+            xmlFree(id);
+            return(-1);
+        }
     } else if(tmpAttr != attr) {
         fprintf(stderr, "Error: duplicate ID attribute \"%s\"\n", id);
         xmlFree(id);

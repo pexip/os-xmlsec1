@@ -8,23 +8,31 @@
 /**
  * @brief Internal private header for NSS.
  */
-#ifndef __XMLSEC_NSS_PRIVATE_H__
-#define __XMLSEC_NSS_PRIVATE_H__
+#ifndef XMLSEC_NSS_PRIVATE_H
+#define XMLSEC_NSS_PRIVATE_H
 
 #ifndef XMLSEC_PRIVATE
-#error "nss/private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "nss/private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-nss libraries"
 #endif /* XMLSEC_PRIVATE */
 
 
+#include <time.h>
+
+#include <nspr.h>
+#include <cert.h>
+#include <nss.h>
+
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
+#include <xmlsec/list.h>
+#include <xmlsec/keys.h>
+#include <xmlsec/keyinfo.h>
 
 #ifndef XMLSEC_NO_X509
 #include <xmlsec/x509.h>
 #endif /* XMLSEC_NO_X509 */
 
 #include "../keysdata_helpers.h"
-#include "private.h"
 
 
 #ifdef __cplusplus
@@ -48,7 +56,8 @@ SECOidTag   xmlSecNssGetDigestFromHref                  (const xmlChar* href);
 
 
 typedef struct _xmlSecNssX509FindCertCtx {
-    PRArenaPool *arena;
+    CERTCertDBHandle *certDb;
+    PLArenaPool *arena;
 
     CERTName* subjectName;
     SECItem* subjectNameItem;
@@ -66,12 +75,14 @@ typedef struct _xmlSecNssX509FindCertCtx {
 } xmlSecNssX509FindCertCtx, *xmlSecNssX509FindCertCtxPtr;
 
 int        xmlSecNssX509FindCertCtxInitialize           (xmlSecNssX509FindCertCtxPtr ctx,
+                                                         CERTCertDBHandle *certDb,
                                                          const xmlChar *subjectName,
                                                          const xmlChar *issuerName,
                                                          const xmlChar *issuerSerial,
                                                          xmlSecByte * ski,
                                                          xmlSecSize skiSize);
 int        xmlSecNssX509FindCertCtxInitializeFromValue  (xmlSecNssX509FindCertCtxPtr ctx,
+                                                         CERTCertDBHandle *certDb,
                                                          xmlSecKeyX509DataValuePtr x509Value);
 void       xmlSecNssX509FindCertCtxFinalize             (xmlSecNssX509FindCertCtxPtr ctx);
 
@@ -80,13 +91,9 @@ int        xmlSecNssX509FindCertCtxMatch                (xmlSecNssX509FindCertCt
 
 CERTCertificate * xmlSecNssX509StoreFindCertByValue     (xmlSecKeyDataStorePtr store,
                                                          xmlSecKeyX509DataValuePtr x509Value);
-xmlSecKeyPtr xmlSecNssX509FindKeyByValue                (xmlSecPtrListPtr keysList,
+xmlSecKeyPtr xmlSecNssX509FindKeyByValue                (CERTCertDBHandle *certDb,
+                                                         xmlSecPtrListPtr keysList,
                                                          xmlSecKeyX509DataValuePtr x509Value);
-
-int         xmlSecNssX509StoreVerifyKey                 (xmlSecKeyDataStorePtr store,
-                                                         xmlSecKeyPtr key,
-                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
-
 
 /* NSS has a list for Certs but not Crls so we have to do it ourselves */
 typedef struct _xmlSecNssX509CrlNode xmlSecNssX509CrlNode, *xmlSecNssX509CrlNodePtr;
@@ -110,15 +117,27 @@ CERTSignedCrl*   xmlSecNssX509CrlDerRead                (xmlSecByte* buf,
                                                          xmlSecSize size,
                                                          unsigned int flags);
 
-int              xmlSecNssX509StoreVerifyCrl            (xmlSecKeyDataStorePtr store,
-                                                         CERTSignedCrl* crl,
-                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
-
 int              xmlSecNssX509CertGetTime               (PRTime* t,
                                                          time_t* res);
 
-CERTCertList* xmlSecNssKeyDataX509GetCerts              (xmlSecKeyDataPtr data);
+CERTCertList*   xmlSecNssKeyDataX509GetCerts            (xmlSecKeyDataPtr data);
 xmlSecNssX509CrlNodePtr xmlSecNssKeyDataX509GetCrls     (xmlSecKeyDataPtr data);
+int              xmlSecNssX509DataVerifyAndCopyKeyInfoCrls (xmlSecKeyDataStorePtr store,
+                                                           xmlSecKeyDataPtr data,
+                                                           xmlSecKeyInfoCtxPtr keyInfoCtx,
+                                                           const CERTSignedCrl* const** res);
+
+
+CERTCertificate*    xmlSecNssX509StoreVerifyCerts       (xmlSecKeyDataStorePtr store,
+                                                         CERTCertList* certs,
+                                                         const CERTSignedCrl* const* crls,
+                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
+int                 xmlSecNssX509StoreVerifyKey         (xmlSecKeyDataStorePtr store,
+                                                         xmlSecKeyPtr key,
+                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
+int                 xmlSecNssX509StoreVerifyCrl         (xmlSecKeyDataStorePtr store,
+                                                         CERTSignedCrl* crl,
+                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
 
 #endif /* XMLSEC_NO_X509 */
 
@@ -126,4 +145,4 @@ xmlSecNssX509CrlNodePtr xmlSecNssKeyDataX509GetCrls     (xmlSecKeyDataPtr data);
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_NSS_PRIVATE_H__ */
+#endif /* XMLSEC_NSS_PRIVATE_H */

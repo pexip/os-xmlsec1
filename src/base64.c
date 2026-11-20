@@ -18,7 +18,6 @@
 #include <libxml/tree.h>
 
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/base64.h>
 #include <xmlsec/errors.h>
@@ -69,8 +68,15 @@ static const xmlSecByte base64[] =
   *****************************************************************************/
 static int g_xmlsec_base64_default_line_size = XMLSEC_BASE64_LINESIZE;
 
+static int
+xmlSecBase64IsValidColumns(int columns) {
+    return((columns == 0) || (columns > 1));
+}
+
 /**
  * @brief Gets the current default line size.
+ * @note Not thread-safe: the value is a process-wide global, set it before
+ * concurrent use of the base64 APIs (see xmlSecBase64SetDefaultLineSize).
  * @return The current default line size.
  */
 int
@@ -81,11 +87,17 @@ xmlSecBase64GetDefaultLineSize(void)
 
 /**
  * @brief Sets the current default line size.
- * @param columns number of columns
+ * @note Not thread-safe: the value is a process-wide global. Call this
+ * function before any concurrent use of the base64 encode/decode APIs
+ * (e.g. during application initialization) and do not change it while other
+ * threads may be encoding.
+ * @param columns number of columns; use 0 for no line breaks or a value greater than 1.
  */
 void
 xmlSecBase64SetDefaultLineSize(int columns)
 {
+    xmlSecAssert(xmlSecBase64IsValidColumns(columns));
+
     g_xmlsec_base64_default_line_size = columns;
 }
 
@@ -138,7 +150,6 @@ static int                      xmlSecBase64CtxDecode           (xmlSecBase64Ctx
                                                                  xmlSecByte* outBuf,
                                                                  xmlSecSize outBufSize,
                                                                  xmlSecSize* outBufResSize);
-static int                      xmlSecBase64CtxDecodeIsFinished (xmlSecBase64CtxPtr ctx);
 
 
 
@@ -146,7 +157,7 @@ static int                      xmlSecBase64CtxDecodeIsFinished (xmlSecBase64Ctx
  * @brief Allocates and initializes new base64 context.
  *
  * @param encode the encode/decode flag (1 - encode, 0 - decode).
- * @param columns the max line length.
+ * @param columns the max line length; use 0 for no line breaks or a value greater than 1.
  *
  * @return a pointer to newly created xmlSecBase64Ctx structure
  * or NULL if an error occurs.
@@ -188,14 +199,15 @@ xmlSecBase64CtxDestroy(xmlSecBase64CtxPtr ctx) {
 
 /**
  * @brief Initializes new base64 context.
- * @param ctx the pointer to xmlSecBase64Ctx structure,
+ * @param ctx the pointer to xmlSecBase64Ctx structure.
  * @param encode the encode/decode flag (1 - encode, 0 - decode)
- * @param columns the max line length.
+ * @param columns the max line length; use 0 for no line breaks or a value greater than 1.
  * @return 0 on success and a negative value otherwise.
  */
 int
 xmlSecBase64CtxInitialize(xmlSecBase64CtxPtr ctx, int encode, int columns) {
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(xmlSecBase64IsValidColumns(columns), -1);
 
     memset(ctx, 0, sizeof(xmlSecBase64Ctx));
 
@@ -206,7 +218,7 @@ xmlSecBase64CtxInitialize(xmlSecBase64CtxPtr ctx, int encode, int columns) {
 
 /**
  * @brief Frees all the resources allocated by @p ctx.
- * @param ctx the pointer to xmlSecBase64Ctx structure,
+ * @param ctx the pointer to xmlSecBase64Ctx structure.
  */
 void
 xmlSecBase64CtxFinalize(xmlSecBase64CtxPtr ctx) {
@@ -233,9 +245,14 @@ xmlSecBase64CtxUpdate_ex(xmlSecBase64CtxPtr ctx, const xmlSecByte *in, xmlSecSiz
     int ret;
 
     xmlSecAssert2(ctx != NULL, -1);
-    xmlSecAssert2(in != NULL, -1);
+    xmlSecAssert2((in != NULL) || (inSize == 0), -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outWritten != NULL, -1);
+
+    if(inSize == 0) {
+        (*outWritten) = 0;
+        return(0);
+    }
 
     if(ctx->encode != 0) {
         ret = xmlSecBase64CtxEncode(ctx, in, inSize, &inRead, out, outSize, outWritten);
@@ -254,6 +271,14 @@ xmlSecBase64CtxUpdate_ex(xmlSecBase64CtxPtr ctx, const xmlSecByte *in, xmlSecSiz
     return(0);
 }
 
+
+/*  */
+static inline int
+xmlSecBase64CtxDecodeIsFinished(xmlSecBase64CtxPtr ctx) {
+    xmlSecAssert2(ctx != NULL, -1);
+    return((ctx->inPos == 0) ? 1 : 0);
+}
+
 /**
  * @brief Finishes encoding or decoding and returns the result.
  * @details Encodes or decodes the last piece of data stored in the context
@@ -266,23 +291,30 @@ xmlSecBase64CtxUpdate_ex(xmlSecBase64CtxPtr ctx, const xmlSecByte *in, xmlSecSiz
  */
 int
 xmlSecBase64CtxFinal_ex(xmlSecBase64CtxPtr ctx, xmlSecByte *out, xmlSecSize outSize, xmlSecSize* outWritten) {
+    int ret;
+
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(out != NULL, -1);
-    xmlSecAssert2(outSize > 0, -1);
     xmlSecAssert2(outWritten != NULL, -1);
 
     if(ctx->encode != 0) {
-        int ret;
+
+        /* the encode path writes at least one byte when there are pending input
+         * bytes (ctx->inPos != 0), so it needs a non-empty buffer in that case */
+        xmlSecAssert2((ctx->inPos == 0) || (outSize > 0), -1);
 
         ret = xmlSecBase64CtxEncodeFinal(ctx, out, outSize, outWritten);
         if(ret < 0) {
-            xmlSecInternalError2("xmlSecBase64CtxEncodeFinal", NULL,
-                "outSize=" XMLSEC_SIZE_FMT, outSize);
+            xmlSecInternalError2("xmlSecBase64CtxEncodeFinal", NULL, "outSize=" XMLSEC_SIZE_FMT, outSize);
             return(-1);
         }
     } else {
-        if(!xmlSecBase64CtxDecodeIsFinished(ctx)) {
+        ret = xmlSecBase64CtxDecodeIsFinished(ctx);
+        if(ret < 0) {
             xmlSecInternalError("xmlSecBase64CtxDecodeIsFinished", NULL);
+            return(-1);
+        } else if(ret != 1) {
+            xmlSecInvalidSizeOtherError("Base64 decode finished prematurely", NULL);
             return(-1);
         }
         (*outWritten) = 0;
@@ -372,7 +404,7 @@ xmlSecBase64CtxDecodeByte(xmlSecBase64CtxPtr ctx, xmlSecByte inByte, xmlSecByte*
 
     if((ctx->finished != 0) && (ctx->inPos == 0)) {
         return(xmlSecBase64StatusDone);
-    } if(inByte == '=') {
+    } else if(inByte == '=') {
         ctx->finished = 1;
         if(ctx->inPos == 2) {
             ++ctx->inPos;
@@ -480,6 +512,12 @@ xmlSecBase64CtxEncodeFinal(xmlSecBase64CtxPtr ctx, xmlSecByte* outBuf, xmlSecSiz
     xmlSecAssert2(outBuf != NULL, -1);
     xmlSecAssert2(outBufResSize != NULL, -1);
 
+    /* if there are no pending input bytes, nothing needs to be finalized */
+    if(ctx->inPos == 0) {
+        (*outBufResSize) = 0;
+        return(0);
+    }
+
     /* encode final bytes */
     for(outPos = 0; (outPos < outBufSize) && (status != xmlSecBase64StatusDone); ) {
         status = xmlSecBase64CtxEncodeByteFinal(ctx, &(outBuf[outPos]));
@@ -514,9 +552,11 @@ xmlSecBase64CtxEncodeFinal(xmlSecBase64CtxPtr ctx, xmlSecByte* outBuf, xmlSecSiz
 static int
 xmlSecBase64CtxDecode(xmlSecBase64CtxPtr ctx,
                      const xmlSecByte* inBuf, xmlSecSize inBufSize, xmlSecSize* inBufResSize,
-                     xmlSecByte* outBuf, xmlSecSize outBufSize, xmlSecSize* outBufResSize) {
+                     xmlSecByte* outBuf, xmlSecSize outBufSize, xmlSecSize* outBufResSize
+) {
     xmlSecBase64Status status = xmlSecBase64StatusNext;
     xmlSecSize inPos, outPos;
+    xmlSecByte nextByte;
 
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(inBuf != NULL, -1);
@@ -525,24 +565,29 @@ xmlSecBase64CtxDecode(xmlSecBase64CtxPtr ctx,
     xmlSecAssert2(outBufResSize != NULL, -1);
 
     /* decode */
-    for(inPos = outPos = 0; (inPos < inBufSize) && (outPos < outBufSize) && (status != xmlSecBase64StatusDone); ) {
-        status = xmlSecBase64CtxDecodeByte(ctx, inBuf[inPos], &(outBuf[outPos]));
+    for(inPos = outPos = 0; (inPos < inBufSize) && (status != xmlSecBase64StatusDone); ) {
+        status = xmlSecBase64CtxDecodeByte(ctx, inBuf[inPos], &nextByte);
         switch(status) {
             case xmlSecBase64StatusConsumeAndNext:
+                if(outPos >= outBufSize) {
+                    xmlSecInvalidSizeOtherError("output base64 buffer size is too small", NULL);
+                    return(-1);
+                }
+                outBuf[outPos] = nextByte;
+                ++outPos;
                 ++inPos;
-                ++outPos;
-                break;
-            case xmlSecBase64StatusConsumeAndRepeat:
-                ++outPos;
                 break;
             case xmlSecBase64StatusNext:
                 ++inPos;
                 break;
             case xmlSecBase64StatusDone:
                 break;
+            /* this is unreachable since xmlSecBase64CtxDecodeByte() never returns xmlSecBase64StatusConsumeAndRepeat */
+            case xmlSecBase64StatusConsumeAndRepeat:
+                xmlSecInternalError("xmlSecBase64CtxDecodeByte returned xmlSecBase64StatusConsumeAndRepeat", NULL);
+                return(-1);
             case xmlSecBase64StatusFailed:
-                xmlSecInternalError2("xmlSecBase64CtxDecodeByte", NULL,
-                    "status=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(status));
+                xmlSecInternalError2("xmlSecBase64CtxDecodeByte", NULL, "status=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(status));
                 return(-1);
         }
     }
@@ -558,20 +603,30 @@ xmlSecBase64CtxDecode(xmlSecBase64CtxPtr ctx,
     return(0);
 }
 
-static int
-xmlSecBase64CtxDecodeIsFinished(xmlSecBase64CtxPtr ctx) {
-    xmlSecAssert2(ctx != NULL, -1);
-
-    return((ctx->inPos == 0) ? 1 : 0);
-}
 
 static xmlSecSize
 xmlSecBase64GetEncodeSize(xmlSecSize columnsSize, xmlSecSize inSize) {
     xmlSecSize size;
+    xmlSecSize blocks;
 
-    size = (4 * inSize) / 3 + 4;
-    if(columnsSize > 0) {
+    blocks = inSize / 3;
+    if((inSize % 3) != 0) {
+        ++blocks;
+    }
+    if(blocks > (XMLSEC_SIZE_MAX / 4)) {
+        return(0);
+    }
+    size = blocks * 4;
+
+    if(columnsSize > 1) {
+        /* columnsSize is at least 2, so this is safe */
+        if(size > XMLSEC_SIZE_MAX - 1 - (size / columnsSize) - 4) {
+            return(0);
+        }
         size += (size / columnsSize) + 4;
+    }
+    if(size > XMLSEC_SIZE_MAX - 1) {
+        return(0);
     }
     return(size + 1);
 }
@@ -579,7 +634,18 @@ xmlSecBase64GetEncodeSize(xmlSecSize columnsSize, xmlSecSize inSize) {
 
 static xmlSecSize
 xmlSecBase64GetDecodeSize(xmlSecSize inSize) {
-    return(3 * inSize / 4 + 8);
+    xmlSecSize blocks;
+
+    blocks = inSize / 4;
+    if((inSize % 4) != 0) {
+        /* this only happens if we have line breaks, etc. so just to be safe */
+        ++blocks;
+    }
+
+    if(blocks > ((XMLSEC_SIZE_MAX - 8) / 3)) {
+        return(0);
+    }
+    return(3 * blocks + 8);
 }
 
 /**
@@ -589,8 +655,7 @@ xmlSecBase64GetDecodeSize(xmlSecSize inSize) {
  * xmlFree() function.
  * @param in the input buffer.
  * @param inSize the input buffer size.
- * @param columns the output max line length (if 0 then no line breaks
- *                      would be inserted)
+ * @param columns the output max line length; use 0 for no line breaks or a value greater than 1.
  * @return newly allocated string with base64 encoded data
  * or NULL if an error occurs.
  */
@@ -655,11 +720,11 @@ done:
 
 /**
  * @brief Decodes a base64 encoded string into the output buffer.
- * @details Decodes input base64 encoded string and puts result into
- * the output buffer.
- * @param str the input buffer with base64 encoded string
- * @param out the output buffer
- * @param outSize the output buffer size
+ * @details Decodes the base64 encoded string @p str into @p out. The input
+ * must be a NUL-terminated string.
+ * @param str the NUL-terminated base64 encoded string to decode.
+ * @param out the output buffer.
+ * @param outSize the size of the output buffer.
  * @param outWritten the pointer to store the number of bytes written into the output.
  * @return 0 on success and a negative value otherwise.
  */
@@ -708,16 +773,17 @@ done:
 }
 
 /**
- * @brief Decodes a base64 encoded string in-place.
- * @details Decodes input base64 encoded string from @p str "in-place" (i.e. puts results into @p str buffer).
- * @param str the input/output buffer
+ * @brief Decodes a base64 encoded string in place.
+ * @details Decodes the base64 encoded string @p str in place (i.e. puts the
+ * result into the @p str buffer). The input must be a NUL-terminated string.
+ * @param str the NUL-terminated base64 encoded string to decode in place.
  * @param outWritten the pointer to store the number of bytes written into the output.
  * @return 0 on success and a negative value otherwise.
  */
 int
 xmlSecBase64DecodeInPlace(xmlChar* str, xmlSecSize* outWritten) {
     xmlSecAssert2(str != NULL, -1);
-    return(xmlSecBase64Decode_ex(str, (xmlSecByte*)str, xmlSecStrlen(str) + 1,outWritten));
+    return(xmlSecBase64Decode_ex(str, (xmlSecByte*)str, xmlSecStrlen(str) + 1, outWritten));
 }
 
 /******************************************************************************
@@ -751,7 +817,7 @@ static xmlSecTransformKlass xmlSecBase64Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -768,7 +834,7 @@ static xmlSecTransformKlass xmlSecBase64Klass = {
  * @details The Base64 transform klass (http://www.w3.org/TR/xmldsig-core/#sec-Base-64).
  * The normative specification for base64 decoding transforms is RFC 2045
  * (http://www.ietf.org/rfc/rfc2045.txt). The base64 Transform element has
- * no content. The input is decoded by the algorithms. This transform is
+ * no content. The input is decoded by the algorithm. This transform is
  * useful if an application needs to sign the raw data associated with
  * the encoded content of an element.
  * @return base64 transform id.
@@ -781,17 +847,20 @@ xmlSecTransformBase64GetKlass(void) {
 /**
  * @brief Sets the max line size to @p lineSize.
  * @param transform the pointer to BASE64 encode transform.
- * @param lineSize the new max line size.
+ * @param lineSize the new max line size; use 0 for no line breaks or a value greater than 1.
  */
 void
 xmlSecTransformBase64SetLineSize(xmlSecTransformPtr transform, xmlSecSize lineSize) {
     xmlSecBase64CtxPtr ctx;
+    int lineSizeInt;
 
     xmlSecAssert(xmlSecTransformCheckId(transform, xmlSecTransformBase64Id));
 
+    XMLSEC_SAFE_CAST_SIZE_TO_INT(lineSize, lineSizeInt, return, transform);
+    xmlSecAssert(xmlSecBase64IsValidColumns(lineSizeInt));
+
     ctx = xmlSecBase64GetCtx(transform);
     xmlSecAssert(ctx != NULL);
-
     ctx->columns = lineSize;
 }
 
@@ -861,6 +930,16 @@ xmlSecBase64Execute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
                 } else {
                     outMaxLen = xmlSecBase64GetDecodeSize(inSize);
                 }
+                if(outMaxLen == 0) {
+                    xmlSecInternalError2("xmlSecBase64Execute", xmlSecTransformGetName(transform),
+                        "inSize=" XMLSEC_SIZE_FMT, inSize);
+                    return(-1);
+                }
+                if(outSize > XMLSEC_SIZE_MAX - outMaxLen) {
+                    xmlSecInternalError3("xmlSecBufferSetMaxSize", xmlSecTransformGetName(transform),
+                        "outSize=" XMLSEC_SIZE_FMT "; outMaxLen=" XMLSEC_SIZE_FMT, outSize, outMaxLen);
+                    return(-1);
+                }
                 ret = xmlSecBufferSetMaxSize(out, outSize + outMaxLen);
                 if(ret < 0) {
                     xmlSecInternalError2("xmlSecBufferSetMaxSize", xmlSecTransformGetName(transform),
@@ -897,6 +976,11 @@ xmlSecBase64Execute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
                 outSize = xmlSecBufferGetSize(out);
                 outMaxLen = 16; /* last block */
 
+                if(outSize > XMLSEC_SIZE_MAX - outMaxLen) {
+                    xmlSecInternalError3("xmlSecBufferSetMaxSize", xmlSecTransformGetName(transform),
+                        "outSize=" XMLSEC_SIZE_FMT "; outMaxLen=" XMLSEC_SIZE_FMT, outSize, outMaxLen);
+                    return(-1);
+                }
                 ret = xmlSecBufferSetMaxSize(out, outSize + outMaxLen);
                 if(ret < 0) {
                     xmlSecInternalError2("xmlSecBufferSetMaxSize", xmlSecTransformGetName(transform),
@@ -927,7 +1011,7 @@ xmlSecBase64Execute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
             xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
             break;
         default:
-            xmlSecInvalidTransfromStatusError(transform);
+            xmlSecInvalidTransformStatusError(transform);
             return(-1);
     }
     return(0);

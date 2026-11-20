@@ -105,7 +105,7 @@ xmlSecEncCtxSetDefaults(xmlSecEncCtxPtr encCtx) {
 /**
  * @brief Initializes an enc:EncryptedData processing context.
  * @details Initializes &lt;enc:EncryptedData/&gt; element processing context.
- * The caller is responsible for cleaning up returned object by calling
+ * The caller is responsible for cleaning it up by calling
  * #xmlSecEncCtxFinalize function.
  *
  * @param encCtx the pointer to &lt;enc:EncryptedData/&gt; processing context.
@@ -133,7 +133,7 @@ xmlSecEncCtxInitialize(xmlSecEncCtxPtr encCtx, xmlSecKeysMngrPtr keysMngr) {
         return(-1);
     }
 
-    /* initializes transforms encCtx */
+    /* initialize transforms encCtx */
     ret = xmlSecTransformCtxInitialize(&(encCtx->transformCtx));
     if(ret < 0) {
         xmlSecInternalError("xmlSecTransformCtxInitialize", NULL);
@@ -179,9 +179,10 @@ xmlSecEncCtxReset(xmlSecEncCtxPtr encCtx) {
     encCtx->resultBase64Encoded = 0;
     encCtx->resultReplaced      = 0;
     encCtx->encMethod           = NULL;
+    encCtx->failureReason       = xmlSecEncFailureReasonUnknown;
 
     if (encCtx->replacedNodeList != NULL) {
-                xmlFreeNodeList(encCtx->replacedNodeList);
+        xmlFreeNodeList(encCtx->replacedNodeList);
         encCtx->replacedNodeList = NULL;
     }
 
@@ -228,7 +229,7 @@ xmlSecEncCtxReset(xmlSecEncCtxPtr encCtx) {
 
 /**
  * @brief Copies user preferences from src to dst context.
- * @details Copies user preference from @p src context to @p dst.
+ * @details Copies user preferences from @p src context to @p dst context.
  * @param dst the pointer to destination context.
  * @param src the pointer to source context.
  * @return 0 on success or a negative value if an error occurs.
@@ -283,9 +284,10 @@ xmlSecEncCtxBinaryEncrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr tmpl,
     xmlSecAssert2(encCtx != NULL, -1);
     xmlSecAssert2(encCtx->result == NULL, -1);
     xmlSecAssert2(tmpl != NULL, -1);
+    xmlSecAssert2(tmpl->doc != NULL, -1);
     xmlSecAssert2((data != NULL) || (dataSize == 0), -1);
 
-    /* initialize context and add ID atributes to the list of known ids */
+    /* initialize context and add ID attributes to the list of known ids */
     encCtx->operation = xmlSecTransformOperationEncrypt;
     xmlSecAddIDs(tmpl->doc, tmpl, xmlSecEncIds);
 
@@ -319,6 +321,10 @@ xmlSecEncCtxBinaryEncrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr tmpl,
  * @details Encrypts @p node according to template @p tmpl. If requested, @p node is replaced
  * with result &lt;enc:EncryptedData/&gt; node.
  *
+ * Note: on error, the state of the @p tmpl is undefined and the caller
+ * should not make any assumptions about it. The recommended way is to
+ * release it with xmlUnlinkNode(tmpl); xmlFreeNode(tmpl); immediately.
+ *
  * @param encCtx the pointer to &lt;enc:EncryptedData/&gt; processing context.
  * @param tmpl the pointer to &lt;enc:EncryptedData/&gt; template node.
  * @param node the pointer to node for encryption.
@@ -332,10 +338,11 @@ xmlSecEncCtxXmlEncrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr tmpl, xmlNodePtr node)
     xmlSecAssert2(encCtx != NULL, -1);
     xmlSecAssert2(encCtx->result == NULL, -1);
     xmlSecAssert2(tmpl != NULL, -1);
+    xmlSecAssert2(tmpl->doc != NULL, -1);
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(node->doc != NULL, -1);
 
-    /* initialize context and add ID atributes to the list of known ids */
+    /* initialize context and add ID attributes to the list of known ids */
     encCtx->operation = xmlSecTransformOperationEncrypt;
     xmlSecAddIDs(tmpl->doc, tmpl, xmlSecEncIds);
 
@@ -361,14 +368,16 @@ xmlSecEncCtxXmlEncrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr tmpl, xmlNodePtr node)
         return(-1);
     }
 
-    /* push data thru */
+    /* push data thru; note that xmlNodeDumpOutput() returns void in libxml2, so there is no
+     * return value to check here; a serialization failure is recorded in the output buffer
+     * and reported by xmlOutputBufferClose() below */
     if((encCtx->type != NULL) && xmlStrEqual(encCtx->type, xmlSecTypeEncElement)) {
         /* get the content of the node */
         xmlNodeDumpOutput(output, node->doc, node, 0, 0, NULL);
     } else if((encCtx->type != NULL) && xmlStrEqual(encCtx->type, xmlSecTypeEncContent)) {
         xmlNodePtr cur;
 
-        /* get the content of the nodes childs */
+        /* get the content of the node's children */
         for(cur = node->children; cur != NULL; cur = cur->next) {
             xmlNodeDumpOutput(output, node->doc, cur, 0, 0, NULL);
         }
@@ -398,36 +407,32 @@ xmlSecEncCtxXmlEncrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr tmpl, xmlNodePtr node)
     /* now we need to update our original document */
     if((encCtx->type != NULL) && xmlStrEqual(encCtx->type, xmlSecTypeEncElement)) {
         /* check if we need to return the replaced node */
-        if((encCtx->flags & XMLSEC_ENC_RETURN_REPLACED_NODE) != 0) {
+        if((encCtx->flags & XMLSEC_ENC_FLAGS_RETURN_REPLACED_NODE) != 0) {
             ret = xmlSecReplaceNodeAndReturn(node, tmpl, &(encCtx->replacedNodeList));
             if(ret < 0) {
-                xmlSecInternalError("xmlSecReplaceNodeAndReturn",
-                                    xmlSecNodeGetName(node));
+                xmlSecInternalError("xmlSecReplaceNodeAndReturn", xmlSecNodeGetName(node));
                 return(-1);
             }
         } else {
             ret = xmlSecReplaceNode(node, tmpl);
             if(ret < 0) {
-                xmlSecInternalError("xmlSecReplaceNode",
-                                    xmlSecNodeGetName(node));
+                xmlSecInternalError("xmlSecReplaceNode", xmlSecNodeGetName(node));
                 return(-1);
             }
         }
         encCtx->resultReplaced = 1;
     } else if((encCtx->type != NULL) && xmlStrEqual(encCtx->type, xmlSecTypeEncContent)) {
         /* check if we need to return the replaced node */
-        if((encCtx->flags & XMLSEC_ENC_RETURN_REPLACED_NODE) != 0) {
+        if((encCtx->flags & XMLSEC_ENC_FLAGS_RETURN_REPLACED_NODE) != 0) {
             ret = xmlSecReplaceContentAndReturn(node, tmpl, &(encCtx->replacedNodeList));
             if(ret < 0) {
-                xmlSecInternalError("xmlSecReplaceContentAndReturn",
-                                    xmlSecNodeGetName(node));
+                xmlSecInternalError("xmlSecReplaceContentAndReturn", xmlSecNodeGetName(node));
                 return(-1);
             }
         } else {
             ret = xmlSecReplaceContent(node, tmpl);
             if(ret < 0) {
-                xmlSecInternalError("xmlSecReplaceContent",
-                                    xmlSecNodeGetName(node));
+                xmlSecInternalError("xmlSecReplaceContent", xmlSecNodeGetName(node));
                 return(-1);
             }
         }
@@ -451,25 +456,30 @@ xmlSecEncCtxXmlEncrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr tmpl, xmlNodePtr node)
  * @return 0 on success or a negative value if an error occurs.
  */
 int
-xmlSecEncCtxUriEncrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr tmpl, const xmlChar *uri) {
+xmlSecEncCtxUriEncrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr tmpl, const xmlChar* uri) {
+    xmlSecTransformUriType saved;
     int ret;
 
     xmlSecAssert2(encCtx != NULL, -1);
     xmlSecAssert2(encCtx->result == NULL, -1);
     xmlSecAssert2(tmpl != NULL, -1);
+    xmlSecAssert2(tmpl->doc != NULL, -1);
     xmlSecAssert2(uri != NULL, -1);
 
-    /* initialize context and add ID atributes to the list of known ids */
+    /* initialize context and add ID attributes to the list of known ids */
     encCtx->operation = xmlSecTransformOperationEncrypt;
     xmlSecAddIDs(tmpl->doc, tmpl, xmlSecEncIds);
 
-    /* we need to add input uri transform first */
+    /* we need to add input uri transform first, make sure to enable local and remote URIs */
+    saved = encCtx->transformCtx.enabledUris;
+    encCtx->transformCtx.enabledUris |= xmlSecTransformUriTypeLocal | xmlSecTransformUriTypeRemote;
     ret = xmlSecTransformCtxSetUri(&(encCtx->transformCtx), uri, tmpl);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecTransformCtxSetUri", NULL,
-                             "uri=%s", xmlSecErrorsSafeString(uri));
+        xmlSecInternalError2("xmlSecTransformCtxSetUri", NULL, "uri=%s", xmlSecErrorsSafeString(uri));
+        encCtx->transformCtx.enabledUris = saved;
         return(-1);
     }
+    encCtx->transformCtx.enabledUris = saved;
 
     /* read the template and set encryption method, key, etc. */
     ret = xmlSecEncCtxEncDataNodeRead(encCtx, tmpl);
@@ -506,7 +516,10 @@ xmlSecEncCtxUriEncrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr tmpl, const xmlChar *u
  */
 int
 xmlSecEncCtxDecrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
+    static const xmlSecByte empty[] = {0};
     xmlSecBufferPtr buffer;
+    const xmlSecByte * bufferData;
+    xmlSecSize bufferSize;
     int ret;
 
     xmlSecAssert2(encCtx != NULL, -1);
@@ -519,23 +532,33 @@ xmlSecEncCtxDecrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
         return(-1);
     }
 
-    /* replace original node if requested */
+    /* Note: xmlSecBufferGetData() returns NULL for an empty buffer and the
+     * xmlSecReplaceNodeBuffer*() helpers reject a NULL buffer via an assert */
+    bufferData = xmlSecBufferGetData(buffer);
+    bufferSize = xmlSecBufferGetSize(buffer);
+    if(bufferData == NULL) {
+        bufferData = empty;
+        bufferSize = 0;
+    }
+
+    /* replace original node if requested.
+     * Note: a NULL type (no Type attribute) is intentionally left unreplaced so the
+     * caller can treat the decrypted result as a raw buffer (e.g. binary data); the
+     * 'resultReplaced' flag is the mechanism by which callers detect this. */
     if((encCtx->type != NULL) && xmlStrEqual(encCtx->type, xmlSecTypeEncElement)) {
         /* check if we need to return the replaced node */
-        if((encCtx->flags & XMLSEC_ENC_RETURN_REPLACED_NODE) != 0) {
-                ret = xmlSecReplaceNodeBufferAndReturn(node, xmlSecBufferGetData(buffer),  xmlSecBufferGetSize(buffer), &(encCtx->replacedNodeList));
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecReplaceNodeBufferAndReturn",
-                                        xmlSecNodeGetName(node));
-                    return(-1);
-                }
+        if((encCtx->flags & XMLSEC_ENC_FLAGS_RETURN_REPLACED_NODE) != 0) {
+            ret = xmlSecReplaceNodeBufferAndReturn(node, bufferData, bufferSize, &(encCtx->replacedNodeList));
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecReplaceNodeBufferAndReturn", xmlSecNodeGetName(node));
+                return(-1);
+            }
         } else {
-                ret = xmlSecReplaceNodeBuffer(node, xmlSecBufferGetData(buffer),  xmlSecBufferGetSize(buffer));
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecReplaceNodeBuffer",
-                                        xmlSecNodeGetName(node));
-                    return(-1);
-                }
+            ret = xmlSecReplaceNodeBuffer(node, bufferData, bufferSize);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecReplaceNodeBuffer", xmlSecNodeGetName(node));
+                return(-1);
+            }
         }
 
         encCtx->resultReplaced = 1;
@@ -543,20 +566,18 @@ xmlSecEncCtxDecrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
         /* replace the node with the buffer */
 
         /* check if we need to return the replaced node */
-        if((encCtx->flags & XMLSEC_ENC_RETURN_REPLACED_NODE) != 0) {
-                ret = xmlSecReplaceNodeBufferAndReturn(node, xmlSecBufferGetData(buffer), xmlSecBufferGetSize(buffer), &(encCtx->replacedNodeList));
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecReplaceNodeBufferAndReturn",
-                                        xmlSecNodeGetName(node));
-                    return(-1);
-                }
+        if((encCtx->flags & XMLSEC_ENC_FLAGS_RETURN_REPLACED_NODE) != 0) {
+            ret = xmlSecReplaceNodeBufferAndReturn(node, bufferData, bufferSize, &(encCtx->replacedNodeList));
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecReplaceNodeBufferAndReturn", xmlSecNodeGetName(node));
+                return(-1);
+            }
         } else {
-            ret = xmlSecReplaceNodeBuffer(node, xmlSecBufferGetData(buffer), xmlSecBufferGetSize(buffer));
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecReplaceNodeBuffer",
-                                        xmlSecNodeGetName(node));
-                    return(-1);
-                }
+            ret = xmlSecReplaceNodeBuffer(node, bufferData, bufferSize);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecReplaceNodeBuffer", xmlSecNodeGetName(node));
+                return(-1);
+            }
         }
         encCtx->resultReplaced = 1;
     }
@@ -568,7 +589,7 @@ xmlSecEncCtxDecrypt(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
  * @brief Decrypts @p node data to the result.
  * @param encCtx the pointer to encryption processing context.
  * @param node the pointer to &lt;enc:EncryptedData/&gt; node.
- * @return a buffer with key on success or NULL if an error occurs.
+ * @return a buffer with the decrypted data on success or NULL if an error occurs.
  */
 xmlSecBufferPtr
 xmlSecEncCtxDecryptToBuffer(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
@@ -580,7 +601,7 @@ xmlSecEncCtxDecryptToBuffer(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
     xmlSecAssert2(encCtx->result == NULL, NULL);
     xmlSecAssert2(node != NULL, NULL);
 
-    /* initialize context and add ID atributes to the list of known ids */
+    /* initialize context and add ID attributes to the list of known ids */
     encCtx->operation = xmlSecTransformOperationDecrypt;
     xmlSecAddIDs(node->doc, node, xmlSecEncIds);
 
@@ -611,7 +632,7 @@ xmlSecEncCtxDecryptToBuffer(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
         }
     }
 
-    /* success  */
+    /* success */
     res = encCtx->result = encCtx->transformCtx.result;
     xmlSecAssert2(encCtx->result != NULL, NULL);
 
@@ -631,14 +652,18 @@ xmlSecEncCtxEncDataNodeRead(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
     xmlSecAssert2((encCtx->operation == xmlSecTransformOperationEncrypt) || (encCtx->operation == xmlSecTransformOperationDecrypt), -1);
     xmlSecAssert2(node != NULL, -1);
 
+    /* track the EncryptedData/EncryptedKey node being processed */
+    xmlSecAssert2(encCtx->encDataNode == NULL, -1);
+    encCtx->encDataNode = node;
+
     switch(encCtx->mode) {
-        case xmlEncCtxModeEncryptedData:
+        case xmlSecEncCtxModeEncryptedData:
             if(!xmlSecCheckNodeName(node, xmlSecNodeEncryptedData, xmlSecEncNs)) {
                 xmlSecInvalidNodeError(node, xmlSecNodeEncryptedData, NULL);
                 return(-1);
             }
             break;
-        case xmlEncCtxModeEncryptedKey:
+        case xmlSecEncCtxModeEncryptedKey:
             if(!xmlSecCheckNodeName(node, xmlSecNodeEncryptedKey, xmlSecEncNs)) {
                 xmlSecInvalidNodeError(node, xmlSecNodeEncryptedKey, NULL);
                 return(-1);
@@ -658,7 +683,7 @@ xmlSecEncCtxEncDataNodeRead(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
     encCtx->type = xmlGetProp(node, xmlSecAttrType);
     encCtx->mimeType = xmlGetProp(node, xmlSecAttrMimeType);
     encCtx->encoding = xmlGetProp(node, xmlSecAttrEncoding);
-    if(encCtx->mode == xmlEncCtxModeEncryptedKey) {
+    if(encCtx->mode == xmlSecEncCtxModeEncryptedKey) {
         encCtx->recipient = xmlGetProp(node, xmlSecAttrRecipient);
         /* todo: check recipient? */
     }
@@ -697,7 +722,7 @@ xmlSecEncCtxEncDataNodeRead(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
     }
 
     /* there are more possible nodes for the <EncryptedKey> node */
-    if(encCtx->mode == xmlEncCtxModeEncryptedKey) {
+    if(encCtx->mode == xmlSecEncCtxModeEncryptedKey) {
         /* next is optional ReferenceList node (we simply ignore it) */
         if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeReferenceList, xmlSecEncNs))) {
             cur = xmlSecGetNextElementNode(cur->next);
@@ -715,9 +740,9 @@ xmlSecEncCtxEncDataNodeRead(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
         }
     }
 
-    /* if there is something left than it's an error */
+    /* if there is something left, then it's an error */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
@@ -755,11 +780,8 @@ xmlSecEncCtxEncDataNodeRead(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
         return(-1);
     }
 
-    /* TODO: KeyInfo node != NULL and encKey != NULL */
-    if((encCtx->encKey == NULL) && (encCtx->keyInfoReadCtx.keysMngr != NULL)
-                        && (encCtx->keyInfoReadCtx.keysMngr->getKey != NULL)) {
-        encCtx->encKey = (encCtx->keyInfoReadCtx.keysMngr->getKey)(encCtx->keyInfoNode,
-                                                             &(encCtx->keyInfoReadCtx));
+    if((encCtx->encKey == NULL) && (encCtx->keyInfoReadCtx.keysMngr != NULL) && (encCtx->keyInfoReadCtx.keysMngr->getKey != NULL)) {
+        encCtx->encKey = (encCtx->keyInfoReadCtx.keysMngr->getKey)(encCtx->keyInfoNode, &(encCtx->keyInfoReadCtx));
     }
 
     /* check that we have exactly what we want */
@@ -816,16 +838,31 @@ xmlSecEncCtxEncDataNodeWrite(xmlSecEncCtxPtr encCtx) {
 
     /* write encrypted data to xml (if requested) */
     if(encCtx->cipherValueNode != NULL) {
-        xmlSecByte* inBuf;
+        static const xmlSecByte empty[] = {0};
+        const xmlSecByte* inBuf;
         xmlSecSize inSize;
         int inLen;
 
         inBuf = xmlSecBufferGetData(encCtx->result);
         inSize = xmlSecBufferGetSize(encCtx->result);
-        xmlSecAssert2(inBuf != NULL, -1);
+        /* Note: xmlSecBufferGetData() returns NULL for an empty buffer, which is
+         * a valid result for unpadded ciphers when encrypting zero bytes of data;
+         * in that case write an empty <enc:CipherValue/> */
+        if(inBuf == NULL) {
+            inBuf = empty;
+            inSize = 0;
+        }
         XMLSEC_SAFE_CAST_SIZE_TO_INT(inSize, inLen, return(-1), NULL);
 
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContentLen(encCtx->cipherValueNode, inBuf, inLen) < 0) {
+            xmlSecXmlError("xmlNodeSetContentLen", encCtx->cipherValueNode);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContentLen() returns void and cannot report errors */
         xmlNodeSetContentLen(encCtx->cipherValueNode, inBuf, inLen);
+#endif /* LIBXML_VERSION >= 21300 */
         encCtx->resultReplaced = 1;
     }
 
@@ -851,7 +888,7 @@ xmlSecEncCtxCipherDataNodeRead(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
 
     cur = xmlSecGetNextElementNode(node->children);
 
-    /* we either have CipherValue or CipherReference node  */
+    /* we either have CipherValue or CipherReference node */
     xmlSecAssert2(encCtx->cipherValueNode == NULL, -1);
     if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeCipherValue, xmlSecEncNs))) {
         /* don't need data from CipherData node when we are encrypting */
@@ -878,10 +915,15 @@ xmlSecEncCtxCipherDataNodeRead(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
             }
         }
         cur = xmlSecGetNextElementNode(cur->next);
+    } else if(cur == NULL) {
+        /* the XML-Enc schema requires CipherData to contain either a CipherValue
+         * or a CipherReference child; an empty CipherData is invalid */
+        xmlSecInvalidDataError("CipherData node must contain either a CipherValue or a CipherReference node", NULL);
+        return(-1);
     }
 
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
     return(0);
@@ -914,16 +956,15 @@ xmlSecEncCtxCipherReferenceNodeRead(xmlSecEncCtxPtr encCtx, xmlNodePtr node) {
         ret = xmlSecTransformCtxNodesListRead(&(encCtx->transformCtx), cur,
                                     xmlSecTransformUsageDSigTransform);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformCtxNodesListRead",
-                                xmlSecNodeGetName(encCtx->encMethodNode));
+            xmlSecInternalError("xmlSecTransformCtxNodesListRead", xmlSecNodeGetName(cur));
             return(-1);
         }
         cur = xmlSecGetNextElementNode(cur->next);
     }
 
-    /* if there is something left than it's an error */
+    /* if there is something left, then it's an error */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
     return(0);
@@ -950,14 +991,14 @@ xmlSecEncCtxDebugDump(xmlSecEncCtxPtr encCtx, FILE* output) {
     xmlSecAssert(output != NULL);
 
     switch(encCtx->mode) {
-        case xmlEncCtxModeEncryptedData:
+        case xmlSecEncCtxModeEncryptedData:
             if(encCtx->operation == xmlSecTransformOperationEncrypt) {
                 fprintf(output, "= DATA ENCRYPTION CONTEXT\n");
             } else {
                 fprintf(output, "= DATA DECRYPTION CONTEXT\n");
             }
             break;
-        case xmlEncCtxModeEncryptedKey:
+        case xmlSecEncCtxModeEncryptedKey:
             if(encCtx->operation == xmlSecTransformOperationEncrypt) {
                 fprintf(output, "= KEY ENCRYPTION CONTEXT\n");
             } else {
@@ -969,7 +1010,6 @@ xmlSecEncCtxDebugDump(xmlSecEncCtxPtr encCtx, FILE* output) {
 
     fprintf(output, "== Status: %s\n",
             (encCtx->resultReplaced) ? "replaced" : "not-replaced" );
-
 
     fprintf(output, "== flags: 0x%08x\n", encCtx->flags);
     fprintf(output, "== flags2: 0x%08x\n", encCtx->flags2);
@@ -1034,14 +1074,14 @@ xmlSecEncCtxDebugXmlDump(xmlSecEncCtxPtr encCtx, FILE* output) {
     xmlSecAssert(output != NULL);
 
     switch(encCtx->mode) {
-        case xmlEncCtxModeEncryptedData:
+        case xmlSecEncCtxModeEncryptedData:
             if(encCtx->operation == xmlSecTransformOperationEncrypt) {
                 fprintf(output, "<DataEncryptionContext");
             } else {
                 fprintf(output, "<DataDecryptionContext");
             }
             break;
-        case xmlEncCtxModeEncryptedKey:
+        case xmlSecEncCtxModeEncryptedKey:
             if(encCtx->operation == xmlSecTransformOperationEncrypt) {
                 fprintf(output, "<KeyEncryptionContext");
             } else {
@@ -1114,14 +1154,14 @@ xmlSecEncCtxDebugXmlDump(xmlSecEncCtxPtr encCtx, FILE* output) {
     }
 
     switch(encCtx->mode) {
-        case xmlEncCtxModeEncryptedData:
+        case xmlSecEncCtxModeEncryptedData:
             if(encCtx->operation == xmlSecTransformOperationEncrypt) {
                 fprintf(output, "</DataEncryptionContext>\n");
             } else {
                 fprintf(output, "</DataDecryptionContext>\n");
             }
             break;
-        case xmlEncCtxModeEncryptedKey:
+        case xmlSecEncCtxModeEncryptedKey:
             if(encCtx->operation == xmlSecTransformOperationEncrypt) {
                 fprintf(output, "</KeyEncryptionContext>\n");
             } else {
@@ -1180,6 +1220,20 @@ xmlSecEncCtxGenerateKey(xmlSecEncCtxPtr encCtx, xmlSecKeyDataId keyId, xmlSecKey
     return(key);
 }
 
+static xmlSecTransformOperation
+xmlSecEncCtxMapOperation(xmlSecTransformOperation operation) {
+    switch(operation) {
+        case xmlSecTransformOperationSign:
+        case xmlSecTransformOperationEncrypt:
+            return(xmlSecTransformOperationEncrypt);
+        case xmlSecTransformOperationVerify:
+        case xmlSecTransformOperationDecrypt:
+            return(xmlSecTransformOperationDecrypt);
+        default:
+            return(xmlSecTransformOperationNone);
+    }
+}
+
 /**
  * @brief Generates (derives) a key from the DerivedKey node.
  * @details Generates (derives) key from @p node (https://www.w3.org/TR/xmlenc-core1/#sec-DerivedKey):
@@ -1226,8 +1280,12 @@ xmlSecEncCtxDerivedKeyGenerate(xmlSecEncCtxPtr encCtx, xmlSecKeyDataId keyId, xm
     xmlSecAssert2(node != NULL, NULL);
     xmlSecAssert2(keyInfoCtx != NULL, NULL);
 
-    /* initialize context and add ID atributes to the list of known ids */
-    encCtx->operation = keyInfoCtx->operation;
+    /* initialize context and add ID attributes to the list of known ids */
+    encCtx->operation = xmlSecEncCtxMapOperation(keyInfoCtx->operation);
+    if(encCtx->operation == xmlSecTransformOperationNone) {
+        xmlSecInternalError2("invalid operation", NULL, "operation=%u", keyInfoCtx->operation);
+        goto done;
+    }
     xmlSecAddIDs(node->doc, node, xmlSecEncIds);
 
     /* first read the children */
@@ -1280,7 +1338,7 @@ xmlSecEncCtxDerivedKeyGenerate(xmlSecEncCtxPtr encCtx, xmlSecKeyDataId keyId, xm
         cur = xmlSecGetNextElementNode(cur->next);
     }
 
-    /* forth node is optional MasterKeyName */
+    /* fourth node is optional MasterKeyName */
     if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeMasterKeyName, xmlSecEnc11Ns))) {
         masterKeyName = xmlSecGetNodeContentAndTrim(cur);
         if(masterKeyName == NULL) {
@@ -1291,9 +1349,9 @@ xmlSecEncCtxDerivedKeyGenerate(xmlSecEncCtxPtr encCtx, xmlSecKeyDataId keyId, xm
         cur = xmlSecGetNextElementNode(cur->next);
     }
 
-    /* if there is something left than it's an error */
+    /* if there is something left, then it's an error */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         goto done;
     }
 
@@ -1318,7 +1376,7 @@ xmlSecEncCtxDerivedKeyGenerate(xmlSecEncCtxPtr encCtx, xmlSecKeyDataId keyId, xm
         goto done;
     }
 
-    /* let's get the derive key! */
+    /* let's get the derived key! */
     key = xmlSecEncCtxGenerateKey(encCtx, keyId, keyInfoCtx);
     if(key == NULL) {
         xmlSecInternalError("xmlSecEncCtxGenerateKey", NULL);
@@ -1370,8 +1428,12 @@ xmlSecEncCtxAgreementMethodGenerate(xmlSecEncCtxPtr encCtx, xmlSecKeyDataId keyI
     xmlSecAssert2(node != NULL, NULL);
     xmlSecAssert2(keyInfoCtx != NULL, NULL);
 
-    /* initialize context and add ID atributes to the list of known ids */
-    encCtx->operation = keyInfoCtx->operation;
+    /* initialize context and add ID attributes to the list of known ids */
+    encCtx->operation = xmlSecEncCtxMapOperation(keyInfoCtx->operation);
+    if(encCtx->operation == xmlSecTransformOperationNone) {
+        xmlSecInternalError2("invalid operation", NULL, "operation=%u", keyInfoCtx->operation);
+        return(NULL);
+    }
     xmlSecAddIDs(node->doc, node, xmlSecEncIds);
 
     /* the AgreementMethod node is the transform node itself */
@@ -1418,8 +1480,12 @@ xmlSecEncCtxAgreementMethodXmlWrite(xmlSecEncCtxPtr encCtx, xmlNodePtr node, xml
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
 
-    /* initialize context and add ID atributes to the list of known ids */
-    encCtx->operation = keyInfoCtx->operation;
+    /* initialize context and add ID attributes to the list of known ids */
+    encCtx->operation = xmlSecEncCtxMapOperation(keyInfoCtx->operation);
+    if(encCtx->operation == xmlSecTransformOperationNone) {
+        xmlSecInternalError2("invalid operation", NULL, "operation=%u", keyInfoCtx->operation);
+        return(-1);
+    }
     xmlSecAddIDs(node->doc, node, xmlSecEncIds);
 
     /* the AgreementMethod node is the transform node itself */
@@ -1429,6 +1495,7 @@ xmlSecEncCtxAgreementMethodXmlWrite(xmlSecEncCtxPtr encCtx, xmlNodePtr node, xml
         xmlSecInternalError("xmlSecTransformCtxNodeRead", xmlSecNodeGetName(node));
         return(-1);
     }
+    encCtx->encMethod->operation = encCtx->operation;
 
     /* write */
     if(encCtx->encMethod->id->writeNode != NULL) {
@@ -1464,19 +1531,12 @@ xmlSecEncCtxEncapsulationMechanismGenerate(xmlSecEncCtxPtr encCtx, xmlSecKeyData
     xmlSecAssert2(keyInfoCtx != NULL, NULL);
 
     /* initialize context and add ID attributes to the list of known ids */
-    switch(keyInfoCtx->operation) {
-        case xmlSecTransformOperationSign:
-        case xmlSecTransformOperationEncrypt:
-            encCtx->operation = xmlSecTransformOperationEncrypt;
-            break;
-        case xmlSecTransformOperationVerify:
-        case xmlSecTransformOperationDecrypt:
-            encCtx->operation = xmlSecTransformOperationDecrypt;
-            break;
-        default:
-            xmlSecInternalError2("invalid operation", NULL, "operation=%u", keyInfoCtx->operation);
-            return(NULL);
+    encCtx->operation = xmlSecEncCtxMapOperation(keyInfoCtx->operation);
+    if(encCtx->operation == xmlSecTransformOperationNone) {
+        xmlSecInternalError2("invalid operation", NULL, "operation=%u", keyInfoCtx->operation);
+        return(NULL);
     }
+    xmlSecAddIDs(node->doc, node, xmlSecEncIds);
 
     /* the EncapsulationMechanism node is the transform node itself */
     encCtx->transformCtx.parentKeyInfoCtx = keyInfoCtx;
@@ -1525,7 +1585,11 @@ xmlSecEncCtxEncapsulationMechanismXmlWrite(xmlSecEncCtxPtr encCtx, xmlNodePtr no
     xmlSecAssert2(keyInfoCtx != NULL, -1);
 
     /* initialize context and add ID attributes to the list of known ids */
-    encCtx->operation = keyInfoCtx->operation;
+    encCtx->operation = xmlSecEncCtxMapOperation(keyInfoCtx->operation);
+    if(encCtx->operation == xmlSecTransformOperationNone) {
+        xmlSecInternalError2("invalid operation", NULL, "operation=%u", keyInfoCtx->operation);
+        return(-1);
+    }
     xmlSecAddIDs(node->doc, node, xmlSecEncIds);
 
     /* the EncapsulationMechanism node is the transform node itself */
@@ -1535,6 +1599,7 @@ xmlSecEncCtxEncapsulationMechanismXmlWrite(xmlSecEncCtxPtr encCtx, xmlNodePtr no
         xmlSecInternalError("xmlSecTransformCtxNodeRead", xmlSecNodeGetName(node));
         return(-1);
     }
+    encCtx->encMethod->operation = encCtx->operation;
 
     /* write */
     if(encCtx->encMethod->id->writeNode != NULL) {
@@ -1564,4 +1629,10 @@ xmlSecEncCtxGetFailureReasonString(xmlSecEncFailureReason failureReason) {
         return "UNKNOWN";
     }
 }
+
+#else /* XMLSEC_NO_XMLENC */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
+
 #endif /* XMLSEC_NO_XMLENC */

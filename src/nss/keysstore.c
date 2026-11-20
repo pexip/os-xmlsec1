@@ -10,16 +10,13 @@
  * @addtogroup xmlsec_nss_keysstore
  * @brief Keys store implementation for NSS.
  * @details Nss keys store that uses Simple Keys Store under the hood.
- * Uses the NSS DB as a backing store for the finding keys, but the NSS DB is
- * not written to by the keys store. So, if store->findkey is done and the key is
+ * Uses the NSS DB as a backing store for finding keys, but the NSS DB is
+ * not written to by the keys store. So, if store->findKey is done and the key is
  * not found in the simple keys store, the NSS DB is looked up. If store is called
  * to adopt a key, that key is not written to the NSS DB. Thus, the NSS DB can be
  * used to pre-load keys and becomes an alternate source of keys for xmlsec
  */
 #include "globals.h"
-
-#include <stdlib.h>
-#include <string.h>
 
 #include <nss.h>
 #include <cert.h>
@@ -27,8 +24,6 @@
 #include <keyhi.h>
 
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/buffer.h>
-#include <xmlsec/base64.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/keysmngr.h>
 #include <xmlsec/private.h>
@@ -45,7 +40,7 @@
  *
  * Nss Keys Store. Uses Simple Keys Store under the hood
  *
- * xmlSecKeyStore +  xmlSecKeyStorePtr(Simple Keys Store ptr)
+ * xmlSecKeyStore + xmlSecKeyStorePtr(Simple Keys Store ptr)
  *
   *****************************************************************************/
 XMLSEC_KEY_STORE_DECLARE(NssKeysStore, xmlSecKeyStorePtr)
@@ -148,7 +143,7 @@ xmlSecNssKeysStoreInitialize(xmlSecKeyStorePtr store) {
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecNssKeysStoreId), -1);
 
     ss = xmlSecNssKeysStoreGetCtx(store);
-    xmlSecAssert2(((ss == NULL) || (*ss == NULL)), -1);
+    xmlSecAssert2(((ss != NULL) && (*ss == NULL)), -1);
 
     *ss = xmlSecKeyStoreCreate(xmlSecSimpleKeysStoreId);
     if(*ss == NULL) {
@@ -167,9 +162,14 @@ xmlSecNssKeysStoreFinalize(xmlSecKeyStorePtr store) {
     xmlSecAssert(xmlSecKeyStoreCheckId(store, xmlSecNssKeysStoreId));
 
     ss = xmlSecNssKeysStoreGetCtx(store);
-    xmlSecAssert((ss != NULL) && (*ss != NULL));
+    xmlSecAssert(ss != NULL);
 
-    xmlSecKeyStoreDestroy(*ss);
+    /* (*ss) may be NULL if Initialize failed (e.g. OOM in xmlSecKeyStoreCreate);
+     * xmlSecKeyStoreCreate still calls finalize in that case, so guard against it. */
+    if((*ss) != NULL) {
+        xmlSecKeyStoreDestroy(*ss);
+        (*ss) = NULL;
+    }
 }
 
 static xmlSecKeyPtr
@@ -178,11 +178,13 @@ xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
     xmlSecKeyPtr key = NULL;
     xmlSecKeyPtr retval = NULL;
     xmlSecKeyReqPtr keyReq = NULL;
+    CERTCertDBHandle *certDb = NULL;
     CERTCertificate *cert = NULL;
     SECKEYPublicKey *pubkey = NULL;
     SECKEYPrivateKey *privkey = NULL;
     xmlSecKeyDataPtr data = NULL;
     xmlSecKeyDataPtr x509Data = NULL;
+    int match;
     int ret;
 
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecNssKeysStoreId), NULL);
@@ -197,7 +199,7 @@ xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
     }
 
     /* Try to find the key in the NSS DB, and construct an xmlSecKey.
-     * we must have a name to lookup keys in NSS DB.
+     * we must have a name to look up keys in the NSS DB.
      */
     if (name == NULL) {
         goto done;
@@ -210,7 +212,13 @@ xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
      */
     keyReq = &(keyInfoCtx->keyReq);
     if (keyReq->keyType & (xmlSecKeyDataTypePublic | xmlSecKeyDataTypePrivate)) {
-        cert = CERT_FindCertByNickname (CERT_GetDefaultCertDB(), (char *)name);
+        certDb = CERT_GetDefaultCertDB();
+        if (certDb == NULL) {
+            xmlSecNssError("CERT_GetDefaultCertDB", NULL);
+            goto done;
+        }
+
+        cert = CERT_FindCertByNickname(certDb, (const char *)name);
         if (cert == NULL) {
             goto done;
         }
@@ -226,8 +234,12 @@ xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
         if (keyReq->keyType & xmlSecKeyDataTypePrivate) {
             privkey = PK11_FindKeyByAnyCert(cert, NULL);
             if (privkey == NULL) {
-                xmlSecNssError("PK11_FindKeyByAnyCert", NULL);
-                goto done;
+                /* no private key found; if a public key was requested and
+                 * extracted, fall back to a public-only key instead of failing */
+                if(((keyReq->keyType & xmlSecKeyDataTypePublic) == 0) || (pubkey == NULL)) {
+                    xmlSecNssError("PK11_FindKeyByAnyCert", NULL);
+                    goto done;
+                }
             }
         }
 
@@ -258,6 +270,13 @@ xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
             goto done;
         }
         cert = NULL; /* owned by x509 data */
+
+        ret = xmlSecKeyAdoptData(key, x509Data);
+        if (ret < 0) {
+            xmlSecInternalError("xmlSecKeyAdoptData", NULL);
+            goto done;
+        }
+        x509Data = NULL;
 #endif /* XMLSEC_NO_X509 */
 
         ret = xmlSecKeySetValue(key, data);
@@ -267,12 +286,25 @@ xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
         }
         data = NULL;
 
-        ret = xmlSecKeyAdoptData(key, x509Data);
+        ret = xmlSecKeySetName(key, name);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecKeyAdoptData", NULL);
+            xmlSecInternalError("xmlSecKeySetName", xmlSecKeyStoreGetName(store));
             goto done;
         }
-        x509Data = NULL;
+
+        /* the key built from the NSS DB might not satisfy the request
+         * (e.g. a different key data klass or a public-only key when a
+         * private one was required); filter it out the same way the
+         * simple keys store does, so callers do not have to discard it */
+        match = xmlSecKeyMatch(key, name, keyReq);
+        if(match < 0) {
+            xmlSecInternalError("xmlSecKeyMatch", xmlSecKeyStoreGetName(store));
+            goto done;
+        }
+        if(match != 1) {
+            /* the key does not match the request: discard it */
+            goto done;
+        }
 
         retval = key;
         key = NULL;
@@ -309,6 +341,7 @@ xmlSecNssKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store, xmlSecKeyX509Data
     xmlSecKeyStorePtr* simplekeystore;
     xmlSecPtrListPtr keysList;
     xmlSecKeyPtr key, res;
+    CERTCertDBHandle *certDb;
 
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecNssKeysStoreId), NULL);
     xmlSecAssert2(x509Data != NULL, NULL);
@@ -319,20 +352,26 @@ xmlSecNssKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store, xmlSecKeyX509Data
 
     keysList = xmlSecSimpleKeysStoreGetKeys(*simplekeystore);
     if(keysList == NULL) {
-        xmlSecInternalError("xmlSecSimpleKeysStoreGetKeys", NULL);
+        xmlSecInternalError("xmlSecSimpleKeysStoreGetKeys", xmlSecKeyStoreGetName(store));
         return(NULL);
     }
 
-    key = xmlSecNssX509FindKeyByValue(keysList, x509Data);
+    certDb = CERT_GetDefaultCertDB();
+    if(certDb == NULL) {
+        xmlSecNssError("CERT_GetDefaultCertDB", NULL);
+        return(NULL);
+    }
+
+    key = xmlSecNssX509FindKeyByValue(certDb, keysList, x509Data);
     if(key == NULL) {
         /* not found */
         return(NULL);
     }
 
-    /* since not all key stores can return key owned by someone else, we need to duplicate the key */
+    /* since not all key stores can return a key owned by someone else, we need to duplicate the key */
     res = xmlSecKeyDuplicate(key);
     if(res == NULL) {
-        xmlSecInternalError("xmlSecKeyDuplicate", NULL);
+        xmlSecInternalError("xmlSecKeyDuplicate", xmlSecKeyStoreGetName(store));
         return(NULL);
     }
 

@@ -11,16 +11,13 @@
  */
 #include "globals.h"
 
-#include <stdlib.h>
 #include <stdio.h>
 #include <stdarg.h>
-#include <time.h>
 #include <string.h>
 
 #include <libxml/tree.h>
 
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/xmltree.h>
 #include <xmlsec/private.h>
 #include <xmlsec/errors.h>
 
@@ -36,7 +33,7 @@ struct _xmlSecErrorDescription {
     const char*         errorMsg;
 };
 
-static const xmlSecErrorDescription xmlSecErrorsTable[XMLSEC_ERRORS_MAX_NUMBER + 1] = {
+static const xmlSecErrorDescription xmlSecErrorsTable[] = {
   { XMLSEC_ERRORS_R_XMLSEC_FAILED,              "xmlsec library function failed" },
   { XMLSEC_ERRORS_R_MALLOC_FAILED,              "malloc function failed" },
   { XMLSEC_ERRORS_R_STRDUP_FAILED,              "strdup function failed" },
@@ -62,7 +59,7 @@ static const xmlSecErrorDescription xmlSecErrorsTable[XMLSEC_ERRORS_MAX_NUMBER +
   { XMLSEC_ERRORS_R_MISSING_NODE_ATTRIBUTE,     "missing node attribute" },
   { XMLSEC_ERRORS_R_NODE_ALREADY_PRESENT,       "node already present" },
   { XMLSEC_ERRORS_R_UNEXPECTED_NODE,            "unexpected node" },
-  { XMLSEC_ERRORS_R_NODE_NOT_FOUND,             "node node found" },
+  { XMLSEC_ERRORS_R_NODE_NOT_FOUND,             "node not found" },
   { XMLSEC_ERRORS_R_INVALID_TRANSFORM,          "invalid transform" },
   { XMLSEC_ERRORS_R_INVALID_TRANSFORM_KEY,      "invalid transform key" },
   { XMLSEC_ERRORS_R_INVALID_URI_TYPE,           "invalid URI type" },
@@ -71,12 +68,13 @@ static const xmlSecErrorDescription xmlSecErrorsTable[XMLSEC_ERRORS_MAX_NUMBER +
   { XMLSEC_ERRORS_R_INVALID_ALGORITHM,          "invalid or unsupported algorithm" },
   { XMLSEC_ERRORS_R_INVALID_KEY_DATA,           "invalid key data" },
   { XMLSEC_ERRORS_R_KEY_DATA_NOT_FOUND,         "key data is not found" },
-  { XMLSEC_ERRORS_R_KEY_DATA_ALREADY_EXIST,     "key data already exist" },
+   { XMLSEC_ERRORS_R_KEY_DATA_ALREADY_EXIST,     "key data already exists" },
   { XMLSEC_ERRORS_R_INVALID_KEY_DATA_SIZE,      "invalid key data size" },
   { XMLSEC_ERRORS_R_KEY_NOT_FOUND,              "key is not found" },
   { XMLSEC_ERRORS_R_KEYDATA_DISABLED,           "key data is disabled" },
   { XMLSEC_ERRORS_R_MAX_RETRIEVALS_LEVEL,       "maximum key retrieval level" },
-  { XMLSEC_ERRORS_R_MAX_RETRIEVAL_TYPE_MISMATCH,"key retrieval type mismatch" },
+  { XMLSEC_ERRORS_R_RETRIEVAL_TYPE_MISMATCH,    "key retrieval type mismatch" },
+  { XMLSEC_ERRORS_R_MAX_KEYINFOREFERENCE_LEVEL, "maximum KeyInfoReference level" },
   { XMLSEC_ERRORS_R_MAX_ENCKEY_LEVEL,           "maximum encrypted key level" },
   { XMLSEC_ERRORS_R_CERT_VERIFY_FAILED,         "certificate verification failed" },
   { XMLSEC_ERRORS_R_CERT_NOT_FOUND,             "certificate is not found" },
@@ -90,12 +88,17 @@ static const xmlSecErrorDescription xmlSecErrorsTable[XMLSEC_ERRORS_MAX_NUMBER +
   { XMLSEC_ERRORS_R_DSIG_NO_REFERENCES,         "Reference nodes are not found" },
   { XMLSEC_ERRORS_R_DSIG_INVALID_REFERENCE,     "Reference verification failed" },
   { XMLSEC_ERRORS_R_ASSERTION,                  "assertion" },
-  { 0,                                          NULL}
+  { XMLSEC_ERRORS_R_CAST_IMPOSSIBLE,            "cast from one type to another is impossible" },
 };
 
-/* We have sytstem callback that can be set by the xmlsec-crypto library and user callback
- * that user can set. We always prioritize user callback if set. Note that if user sets
- * NULL callback then we disable errors reporting */
+/* We have system callback that can be set by the xmlsec-crypto library and the user callback
+ * that the user can set. We always prioritize user callback if set.
+ *
+ * NOTE: The global state below (the callbacks, xmlSecPrintErrorMessages and
+ * gXmlSecErrorsPrintCryptoLibraryLogOnExitIsEnabled) is plain mutable state that is read
+ * and written without any synchronization. These functions are therefore NOT thread-safe:
+ * a concurrent setter while another thread reports an error is a data race. Applications
+ * must serialize access to the setters (e.g. configure them before spawning threads). */
 static xmlSecErrorsCallback xmlSecErrorsSystemClbk = xmlSecErrorsDefaultCallback;
 static xmlSecErrorsCallback xmlSecErrorsUserClbk   = NULL;
 static int xmlSecErrorsClbkIsSetByUser = 0;
@@ -106,7 +109,7 @@ static int gXmlSecErrorsPrintCryptoLibraryLogOnExitIsEnabled = 0;
 
 /**
  * @brief Initializes the errors reporting.
- * @details Initializes the errors reporting. It is called from #xmlSecInit function.
+ * @details Initializes the errors reporting. It is called from #xmlSecInit function,
  * and applications must not call this function directly.
  */
 void
@@ -115,7 +118,7 @@ xmlSecErrorsInit(void) {
 
 /**
  * @brief Cleanups the errors reporting.
- * @details Cleanups the errors reporting. It is called from #xmlSecShutdown function.
+ * @details Cleanups the errors reporting. It is called from #xmlSecShutdown function,
  * and applications must not call this function directly.
  */
 void
@@ -125,8 +128,10 @@ xmlSecErrorsShutdown(void) {
 /**
  * @brief Sets the errors callback function.
  * @details Sets the errors callback function to @p callback that will be called
- * every time an error occurs.
- * @param callback the new errors callback function.
+ * every time an error occurs. If @p callback is NULL then the errors output will be suppressed.
+ *
+ * Note that this function is not thread-safe (see the module notes).
+ * @param callback the new errors callback function, or NULL to suppress error output.
  */
 void
 xmlSecErrorsSetCallback(xmlSecErrorsCallback callback) {
@@ -134,11 +139,21 @@ xmlSecErrorsSetCallback(xmlSecErrorsCallback callback) {
     xmlSecErrorsClbkIsSetByUser = 1;
 }
 
+/**
+ * @brief Clears the custom errors callback function.
+ * @details Clears the custom errors callback function and restores default.
+ * Note that this function is not thread-safe (see the module notes).
+ */
+void
+xmlSecErrorsClearCallback(void) {
+    xmlSecErrorsUserClbk = NULL;
+    xmlSecErrorsClbkIsSetByUser = 0;
+}
 
 /**
  * @brief Sets the system errors callback function.
- * @details Sets the system errors callback function to @p callback that will be called
- * every time an error occurs.
+ * @details Sets the system errors callback function to @p callback that will be
+ * called every time an error occurs.
  * @param callback the new system errors callback function.
  */
 void
@@ -153,9 +168,9 @@ xmlSecErrorsSetSystemCallback(xmlSecErrorsCallback callback) {
  * @param file the error location file name (__FILE__ macro).
  * @param line the error location line number (__LINE__ macro).
  * @param func the error location function name (__FUNCTION__ macro).
- * @param errorObject the error specific error object
- * @param errorSubject the error specific error subject.
- * @param reason the error code.S
+ * @param errorObject the specific error object
+ * @param errorSubject the specific error subject.
+ * @param reason the error code.
  * @param msg the additional error message.
  */
 void
@@ -164,11 +179,12 @@ xmlSecErrorsDefaultCallback(const char* file, int line, const char* func,
                             int reason, const char* msg) {
     if(xmlSecPrintErrorMessages) {
         const char* error_msg = NULL;
-        xmlSecSize i;
+        xmlSecSize ii;
 
-        for(i = 0; (i < XMLSEC_ERRORS_MAX_NUMBER) && (xmlSecErrorsGetMsg(i) != NULL); ++i) {
-            if(xmlSecErrorsGetCode(i) == reason) {
-                error_msg = xmlSecErrorsGetMsg(i);
+        /* find the error message (if any) */
+        for(ii = 0; ii < (sizeof(xmlSecErrorsTable) / sizeof(xmlSecErrorsTable[0])); ++ii) {
+            if(xmlSecErrorsGetCode(ii) == reason) {
+                error_msg = xmlSecErrorsGetMsg(ii);
                 break;
             }
         }
@@ -199,7 +215,7 @@ xmlSecErrorsDefaultCallbackEnableOutput(int enabled) {
 /**
  * @brief Gets the known error code at position @p pos.
  * @param pos the error position.
- * @return the known error code or 0 if @p pos is greater than
+ * @return the known error code or 0 if @p pos is greater than or equal to
  * total number of known error codes.
  */
 int
@@ -214,7 +230,7 @@ xmlSecErrorsGetCode(xmlSecSize pos) {
 /**
  * @brief Gets the known error message at position @p pos.
  * @param pos the error position.
- * @return the known error message or NULL if @p pos is greater than
+ * @return the known error message or NULL if @p pos is greater than or equal to
  * total number of known error codes.
  */
 const char*
@@ -234,8 +250,8 @@ xmlSecErrorsGetMsg(xmlSecSize pos) {
  * @param file the error location filename (__FILE__).
  * @param line the error location line number (__LINE__).
  * @param func the error location function (__FUNCTION__).
- * @param errorObject the error specific error object (e.g. transform, key data, etc).
- * @param errorSubject the error specific error subject (e.g. failed function name).
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
+ * @param errorSubject the specific error subject (e.g. failed function name).
  * @param reason the error code.
  * @param msg the error message in printf format.
  * @param ... the parameters for the @p msg.
@@ -251,11 +267,16 @@ xmlSecError(const char* file, int line, const char* func,
         int ret;
 
         if(msg != NULL) {
+            /* Make coverity + C23 happy */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
+            va_list va = {0};
+#else /* defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L */
             va_list va;
+#endif /* defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L */
 
             va_start(va, msg);
             ret = xmlStrVPrintf(error_msg, sizeof(error_msg), msg, va);
-            if(ret < 0) {
+            if((ret < 0) || (ret >= (int)sizeof(error_msg))) {
                 /* Can't really report an error from an error callback */
                 memcpy(error_msg, fatal_error, sizeof(fatal_error));
             }

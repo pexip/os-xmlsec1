@@ -13,7 +13,6 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 
 #include <libxml/tree.h>
 
@@ -23,7 +22,6 @@
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/base64.h>
-#include <xmlsec/keyinfo.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/private.h>
 #include <xmlsec/x509.h>
@@ -66,6 +64,9 @@ xmlSecKeyDataIdsGetEnabled(void) {
  * @details Initializes the key data klasses. This function is called from the
  * #xmlSecInit function and the application should not call it directly.
  *
+ * Note: in case of failure the key data registry is left partially
+ * initialized and this state is not recoverable.
+ *
  * @return 0 on success or a negative value if an error occurs.
  */
 int
@@ -80,7 +81,7 @@ xmlSecKeyDataIdsInit(void) {
 
     ret = xmlSecPtrListInitialize(&xmlSecEnabledKeyDataIds, xmlSecKeyDataIdListId);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecPtrListInitialize(xmlSecKeyDataIdListId)", NULL);
+        xmlSecInternalError("xmlSecPtrListInitialize(&xmlSecEnabledKeyDataIds)", NULL);
         return(-1);
     }
 
@@ -95,7 +96,7 @@ xmlSecKeyDataIdsInit(void) {
 
 /**
  * @brief Shuts down the key data klasses.
- * @details Shuts down the keys data klasses. This function is called from the
+ * @details Shuts down the key data klasses. This function is called from the
  * #xmlSecShutdown function and the application should not call it directly.
  */
 void
@@ -106,8 +107,12 @@ xmlSecKeyDataIdsShutdown(void) {
 
 /**
  * @brief Registers a key data klass in the global list (enabled).
- * @details Registers @p id in the global list of key data klasses and enable this key data.
+ * @details Registers @p id in the global list of key data klasses and enables this key data.
  * @param id the key data klass.
+ *
+ * Note: if adding to the enabled list fails after the add to the "all" list
+ * succeeded, the klass is left half-registered (present in the "all" list but
+ * not in the "enabled" list).
  *
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -134,7 +139,7 @@ xmlSecKeyDataIdsRegister(xmlSecKeyDataId id) {
 
 /**
  * @brief Registers a key data klass in the global list (disabled).
- * @details Registers @p id in the global list of key data klasses and but DO NOT enable this key data.
+ * @details Registers @p id in the global list of key data klasses but does NOT enable this key data.
  * @param id the key data klass.
  *
  * @return 0 on success or a negative value if an error occurs.
@@ -170,12 +175,12 @@ xmlSecKeyDataIdsRegisterDefault(void) {
     }
 
     if(xmlSecKeyDataIdsRegister(xmlSecKeyDataRetrievalMethodId) < 0) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister(xmlSecKeyDataRetrievalMethodId", NULL);
+        xmlSecInternalError("xmlSecKeyDataIdsRegister(xmlSecKeyDataRetrievalMethodId)", NULL);
         return(-1);
     }
 
     if(xmlSecKeyDataIdsRegister(xmlSecKeyDataKeyInfoReferenceId) < 0) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister(xmlSecKeyDataKeyInfoReferenceId", NULL);
+        xmlSecInternalError("xmlSecKeyDataIdsRegister(xmlSecKeyDataKeyInfoReferenceId)", NULL);
         return(-1);
     }
 
@@ -193,9 +198,9 @@ xmlSecKeyDataIdsRegisterDefault(void) {
         return(-1);
     }
     /* EXPERIMENTAL and should NOT be used in production */
- #ifndef XMLSEC_NO_MLKEM
+#ifndef XMLSEC_NO_MLKEM
     if(xmlSecKeyDataIdsRegisterDisabled(xmlSecKeyDataEncapsulationMechanismId) < 0) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister(xmlSecKeyDataEncapsulationMechanismId)", NULL);
+        xmlSecInternalError("xmlSecKeyDataIdsRegisterDisabled(xmlSecKeyDataEncapsulationMechanismId)", NULL);
         return(-1);
     }
 #endif /* XMLSEC_NO_MLKEM */
@@ -204,7 +209,7 @@ xmlSecKeyDataIdsRegisterDefault(void) {
 
     /* KeyValue key data should not be used in production w/o understanding of the security risks */
     if(xmlSecKeyDataIdsRegisterDisabled(xmlSecKeyDataValueId) < 0) {
-        xmlSecInternalError("xmlSecKeyDataIdsRegister(xmlSecKeyDataValueId)", NULL);
+        xmlSecInternalError("xmlSecKeyDataIdsRegisterDisabled(xmlSecKeyDataValueId)", NULL);
         return(-1);
     }
 
@@ -306,7 +311,7 @@ xmlSecKeyDataDestroy(xmlSecKeyDataPtr data) {
     if(data->id->finalize != NULL) {
         (data->id->finalize)(data);
     }
-    memset(data, 0, data->id->objSize);
+    xmlSecMemCleanse(data, data->id->objSize);
     xmlFree(data);
 }
 
@@ -376,13 +381,14 @@ xmlSecKeyDataBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
 
 /**
  * @brief Writes key data from a key into a binary buffer.
- * @details Writes the key data of klass @p id from the @p key to a binary buffer @p buf.
+ * @details Writes the key data of klass @p id from the @p key to a binary buffer.
+ * On success, the library allocates the output buffer @p buf and the caller
+ * is responsible for freeing it.
  * @param id the data klass.
  * @param key the source key.
- * @param buf the output binary buffer.
+ * @param buf the output binary buffer (allocated by the library; the caller must free it).
  * @param bufSize the output buffer size.
  * @param keyInfoCtx the &lt;dsig:KeyInfo/&gt; node processing context.
- *
  * @return 0 on success or a negative value if an error occurs.
  */
 int
@@ -393,6 +399,7 @@ xmlSecKeyDataBinWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
     xmlSecAssert2(id->binWrite != NULL, -1);
     xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2(bufSize != NULL, -1);
 
     return((id->binWrite)(id, key, buf, bufSize, keyInfoCtx));
 }
@@ -413,7 +420,7 @@ xmlSecKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
     xmlSecAssert2(xmlSecKeyDataIsValid(data), -1);
     xmlSecAssert2(data->id->generate != NULL, -1);
 
-    /* write data */
+    /* generate data */
     ret = data->id->generate(data, sizeBits, type);
     if(ret < 0) {
         xmlSecInternalError2("id->generate", xmlSecKeyDataGetName(data),
@@ -536,7 +543,7 @@ xmlSecKeyDataIdListGetKlass(void) {
 }
 
 /**
- * @brief Lookups @p dataId in @p list.
+ * @brief Looks up @p dataId in @p list.
  * @param list the pointer to key data ids list.
  * @param dataId the key data klass.
  *
@@ -547,8 +554,8 @@ int
 xmlSecKeyDataIdListFind(xmlSecPtrListPtr list, xmlSecKeyDataId dataId) {
     xmlSecSize i, size;
 
-    xmlSecAssert2(xmlSecPtrListCheckId(list, xmlSecKeyDataIdListId), 0);
-    xmlSecAssert2(dataId != NULL, 0);
+    xmlSecAssert2(xmlSecPtrListCheckId(list, xmlSecKeyDataIdListId), -1);
+    xmlSecAssert2(dataId != NULL, -1);
 
     size = xmlSecPtrListGetSize(list);
     for(i = 0; i < size; ++i) {
@@ -561,14 +568,14 @@ xmlSecKeyDataIdListFind(xmlSecPtrListPtr list, xmlSecKeyDataId dataId) {
 
 /**
  * @brief Looks up a key data klass by XML node name, namespace, and usage.
- * @details Lookups data klass in the list with given @p nodeName, @p nodeNs and
+ * @details Looks up data klass in the list with given @p nodeName, @p nodeNs and
  * @p usage in the @p list.
  * @param list the pointer to key data ids list.
  * @param nodeName the desired key data klass XML node name.
  * @param nodeNs the desired key data klass XML node namespace.
  * @param usage the desired key data usage.
  *
- * @return key data klass is found and NULL otherwise.
+ * @return the key data klass if found and xmlSecKeyDataIdUnknown otherwise.
  */
 xmlSecKeyDataId
 xmlSecKeyDataIdListFindByNode(xmlSecPtrListPtr list, const xmlChar* nodeName,
@@ -586,7 +593,8 @@ xmlSecKeyDataIdListFindByNode(xmlSecPtrListPtr list, const xmlChar* nodeName,
 
         if(((usage & dataId->usage) != 0) &&
            xmlStrEqual(nodeName, dataId->dataNodeName) &&
-           xmlStrEqual(nodeNs, dataId->dataNodeNs)) {
+           ((nodeNs == NULL && dataId->dataNodeNs == NULL) ||
+            xmlStrEqual(nodeNs, dataId->dataNodeNs))) {
 
            return(dataId);
         }
@@ -596,12 +604,12 @@ xmlSecKeyDataIdListFindByNode(xmlSecPtrListPtr list, const xmlChar* nodeName,
 
 /**
  * @brief Looks up a key data klass by href and usage.
- * @details Lookups data klass in the list with given @p href and @p usage in @p list.
+ * @details Looks up data klass in the list with given @p href and @p usage in @p list.
  * @param list the pointer to key data ids list.
  * @param href the desired key data klass href.
  * @param usage the desired key data usage.
  *
- * @return key data klass is found and NULL otherwise.
+ * @return the key data klass if found and xmlSecKeyDataIdUnknown otherwise.
  */
 xmlSecKeyDataId
 xmlSecKeyDataIdListFindByHref(xmlSecPtrListPtr list, const xmlChar* href,
@@ -628,12 +636,12 @@ xmlSecKeyDataIdListFindByHref(xmlSecPtrListPtr list, const xmlChar* href,
 
 /**
  * @brief Looks up a key data klass by name and usage.
- * @details Lookups data klass in the list with given @p name and @p usage in @p list.
+ * @details Looks up data klass in the list with given @p name and @p usage in @p list.
  * @param list the pointer to key data ids list.
  * @param name the desired key data klass name.
  * @param usage the desired key data usage.
  *
- * @return key data klass is found and NULL otherwise.
+ * @return the key data klass if found and xmlSecKeyDataIdUnknown otherwise.
  */
 xmlSecKeyDataId
 xmlSecKeyDataIdListFindByName(xmlSecPtrListPtr list, const xmlChar* name,
@@ -660,7 +668,7 @@ xmlSecKeyDataIdListFindByName(xmlSecPtrListPtr list, const xmlChar* name,
 
 /**
  * @brief Prints key data ID list debug information.
- * @details Prints binary key data debug information to @p output.
+ * @details Prints key data ID list debug information to @p output.
  * @param list the pointer to key data ids list.
  * @param output the pointer to output FILE.
  */
@@ -689,7 +697,7 @@ xmlSecKeyDataIdListDebugDump(xmlSecPtrListPtr list, FILE* output) {
 
 /**
  * @brief Prints key data ID list debug information in XML format.
- * @details Prints binary key data debug information to @p output in XML format.
+ * @details Prints key data ID list debug information to @p output in XML format.
  * @param list the pointer to key data ids list.
  * @param output the pointer to output FILE.
  */
@@ -735,7 +743,9 @@ xmlSecKeyDataStoreCreate(xmlSecKeyDataStoreId id)  {
     int ret;
 
     xmlSecAssert2(id != NULL, NULL);
-    xmlSecAssert2(id->objSize > 0, NULL);
+    xmlSecAssert2(id->name != NULL, NULL);
+    xmlSecAssert2(id->klassSize >= sizeof(xmlSecKeyDataStoreKlass), NULL);
+    xmlSecAssert2(id->objSize >= sizeof(xmlSecKeyDataStore), NULL);
 
     /* Allocate a new xmlSecKeyDataStore and fill the fields. */
     store = (xmlSecKeyDataStorePtr)xmlMalloc(id->objSize);
@@ -764,7 +774,7 @@ xmlSecKeyDataStoreCreate(xmlSecKeyDataStoreId id)  {
  * @brief Destroys a key data store.
  * @details Destroys the key data store created with #xmlSecKeyDataStoreCreate
  * function.
- * @param store the pointer to the key data store..
+ * @param store the pointer to the key data store.
  */
 void
 xmlSecKeyDataStoreDestroy(xmlSecKeyDataStorePtr store) {
@@ -774,7 +784,7 @@ xmlSecKeyDataStoreDestroy(xmlSecKeyDataStorePtr store) {
     if(store->id->finalize != NULL) {
         (store->id->finalize)(store);
     }
-    memset(store, 0, store->id->objSize);
+    xmlSecMemCleanse(store, store->id->objSize);
     xmlFree(store);
 }
 
@@ -806,8 +816,14 @@ xmlSecKeyDataStorePtrListGetKlass(void) {
  * @details Sets global flag to import keys to persistent storage (MSCrypto and MSCNG).
  * Also see PKCS12_NO_PERSIST_KEY.
  *
+ * Note that this flag is process-wide mutable state shared by all threads and is
+ * not protected by any synchronization; it should only be set before any key
+ * import operations begin. Once set, the flag can only ever be 1: there is no
+ * function to clear it back to 0.
+ *
  */
-void xmlSecImportSetPersistKey(void) {
+void
+xmlSecImportSetPersistKey(void) {
     xmlSecImportPersistKey = 1;
 }
 
@@ -816,8 +832,12 @@ void xmlSecImportSetPersistKey(void) {
  * @details Gets global flag to import keys to persistent storage (MSCrypto and MSCNG).
  * Also see PKCS12_NO_PERSIST_KEY.
  *
+ * The value is process-wide mutable state (see #xmlSecImportSetPersistKey) and is
+ * not protected by any synchronization.
+ *
  * @return 1 if keys should be imported into persistent storage and 0 otherwise.
  */
-int xmlSecImportGetPersistKey(void) {
-    return xmlSecImportPersistKey;
+int
+xmlSecImportGetPersistKey(void) {
+    return(xmlSecImportPersistKey);
 }

@@ -30,9 +30,15 @@
 #include "../cast_helpers.h"
 #include "../transform_helpers.h"
 
+/* SHA224 algorithm identifier is not defined in the Windows SDK bcrypt.h;
+ * provide a fallback so the code compiles. */
+#ifndef BCRYPT_SHA224_ALGORITHM
+#define BCRYPT_SHA224_ALGORITHM             L"SHA224"
+#endif /* BCRYPT_SHA224_ALGORITHM */
+
 /******************************************************************************
  *
- * Internal MSCNG RSA PKCS1 CTX
+ * Internal MSCNG RSA PKCS1/OAEP CTX
  *
   *****************************************************************************/
 typedef struct _xmlSecMSCngRsaPkcs1OaepCtx xmlSecMSCngRsaPkcs1OaepCtx, *xmlSecMSCngRsaPkcs1OaepCtxPtr;
@@ -49,7 +55,7 @@ struct _xmlSecMSCngRsaPkcs1OaepCtx {
  *
   *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(MSCngRsaPkcs1Oaep, xmlSecMSCngRsaPkcs1OaepCtx)
-#define xmlSeccMSCngRsaPkcs1OaepSize XMLSEC_TRANSFORM_SIZE(MSCngRsaPkcs1Oaep)
+#define xmlSecMSCngRsaPkcs1OaepSize XMLSEC_TRANSFORM_SIZE(MSCngRsaPkcs1Oaep)
 
 static int
 xmlSecMSCngRsaPkcs1OaepCheckId(xmlSecTransformPtr transform) {
@@ -79,7 +85,7 @@ xmlSecMSCngRsaPkcs1OaepInitialize(xmlSecTransformPtr transform) {
     int ret;
 
     xmlSecAssert2(xmlSecMSCngRsaPkcs1OaepCheckId(transform), -1);
-    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSeccMSCngRsaPkcs1OaepSize), -1);
+    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngRsaPkcs1OaepSize), -1);
 
     ctx = xmlSecMSCngRsaPkcs1OaepGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -103,7 +109,7 @@ xmlSecMSCngRsaPkcs1OaepFinalize(xmlSecTransformPtr transform) {
     xmlSecMSCngRsaPkcs1OaepCtxPtr ctx;
 
     xmlSecAssert(xmlSecMSCngRsaPkcs1OaepCheckId(transform));
-    xmlSecAssert(xmlSecTransformCheckSize(transform, xmlSeccMSCngRsaPkcs1OaepSize));
+    xmlSecAssert(xmlSecTransformCheckSize(transform, xmlSecMSCngRsaPkcs1OaepSize));
 
     ctx = xmlSecMSCngRsaPkcs1OaepGetCtx(transform);
     xmlSecAssert(ctx != NULL);
@@ -123,7 +129,7 @@ xmlSecMSCngRsaPkcs1OaepSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr 
 
     xmlSecAssert2(xmlSecMSCngRsaPkcs1OaepCheckId(transform), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) || (transform->operation == xmlSecTransformOperationDecrypt), -1);
-    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSeccMSCngRsaPkcs1OaepSize), -1);
+    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngRsaPkcs1OaepSize), -1);
     xmlSecAssert2(keyReq != NULL, -1);
 
     ctx = xmlSecMSCngRsaPkcs1OaepGetCtx(transform);
@@ -146,7 +152,7 @@ xmlSecMSCngRsaPkcs1OaepSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 
     xmlSecAssert2(xmlSecMSCngRsaPkcs1OaepCheckId(transform), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) || (transform->operation == xmlSecTransformOperationDecrypt), -1);
-    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSeccMSCngRsaPkcs1OaepSize), -1);
+    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngRsaPkcs1OaepSize), -1);
     xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(xmlSecKeyGetValue(key), xmlSecMSCngKeyDataRsaId), -1);
 
@@ -164,6 +170,49 @@ xmlSecMSCngRsaPkcs1OaepSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     return(0);
 }
 
+#ifndef XMLSEC_NO_RSA_OAEP
+/* Returns the output size in bytes of the given OAEP digest algorithm, or 0 if
+ * the algorithm is unknown. The digest is always one of the fixed set established
+ * by xmlSecMSCngRsaOaepNodeRead or xmlSecMSCngRsaPkcs1OaepEnsureDefaultDigest. */
+static xmlSecSize
+xmlSecMSCngRsaOaepDigestSize(LPCWSTR pszDigestAlgId) {
+    if(pszDigestAlgId == NULL) {
+        return(0);
+    }
+    if(lstrcmpW(pszDigestAlgId, BCRYPT_SHA1_ALGORITHM) == 0) {
+        return(20);
+    }
+    if(lstrcmpW(pszDigestAlgId, BCRYPT_SHA224_ALGORITHM) == 0) {
+        return(28);
+    }
+    if(lstrcmpW(pszDigestAlgId, BCRYPT_SHA256_ALGORITHM) == 0) {
+        return(32);
+    }
+    if(lstrcmpW(pszDigestAlgId, BCRYPT_SHA384_ALGORITHM) == 0) {
+        return(48);
+    }
+    if(lstrcmpW(pszDigestAlgId, BCRYPT_SHA512_ALGORITHM) == 0) {
+        return(64);
+    }
+    return(0);
+}
+
+static int
+xmlSecMSCngRsaPkcs1OaepEnsureDefaultDigest(xmlSecMSCngRsaPkcs1OaepCtxPtr ctx) {
+    /* SHA1 is the XML Encryption spec default when no OAEP digest is
+     * specified; matches the behavior of the other backends. */
+    if (ctx->pszDigestAlgId == NULL) {
+#ifndef XMLSEC_NO_SHA1
+        ctx->pszDigestAlgId = BCRYPT_SHA1_ALGORITHM;
+#else  /* XMLSEC_NO_SHA1 */
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL, "No OAEP digest algorithm is specified and the default SHA1 digest is disabled");
+        return(-1);
+#endif /* XMLSEC_NO_SHA1 */
+    }
+    return(0);
+}
+#endif /* XMLSEC_NO_RSA_OAEP */
+
 static int
 xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
     xmlSecMSCngRsaPkcs1OaepCtxPtr ctx;
@@ -175,13 +224,13 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
     DWORD dwInSize, dwOutSize, dwOutLen;
     xmlSecByte * outBuf;
     xmlSecByte * inBuf;
-    SECURITY_STATUS securityStatus;
+    NTSTATUS securityStatus;
     NTSTATUS status;
     int ret;
 
     xmlSecAssert2(xmlSecMSCngRsaPkcs1OaepCheckId(transform), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) || (transform->operation == xmlSecTransformOperationDecrypt), -1);
-    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSeccMSCngRsaPkcs1OaepSize), -1);
+    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngRsaPkcs1OaepSize), -1);
 
     ctx = xmlSecMSCngRsaPkcs1OaepGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -197,9 +246,13 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
     outSize = xmlSecBufferGetSize(out);
     xmlSecAssert2(outSize == 0, -1);
 
-    /* the encoded size is equal to the keys size so we could not
-     * process more than that */
-    if((transform->operation == xmlSecTransformOperationEncrypt) && (inSize >= keySize)) {
+    /* the encoded size is equal to the key's size so we could not
+     * process more than that. For encryption the input must be non-empty (it is the
+     * key or hash to wrap, or the data to encrypt); the public API
+     * xmlSecEncCtxBinaryEncrypt() permits a zero-size input, so this is checked
+     * explicitly, consistent with the OpenSSL backend. Decryption is guarded by the
+     * inSize != keySize check below. */
+    if((transform->operation == xmlSecTransformOperationEncrypt) && ((inSize == 0) || (inSize >= keySize))) {
         xmlSecInvalidSizeLessThanError("Input data", inSize, keySize,
             xmlSecTransformGetName(transform));
         return(-1);
@@ -233,9 +286,9 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
         }
 
         /* get key */
-        hPubKey = xmlSecMSCngKeyDataGetPubKey(ctx->data);
+        hPubKey = xmlSecMSCngKeyDataGetPubkey(ctx->data);
         if (hPubKey == 0) {
-            xmlSecInternalError("xmlSecMSCngKeyDataGetPubKey",
+            xmlSecInternalError("xmlSecMSCngKeyDataGetPubkey",
                 xmlSecTransformGetName(transform));
             return (-1);
         }
@@ -243,6 +296,15 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
         /* encrypt */
 #ifndef XMLSEC_NO_RSA_PKCS15
         if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformRsaPkcs1Id)) {
+            /* RSA PKCS1 v1.5 (EME-PKCS1-v1_5) limits the plaintext to k - 11 bytes;
+             * CNG would reject an oversized plaintext with an opaque NTSTATUS error,
+             * so check the bound explicitly */
+            if((keySize <= 11) || (inSize > (keySize - 11))) {
+                xmlSecInvalidSizeMoreThanError("Input data", inSize,
+                    (keySize > 11) ? (keySize - 11) : 0,
+                    xmlSecTransformGetName(transform));
+                return(-1);
+            }
             status = BCryptEncrypt(hPubKey,
                 inBuf,
                 dwInSize,
@@ -265,13 +327,37 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
         if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformRsaOaepId) || xmlSecTransformCheckId(transform, xmlSecMSCngTransformRsaOaepEnc11Id)) {
             BCRYPT_OAEP_PADDING_INFO paddingInfo;
             xmlSecSize oaepParamsSize;
+            xmlSecSize digestSize;
+            xmlSecSize oaepMaxPlainSize;
 
+            ret = xmlSecMSCngRsaPkcs1OaepEnsureDefaultDigest(ctx);
+            if (ret < 0) {
+                return(-1);
+            }
             paddingInfo.pszAlgId = ctx->pszDigestAlgId;
             paddingInfo.pbLabel = xmlSecBufferGetData(&(ctx->oaepParams));
 
             oaepParamsSize = xmlSecBufferGetSize(&(ctx->oaepParams));
             XMLSEC_SAFE_CAST_SIZE_TO_ULONG(oaepParamsSize, paddingInfo.cbLabel, return(-1), xmlSecTransformGetName(transform));
 
+            /* RSA-OAEP (EME-OAEP) https://www.rfc-editor.org/info/rfc8017/
+             * "RSAES-OAEP can operate on messages of length up to (k - 2 * hLen - 2) octets,
+             * where hLen is the length of the output from the underlying hash function and k is
+             * the length in octets of the recipient's RSA modulus."
+             *
+             * CNG would reject an oversized plaintext with an opaque NTSTATUS error, so check the
+             * bound explicitly */
+            digestSize = xmlSecMSCngRsaOaepDigestSize(ctx->pszDigestAlgId);
+            if(digestSize > 0) {
+                oaepMaxPlainSize = (keySize > (2 * digestSize + 2)) ? (keySize - (2 * digestSize + 2)) : 0;
+                if(inSize > oaepMaxPlainSize) {
+                    xmlSecInvalidSizeMoreThanError("Input data", inSize, oaepMaxPlainSize,
+                        xmlSecTransformGetName(transform));
+                    return(-1);
+                }
+            }
+
+            /* see https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptencrypt */
             status = BCryptEncrypt(hPubKey,
                 inBuf,
                 dwInSize,
@@ -289,7 +375,7 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
         } else
 #endif /* XMLSEC_NO_RSA_OAEP */
         {
-            xmlSecInvalidTransfromError(transform)
+            xmlSecInvalidTransformError(transform);
             return(-1);
         }
 
@@ -302,9 +388,9 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
         }
 
         /* get key */
-        hPrivKey = xmlSecMSCngKeyDataGetPrivKey(ctx->data);
+        hPrivKey = xmlSecMSCngKeyDataGetPrivkey(ctx->data);
         if (hPrivKey == 0) {
-            xmlSecInternalError("xmlSecMSCngKeyDataGetPrivKey",
+            xmlSecInternalError("xmlSecMSCngKeyDataGetPrivkey",
                 xmlSecTransformGetName(transform));
             return (-1);
         }
@@ -320,7 +406,7 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
                 dwOutSize,
                 &dwOutLen,
                 NCRYPT_PAD_PKCS1_FLAG);
-            if(securityStatus != ERROR_SUCCESS) {
+            if(securityStatus != STATUS_SUCCESS) {
                 xmlSecMSCngNtError("NCryptDecrypt",
                     xmlSecTransformGetName(transform), securityStatus);
                 return(-1);
@@ -333,6 +419,10 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
             BCRYPT_OAEP_PADDING_INFO paddingInfo;
             xmlSecSize oaepParamsSize;
 
+            ret = xmlSecMSCngRsaPkcs1OaepEnsureDefaultDigest(ctx);
+            if (ret < 0) {
+                return(-1);
+            }
             paddingInfo.pszAlgId = ctx->pszDigestAlgId;
             paddingInfo.pbLabel = xmlSecBufferGetData(&(ctx->oaepParams));
 
@@ -347,7 +437,7 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
                 dwOutSize,
                 &dwOutLen,
                 NCRYPT_PAD_OAEP_FLAG);
-            if(securityStatus != ERROR_SUCCESS) {
+            if(securityStatus != STATUS_SUCCESS) {
                 xmlSecMSCngNtError("NCryptDecrypt",
                     xmlSecTransformGetName(transform), securityStatus);
                 return(-1);
@@ -355,7 +445,7 @@ xmlSecMSCngRsaPkcs1OaepProcess(xmlSecTransformPtr transform) {
         } else
 #endif /* XMLSEC_NO_RSA_OAEP */
         {
-            xmlSecInvalidTransfromError(transform)
+            xmlSecInvalidTransformError(transform);
             return(-1);
         }
 
@@ -387,8 +477,8 @@ xmlSecMSCngRsaPkcs1OaepExecute(xmlSecTransformPtr transform, int last,
 
     xmlSecAssert2(xmlSecMSCngRsaPkcs1OaepCheckId(transform), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) || (transform->operation == xmlSecTransformOperationDecrypt), -1);
-    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSeccMSCngRsaPkcs1OaepSize), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngRsaPkcs1OaepSize), -1);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCngRsaPkcs1OaepGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -412,13 +502,14 @@ xmlSecMSCngRsaPkcs1OaepExecute(xmlSecTransformPtr transform, int last,
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
     return(0);
 }
 
+#ifndef XMLSEC_NO_RSA_OAEP
 static int
 xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
                            xmlSecTransformCtxPtr transformCtx XMLSEC_ATTRIBUTE_UNUSED) {
@@ -428,12 +519,13 @@ xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     int ret;
 
     xmlSecAssert2(xmlSecMSCngRsaPkcs1OaepCheckId(transform), -1);
-    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSeccMSCngRsaPkcs1OaepSize), -1);
+    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngRsaPkcs1OaepSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCngRsaPkcs1OaepGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(xmlSecBufferGetSize(&(ctx->oaepParams)) == 0, -1);
 
     ret = xmlSecTransformRsaOaepParamsInitialize(&oaepParams);
     if (ret < 0) {
@@ -450,7 +542,8 @@ xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
         return(-1);
     }
 
-    /* digest algorithm */
+    /* digest algorithm (SHA1 is the XML Encryption spec default when none is
+     * specified; matches the behavior of the other backends) */
     if (oaepParams.digestAlgorithm == NULL) {
 #ifndef XMLSEC_NO_SHA1
         ctx->pszDigestAlgId = BCRYPT_SHA1_ALGORITHM;
@@ -462,7 +555,13 @@ xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #ifndef XMLSEC_NO_MD5
     if (xmlStrcmp(oaepParams.digestAlgorithm, xmlSecHrefMd5) == 0) {
-        ctx->pszDigestAlgId = BCRYPT_MD5_ALGORITHM;
+        /* MD5 is a broken hash and must not be used as the OAEP digest; reject
+         * it explicitly (the mscrypto backend rejects all non-SHA1 OAEP digests). */
+        xmlSecInvalidTransformError2(transform,
+            "digest algorithm=\"%s\" is not supported for rsa/oaep",
+            xmlSecErrorsSafeString(oaepParams.digestAlgorithm));
+        xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
+        return(-1);
     } else
 #endif /* XMLSEC_NO_MD5 */
 
@@ -471,6 +570,22 @@ xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
         ctx->pszDigestAlgId = BCRYPT_SHA1_ALGORITHM;
     } else
 #endif /* XMLSEC_NO_SHA1 */
+
+#ifndef XMLSEC_NO_SHA224
+    if (xmlStrcmp(oaepParams.digestAlgorithm, xmlSecHrefSha224) == 0) {
+        /* SHA-224 is not in the documented set of hash algorithms supported by
+         * CNG and it is rejected by the provider at use time (for example,
+         * NCryptEncrypt/NCryptDecrypt fails with NTSTATUS 0x80090027). Reject
+         * it here so that the error is clear; note that mscng does not define
+         * the SHA-224 digest klass transform at all, so this algorithm cannot
+         * be used with this backend. */
+        xmlSecInvalidTransformError2(transform,
+            "digest algorithm=\"%s\" is not supported for rsa/oaep",
+            xmlSecErrorsSafeString(oaepParams.digestAlgorithm));
+        xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
+        return(-1);
+    } else
+#endif /* XMLSEC_NO_SHA224 */
 
 #ifndef XMLSEC_NO_SHA256
     if (xmlStrcmp(oaepParams.digestAlgorithm, xmlSecHrefSha256) == 0) {
@@ -490,7 +605,7 @@ xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #endif /* XMLSEC_NO_SHA512 */
     {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.digestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
@@ -513,6 +628,18 @@ xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #endif /* XMLSEC_NO_SHA1 */
 
+#ifndef XMLSEC_NO_SHA224
+    if (xmlStrcmp(oaepParams.mgf1DigestAlgorithm, xmlSecHrefMgf1Sha224) == 0) {
+        /* see the comment in the digest algorithm handling above: SHA-224 is
+         * not supported by CNG, reject it early */
+        xmlSecInvalidTransformError2(transform,
+            "mgf1 digest algorithm=\"%s\" is not supported for rsa/oaep",
+            xmlSecErrorsSafeString(oaepParams.mgf1DigestAlgorithm));
+        xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
+        return(-1);
+    } else
+#endif /* XMLSEC_NO_SHA224 */
+
 #ifndef XMLSEC_NO_SHA256
     if (xmlStrcmp(oaepParams.mgf1DigestAlgorithm, xmlSecHrefMgf1Sha256) == 0) {
         mgf1AlgId = BCRYPT_SHA256_ALGORITHM;
@@ -531,7 +658,7 @@ xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #endif /* XMLSEC_NO_SHA512 */
     {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "mgf1 digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.mgf1DigestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
@@ -543,10 +670,10 @@ xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
         xmlChar* digestAlg = xmlSecWin32ConvertUnicodeToUtf8(ctx->pszDigestAlgId);
         xmlChar* mgf1Alg = xmlSecWin32ConvertUnicodeToUtf8(mgf1AlgId);
 
-        xmlSecInvalidTransfromError3(transform,
+        xmlSecInvalidTransformError3(transform,
             "for mscng, rsa/oaep mgf1 algorithm=\"%s\" must be the same as digest algorithm=\"%s\"",
-            xmlSecErrorsSafeString(digestAlg),
-            xmlSecErrorsSafeString(mgf1Alg));
+            xmlSecErrorsSafeString(mgf1Alg),
+            xmlSecErrorsSafeString(digestAlg));
         if (digestAlg != NULL) {
             xmlFree(digestAlg);
         }
@@ -565,11 +692,10 @@ xmlSecMSCngRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     return(0);
 }
 
-#ifndef XMLSEC_NO_RSA_OAEP
 static xmlSecTransformKlass xmlSecMSCngRsaOaepKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSeccMSCngRsaPkcs1OaepSize,               /* xmlSecSize objSize */
+    xmlSecMSCngRsaPkcs1OaepSize,               /* xmlSecSize objSize */
 
     xmlSecNameRsaOaep,                          /* const xmlChar* name; */
     xmlSecHrefRsaOaep,                          /* const xmlChar* href; */
@@ -581,7 +707,7 @@ static xmlSecTransformKlass xmlSecMSCngRsaOaepKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecMSCngRsaPkcs1OaepSetKeyReq,           /* xmlSecTransformSetKeyMethod setKeyReq; */
     xmlSecMSCngRsaPkcs1OaepSetKey,              /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -607,7 +733,7 @@ xmlSecMSCngTransformRsaOaepGetKlass(void) {
 static xmlSecTransformKlass xmlSecMSCngRsaOaepEnc11Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSeccMSCngRsaPkcs1OaepSize,               /* xmlSecSize objSize */
+    xmlSecMSCngRsaPkcs1OaepSize,               /* xmlSecSize objSize */
 
     xmlSecNameRsaOaepEnc11,                     /* const xmlChar* name; */
     xmlSecHrefRsaOaepEnc11,                     /* const xmlChar* href; */
@@ -619,7 +745,7 @@ static xmlSecTransformKlass xmlSecMSCngRsaOaepEnc11Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecMSCngRsaPkcs1OaepSetKeyReq,           /* xmlSecTransformSetKeyMethod setKeyReq; */
     xmlSecMSCngRsaPkcs1OaepSetKey,              /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -652,7 +778,7 @@ xmlSecMSCngTransformRsaOaepEnc11GetKlass(void) {
 static xmlSecTransformKlass xmlSecMSCngRsaPkcs1Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSeccMSCngRsaPkcs1OaepSize,               /* xmlSecSize objSize */
+    xmlSecMSCngRsaPkcs1OaepSize,               /* xmlSecSize objSize */
 
     xmlSecNameRsaPkcs1,                         /* const xmlChar* name; */
     xmlSecHrefRsaPkcs1,                         /* const xmlChar* href; */
@@ -664,7 +790,7 @@ static xmlSecTransformKlass xmlSecMSCngRsaPkcs1Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecMSCngRsaPkcs1OaepSetKeyReq,           /* xmlSecTransformSetKeyMethod setKeyReq; */
     xmlSecMSCngRsaPkcs1OaepSetKey,              /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -687,5 +813,9 @@ xmlSecMSCngTransformRsaPkcs1GetKlass(void) {
 
 #endif /* XMLSEC_NO_RSA_PKCS15 */
 
+#else /* XMLSEC_NO_RSA */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_RSA */

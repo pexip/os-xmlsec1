@@ -35,11 +35,17 @@ static xmlSecCryptoDLFunctionsPtr gXmlSecGnuTLSFunctions = NULL;
 static int
 xmlSecGnuTLSIsMlDSASupported(void)
 {
-    const gnutls_pk_algorithm_t *list = gnutls_pk_list();
-    for (int i = 0; list[i] != 0; i++) {
-        if (list[i] == GNUTLS_PK_MLDSA44 ||
-            list[i] == GNUTLS_PK_MLDSA65 ||
-            list[i] == GNUTLS_PK_MLDSA87
+    const gnutls_pk_algorithm_t *list;
+    int ii;
+
+    list = gnutls_pk_list();
+    if(list == NULL) {
+        return 0;
+    }
+    for(ii = 0; list[ii] != 0; ii++) {
+        if (list[ii] == GNUTLS_PK_MLDSA44 ||
+            list[ii] == GNUTLS_PK_MLDSA65 ||
+            list[ii] == GNUTLS_PK_MLDSA87
         ) {
             return 1;
         }
@@ -56,12 +62,16 @@ xmlSecCryptoDLFunctionsPtr
 xmlSecCryptoGetFunctions_gnutls(void) {
     static xmlSecCryptoDLFunctions functions;
 #ifndef XMLSEC_NO_MLDSA
-    int isMlDSASupported = xmlSecGnuTLSIsMlDSASupported();
+    int isMlDSASupported;
 #endif /* XMLSEC_NO_MLDSA */
 
-    if(gXmlSecGnuTLSFunctions != NULL) {
+    if (gXmlSecGnuTLSFunctions != NULL) {
         return(gXmlSecGnuTLSFunctions);
     }
+
+#ifndef XMLSEC_NO_MLDSA
+    isMlDSASupported = xmlSecGnuTLSIsMlDSASupported();
+#endif /* XMLSEC_NO_MLDSA */
 
     memset(&functions, 0, sizeof(functions));
     gXmlSecGnuTLSFunctions = &functions;
@@ -212,8 +222,11 @@ xmlSecCryptoGetFunctions_gnutls(void) {
 
 #ifndef XMLSEC_NO_SHA1
     gXmlSecGnuTLSFunctions->transformDsaSha1GetKlass            = xmlSecGnuTLSTransformDsaSha1GetKlass;
-    gXmlSecGnuTLSFunctions->transformDsaSha256GetKlass          = xmlSecGnuTLSTransformDsaSha256GetKlass;
 #endif /* XMLSEC_NO_SHA1 */
+
+#ifndef XMLSEC_NO_SHA256
+    gXmlSecGnuTLSFunctions->transformDsaSha256GetKlass          = xmlSecGnuTLSTransformDsaSha256GetKlass;
+#endif /* XMLSEC_NO_SHA256 */
 
 #endif /* XMLSEC_NO_DSA */
 
@@ -424,10 +437,13 @@ xmlSecCryptoGetFunctions_gnutls(void) {
     gXmlSecGnuTLSFunctions->cryptoAppKeysMngrCrlLoadAndVerify   = xmlSecGnuTLSAppKeysMngrCrlLoadAndVerify;
     gXmlSecGnuTLSFunctions->cryptoAppKeysMngrCrlLoadMemory      = xmlSecGnuTLSAppKeysMngrCrlLoadMemory;
     gXmlSecGnuTLSFunctions->cryptoAppPkcs12Load                 = xmlSecGnuTLSAppPkcs12Load;
+    gXmlSecGnuTLSFunctions->cryptoAppPkcs12LoadMemory           = xmlSecGnuTLSAppPkcs12LoadMemory;
     gXmlSecGnuTLSFunctions->cryptoAppKeyCertLoad                = xmlSecGnuTLSAppKeyCertLoad;
+    gXmlSecGnuTLSFunctions->cryptoAppKeyCertLoadMemory          = xmlSecGnuTLSAppKeyCertLoadMemory;
 #endif /* XMLSEC_NO_X509 */
     gXmlSecGnuTLSFunctions->cryptoAppKeyLoadEx                  = xmlSecGnuTLSAppKeyLoadEx;
-    gXmlSecGnuTLSFunctions->cryptoAppDefaultPwdCallback         = (void*)xmlSecGnuTLSAppGetDefaultPwdCallback();
+    gXmlSecGnuTLSFunctions->cryptoAppKeyLoadMemory              = xmlSecGnuTLSAppKeyLoadMemory;
+    gXmlSecGnuTLSFunctions->cryptoAppDefaultPwdCallback         = xmlSecGnuTLSAppGetDefaultPwdCallback();
 
     return(gXmlSecGnuTLSFunctions);
 }
@@ -439,7 +455,7 @@ xmlSecCryptoGetFunctions_gnutls(void) {
  * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecGnuTLSInit (void)  {
+xmlSecGnuTLSInit(void) {
     /* Check loaded xmlsec library version */
     if(xmlSecCheckVersionExact() != 1) {
         xmlSecInternalError("xmlSecCheckVersionExact", NULL);
@@ -483,7 +499,7 @@ xmlSecGnuTLSKeysMngrInit(xmlSecKeysMngrPtr mngr) {
 
         x509Store = xmlSecKeyDataStoreCreate(xmlSecGnuTLSX509StoreId);
         if(x509Store == NULL) {
-            xmlSecInternalError("xmlSecKeyDataStoreCreate(StoreId)", NULL);
+            xmlSecInternalError("xmlSecKeyDataStoreCreate(xmlSecGnuTLSX509StoreId)", NULL);
             return(-1);
         }
 
@@ -507,7 +523,7 @@ xmlSecGnuTLSKeysMngrInit(xmlSecKeysMngrPtr mngr) {
  * @brief Generates random bytes into @p buffer.
  * @details Generates @p size random bytes and puts result in @p buffer.
  * @param buffer the destination buffer.
- * @param size the numer of bytes to generate.
+ * @param size the number of bytes to generate.
  * @return 0 on success or a negative value otherwise.
  */
 int

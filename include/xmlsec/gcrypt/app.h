@@ -5,11 +5,11 @@
  *
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_GCRYPT_APP_H__
-#define __XMLSEC_GCRYPT_APP_H__
+#ifndef XMLSEC_GCRYPT_APP_H
+#define XMLSEC_GCRYPT_APP_H
 
 /**
- * @defgroup xmlsec_gcrypt_app GCrypt Application Helpers
+ * @defgroup xmlsec_gcrypt_app (DEPRECATED) GCrypt Application Helpers
  * @ingroup xmlsec_gcrypt
  * @brief High-level application helpers for the GCrypt back-end.
  * @{
@@ -19,7 +19,6 @@
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keysmngr.h>
-#include <xmlsec/transforms.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,7 +40,7 @@ XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppShutdown                 (void);
 XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppDefaultKeysMngrInit      (xmlSecKeysMngrPtr mngr);
 XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppDefaultKeysMngrAdoptKey  (xmlSecKeysMngrPtr mngr,
                                                                          xmlSecKeyPtr key);
-XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppDefaultKeysMngrVerifyKey(xmlSecKeysMngrPtr mngr,
+XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppDefaultKeysMngrVerifyKey (xmlSecKeysMngrPtr mngr,
                                                                          xmlSecKeyPtr key,
                                                                          xmlSecKeyInfoCtxPtr keyInfoCtx);
 XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppDefaultKeysMngrLoad      (xmlSecKeysMngrPtr mngr,
@@ -51,21 +50,25 @@ XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppDefaultKeysMngrSave      (xmlSecK
                                                                          xmlSecKeyDataType type);
 #ifndef XMLSEC_NO_X509
 XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppKeysMngrCertLoad         (xmlSecKeysMngrPtr mngr,
-                                                                         const char *filename,
-                                                                         xmlSecKeyDataFormat format,
-                                                                         xmlSecKeyDataType type);
-XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppKeysMngrCrlLoad          (xmlSecKeysMngrPtr mngr,
-                                                                         const char *filename,
-                                                                         xmlSecKeyDataFormat format);
-XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppKeysMngrCrlLoadAndVerify (xmlSecKeysMngrPtr mngr,
-                                                                         const char *filename,
-                                                                         xmlSecKeyDataFormat format,
-                                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
+                                                                          const char* filename,
+                                                                          xmlSecKeyDataFormat format,
+                                                                          xmlSecKeyDataType type);
 XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppKeysMngrCertLoadMemory   (xmlSecKeysMngrPtr mngr,
-                                                                         const xmlSecByte* data,
-                                                                         xmlSecSize dataSize,
-                                                                         xmlSecKeyDataFormat format,
-                                                                         xmlSecKeyDataType type);
+                                                                          const xmlSecByte* data,
+                                                                          xmlSecSize dataSize,
+                                                                          xmlSecKeyDataFormat format,
+                                                                          xmlSecKeyDataType type);
+XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppKeysMngrCrlLoad          (xmlSecKeysMngrPtr mngr,
+                                                                          const char* filename,
+                                                                          xmlSecKeyDataFormat format);
+XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppKeysMngrCrlLoadMemory    (xmlSecKeysMngrPtr mngr,
+                                                                          const xmlSecByte* data,
+                                                                          xmlSecSize dataSize,
+                                                                          xmlSecKeyDataFormat format);
+XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppKeysMngrCrlLoadAndVerify (xmlSecKeysMngrPtr mngr,
+                                                                          const char* filename,
+                                                                          xmlSecKeyDataFormat format,
+                                                                          xmlSecKeyInfoCtxPtr keyInfoCtx);
 #endif /* XMLSEC_NO_X509 */
 
 
@@ -74,26 +77,26 @@ XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppKeysMngrCertLoadMemory   (xmlSecK
  * Keys
  *
   *****************************************************************************/
-XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr xmlSecGCryptAppKeyLoadEx              (const char *filename,
+XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr xmlSecGCryptAppKeyLoadEx              (const char* filename,
                                                                          xmlSecKeyDataType type,
                                                                          xmlSecKeyDataFormat format,
-                                                                         const char *pwd,
-                                                                         void *pwdCallback,
+                                                                         const char* pwd,
+                                                                         void* pwdCallback,
                                                                          void* pwdCallbackCtx);
 XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr xmlSecGCryptAppKeyLoadMemory          (const xmlSecByte* data,
                                                                          xmlSecSize dataSize,
                                                                          xmlSecKeyDataFormat format,
-                                                                         const char *pwd,
+                                                                         const char* pwd,
                                                                          void* pwdCallback,
                                                                          void* pwdCallbackCtx);
 #ifndef XMLSEC_NO_X509
-XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr xmlSecGCryptAppPkcs12Load             (const char *filename,
-                                                                         const char *pwd,
+XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr xmlSecGCryptAppPkcs12Load             (const char* filename,
+                                                                         const char* pwd,
                                                                          void* pwdCallback,
                                                                          void* pwdCallbackCtx);
 XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr xmlSecGCryptAppPkcs12LoadMemory       (const xmlSecByte* data,
                                                                          xmlSecSize dataSize,
-                                                                         const char *pwd,
+                                                                         const char* pwd,
                                                                          void* pwdCallback,
                                                                          void* pwdCallbackCtx);
 XMLSEC_CRYPTO_EXPORT int        xmlSecGCryptAppKeyCertLoad              (xmlSecKeyPtr key,
@@ -110,6 +113,6 @@ XMLSEC_CRYPTO_EXPORT void*      xmlSecGCryptAppGetDefaultPwdCallback    (void);
 }
 #endif /* __cplusplus */
 
-/** @} */ /** xmlsec_gcrypt_app */
+/** @} */ /* xmlsec_gcrypt_app */
 
-#endif /* __XMLSEC_GCRYPT_APP_H__ */
+#endif /* XMLSEC_GCRYPT_APP_H */

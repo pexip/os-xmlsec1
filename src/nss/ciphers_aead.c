@@ -43,7 +43,7 @@
 
 /******************************************************************************
  *
- * Internal Nss AEAD cipher CTX (GCM, ChaCha20-Poly1305)
+ * Internal NSS AEAD cipher CTX (GCM, ChaCha20-Poly1305)
  *
   *****************************************************************************/
 typedef struct _xmlSecNssAeadCipherCtx           xmlSecNssAeadCipherCtx,
@@ -73,6 +73,12 @@ struct _xmlSecNssAeadCipherCtx {
     int                     isIvPrepended;  /* iv is prepended to encrypted data or not */
     xmlSecBuffer            aad;
 
+    /*
+     * The NSS APIs used by these AEAD ciphers (CK_GCM_PARAMS_V3,
+     * CKM_AES_GCM, CKM_CHACHA20_POLY1305 and
+     * CK_SALSA20_CHACHA20_POLY1305_PARAMS) have been part of the public
+     * NSS header (lib/util/pkcs11t.h) since at least NSS 3.91.
+     */
 #ifndef XMLSEC_NO_AES
     CK_GCM_PARAMS_V3 gcm;
 #endif /* XMLSEC_NO_AES */
@@ -102,7 +108,7 @@ static int      xmlSecNssAeadCipherExecute       (xmlSecTransformPtr transform,
 static int      xmlSecNssAeadCipherCheckId       (xmlSecTransformPtr transform);
 
 
-/* Helper macro to define the AES GCM transform klass */
+/* Helper macro to define the AES GCM / ChaCha20-Poly1305 transform klass */
 #define XMLSEC_NSS_CIPHER_AEAD_KLASS_EX(name, nodeRead, nodeWrite)                                          \
 static xmlSecTransformKlass xmlSecNss ## name ## Klass = {                                                  \
     /* klass/object sizes */                                                                                \
@@ -197,7 +203,7 @@ xmlSecNssAeadCipherInitialize(xmlSecTransformPtr transform) {
     } else
 #endif /* XMLSEC_NO_CHACHA20 */
     if(1) {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -337,8 +343,10 @@ xmlSecNssAeadCipherGetKey(xmlSecNssAeadCipherCtxPtr ctx, CK_ATTRIBUTE_TYPE opera
 
 static int
 xmlSecNssAeadCipherEncrypt(xmlSecNssAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) {
-    xmlSecSize inSize, outSize;
-    xmlSecByte *plaintext, *outData;
+    static const xmlSecByte empty[] = { 0 };
+    xmlSecSize inSize, outSize, finalSize;
+    const xmlSecByte *plaintext;
+    xmlSecByte *outData;
     SECItem param = { siBuffer, NULL, 0 };
     PK11SymKey* symKey = NULL;
     unsigned int outputlen = 0, maxoutputlen, inputlen;
@@ -352,10 +360,9 @@ xmlSecNssAeadCipherEncrypt(xmlSecNssAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xm
     xmlSecAssert2(out != NULL, -1);
 
     inSize = xmlSecBufferGetSize(in);
-    xmlSecAssert2(inSize > 0, -1);
 
     plaintext = xmlSecBufferGetData(in);
-    xmlSecAssert2(plaintext != NULL, -1);
+    xmlSecAssert2(plaintext != NULL || inSize == 0, -1);
 
     if(!ctx->ivInitialized) {
         /* nonce was not in XML, generate a random one for encrypt */
@@ -396,7 +403,7 @@ xmlSecNssAeadCipherEncrypt(xmlSecNssAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xm
         xmlSecAssert2(outData != NULL, -1);
     }
 
-    /* get legnths */
+    /* get lengths */
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, inputlen, return(-1), NULL);
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(outSize, maxoutputlen, return(-1), NULL);
     outputlen = maxoutputlen;
@@ -418,7 +425,9 @@ xmlSecNssAeadCipherEncrypt(xmlSecNssAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xm
     /* encrypt */
     rv = PK11_Encrypt(symKey, ctx->mechanism, &param,
             outData, &outputlen, maxoutputlen,
-            plaintext, inputlen);
+            ((plaintext != NULL) ? plaintext : empty),
+            ((plaintext != NULL) ? inputlen : 0)
+        );
     if(rv != SECSuccess) {
         xmlSecNssError("PK11_Encrypt", NULL);
         PK11_FreeSymKey(symKey);
@@ -430,13 +439,14 @@ xmlSecNssAeadCipherEncrypt(xmlSecNssAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xm
     XMLSEC_SAFE_CAST_UINT_TO_SIZE(outputlen, outSize, return(-1), NULL);
     if(ctx->isIvPrepended) {
         /* GCM: IV was prepended to output */
-        ret = xmlSecBufferSetSize(out, outSize + sizeof(ctx->iv));
+        finalSize = outSize + sizeof(ctx->iv);
     } else {
         /* IV is in XML transform node, output is just ciphertext+tag */
-        ret = xmlSecBufferSetSize(out, outSize);
+        finalSize = outSize;
     }
+    ret = xmlSecBufferSetSize(out, finalSize);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, outSize);
+        xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, finalSize);
         return(-1);
     }
 
@@ -466,9 +476,12 @@ xmlSecNssAeadCipherDecrypt(xmlSecNssAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xm
     /* Handle IV/Nonce differently for GCM (prepended) vs ChaCha20-Poly1305 (in XML) */
     if(ctx->isIvPrepended) {
         /* GCM: iv is prepended to input */
+        if(inSize < (sizeof(ctx->iv) + XMLSEC_NSS_AEAD_CIPHER_TAG_SIZE)) {
+            xmlSecInvalidDataError("ciphertext too short", NULL);
+            return(-1);
+        }
         inData = xmlSecBufferGetData(in);
         xmlSecAssert2(inData != NULL, -1);
-        xmlSecAssert2(inSize >= sizeof(ctx->iv), -1);
         memcpy(ctx->iv, inData, sizeof(ctx->iv));
         inData += sizeof(ctx->iv);
         inSize -= sizeof(ctx->iv);
@@ -476,6 +489,10 @@ xmlSecNssAeadCipherDecrypt(xmlSecNssAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xm
         /* IV is in XML transform node (nonce was read in NodeRead), input is just ciphertext+tag */
         if(!ctx->ivInitialized) {
             xmlSecInvalidDataError("IV is expected to be in XML transform node", NULL);
+            return(-1);
+        }
+        if(inSize < XMLSEC_NSS_AEAD_CIPHER_TAG_SIZE) {
+            xmlSecInvalidDataError("ciphertext too short", NULL);
             return(-1);
         }
         inData = xmlSecBufferGetData(in);
@@ -499,7 +516,7 @@ xmlSecNssAeadCipherDecrypt(xmlSecNssAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xm
         return(-1);
     }
 
-    /* get legnths */
+    /* get lengths */
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, inputlen, return(-1), NULL);
     outputlen = maxoutputlen = inputlen;
 
@@ -582,10 +599,10 @@ xmlSecNssAeadCipherExecute(xmlSecTransformPtr transform, int last, xmlSecTransfo
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else if(transform->status == xmlSecTransformStatusNone) {
-        /* the only way we can get here is if there is no enough data in the input */
+        /* the only way we can get here is if there is not enough data in the input */
         xmlSecAssert2(last == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -612,6 +629,7 @@ xmlSecNssAeadCipherCtxSetupParamsGcm(xmlSecNssAeadCipherCtxPtr ctx, SECItem* par
 
     param->data  = (unsigned char *)&(ctx->gcm);
     param->len   = sizeof(ctx->gcm);
+    param->type  = siBuffer;
 
     return(0);
 }
@@ -663,6 +681,12 @@ xmlSecNssAeadCipherCtxSetupParamsChaCha20Poly1305(xmlSecNssAeadCipherCtxPtr ctx,
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(param != NULL, -1);
 
+    /* pAAD is NULL (with ulAADLen == 0) when the AAD buffer is empty, i.e. the
+     * XML carries no AAD. This is the correct value for NSS: the softoken
+     * requires (pAAD == NULL) == (ulAADLen == 0) and copies the AAD only under
+     * `if (pAAD)`, so a NULL pointer with zero length is the expected empty case.
+     * Do not substitute a non-NULL empty byte here (unlike the GnuTLS backend),
+     * as that would violate the NSS invariant. */
     ctx->nssChachaPolyParams.pNonce      = ctx->iv;
     ctx->nssChachaPolyParams.ulNonceLen  = XMLSEC_CHACHA20_NONCE_SIZE;
     ctx->nssChachaPolyParams.pAAD        = xmlSecBufferGetData(&(ctx->aad));
@@ -687,10 +711,11 @@ xmlSecNssAeadCipherNodeReadChaCha20Poly1305(xmlSecTransformPtr transform, xmlNod
     xmlSecAssert2(xmlSecNssAeadCipherCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssAeadCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecNssAeadCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->ivInitialized == 0, -1);
 
     ret = xmlSecTransformChaCha20Poly1305ParamsRead(node, &(ctx->aad), ctx->iv, sizeof(ctx->iv), &ivSize, &noncePresent);
     if((ret < 0) || (ivSize != XMLSEC_CHACHA20_NONCE_SIZE)) {
@@ -715,7 +740,7 @@ xmlSecNssAeadCipherNodeWriteChaCha20Poly1305(xmlSecTransformPtr transform, xmlNo
     xmlSecAssert2(xmlSecNssAeadCipherCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssAeadCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecNssAeadCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);

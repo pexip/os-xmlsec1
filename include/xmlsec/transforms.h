@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_TRANSFORMS_H__
-#define __XMLSEC_TRANSFORMS_H__
+#ifndef XMLSEC_TRANSFORMS_H
+#define XMLSEC_TRANSFORMS_H
 
 /**
  * @defgroup xmlsec_core_transforms Transforms Engine
@@ -16,6 +16,7 @@
  */
 
 #include <stdint.h>
+#include <stdio.h>
 
 #include <libxml/tree.h>
 #include <libxml/xpath.h>
@@ -61,11 +62,11 @@ XMLSEC_EXPORT int               xmlSecTransformIdsRegister      (xmlSecTransform
  * @brief The transform execution status.
  */
 typedef enum  {
-    xmlSecTransformStatusNone = 0,  /**< the status unknown. */
-    xmlSecTransformStatusWorking,  /**< the transform is executed. */
-    xmlSecTransformStatusFinished,  /**< the transform finished */
+    xmlSecTransformStatusNone = 0,  /**< the status is unknown. */
+    xmlSecTransformStatusWorking,  /**< the transform is being executed. */
+    xmlSecTransformStatusFinished,  /**< the transform finished. */
     xmlSecTransformStatusOk,  /**< the transform succeeded. */
-    xmlSecTransformStatusFail  /**< the transform failed (an error occur). */
+    xmlSecTransformStatusFail  /**< the transform failed (an error occurred). */
 } xmlSecTransformStatus;
 
 /**
@@ -112,7 +113,6 @@ typedef unsigned int                            xmlSecTransformUriType;
 
 /**
  * @brief The same-document ("#...") non-empty URI type.
- * @details The same document ("#...") but not empty ("") URI type.
  */
 #define xmlSecTransformUriTypeSameDocument      0x0002
 
@@ -145,7 +145,7 @@ typedef xmlSecByte                              xmlSecTransformDataType;
 
 /**
  * @brief The transform data type is unknown.
- * @details The transform data type is unknown or nor data expected.
+ * @details The transform data type is unknown or no data expected.
  */
 #define xmlSecTransformDataTypeUnknown          0x0000
 
@@ -155,7 +155,7 @@ typedef xmlSecByte                              xmlSecTransformDataType;
 #define xmlSecTransformDataTypeBin              0x0001
 
 /**
- * @brief The xml transform data.
+ * @brief The XML transform data.
  */
 #define xmlSecTransformDataTypeXml              0x0002
 
@@ -172,62 +172,62 @@ typedef unsigned int                            xmlSecTransformUsage;
 /**
  * @brief Transforms usage is unknown or undefined.
  */
-#define xmlSecTransformUsageUnknown             0x0000
+#define xmlSecTransformUsageUnknown                     0x0000
 
 /**
  * @brief Transform usable in dsig:Transform.
  * @details Transform could be used in &lt;dsig:Transform/&gt;.
  */
-#define xmlSecTransformUsageDSigTransform       0x0001
+#define xmlSecTransformUsageDSigTransform               0x0001
 
 /**
  * @brief Transform usable in dsig:CanonicalizationMethod.
  * @details Transform could be used in &lt;dsig:CanonicalizationMethod/&gt;.
  */
-#define xmlSecTransformUsageC14NMethod          0x0002
+#define xmlSecTransformUsageC14NMethod                  0x0002
 
 /**
  * @brief Transform usable in dsig:DigestMethod.
  * @details Transform could be used in &lt;dsig:DigestMethod/&gt;.
  */
-#define xmlSecTransformUsageDigestMethod        0x0004
+#define xmlSecTransformUsageDigestMethod                0x0004
 
 /**
  * @brief Transform usable in dsig:SignatureMethod.
  * @details Transform could be used in &lt;dsig:SignatureMethod/&gt;.
  */
-#define xmlSecTransformUsageSignatureMethod     0x0008
+#define xmlSecTransformUsageSignatureMethod             0x0008
 
 /**
  * @brief Transform usable in enc:EncryptionMethod.
  * @details Transform could be used in &lt;enc:EncryptionMethod/&gt;.
  */
-#define xmlSecTransformUsageEncryptionMethod    0x0010
+#define xmlSecTransformUsageEncryptionMethod            0x0010
 
 /**
  * @brief Transform usable in enc11:KeyDerivationMethod.
  * @details Transform could be used in &lt;enc11:KeyDerivationMethod/&gt;.
  */
-#define xmlSecTransformUsageKeyDerivationMethod 0x0020
+#define xmlSecTransformUsageKeyDerivationMethod         0x0020
 
 /**
  * @brief Transform usable in enc11:AgreementMethod.
  * @details Transform could be used in &lt;enc11:AgreementMethod/&gt;.
  */
-#define xmlSecTransformUsageAgreementMethod 0x0040
+#define xmlSecTransformUsageAgreementMethod             0x0040
 
 /**
  * @brief Transform usable in as:EncapsulationMechanism.
- * @details Transform is a KEM algorithm used in the &lt;as:EncapsulationMechanism/&gt; element:
+ * @details Transform could be used in &lt;as:EncapsulationMechanism/&gt; as a KEM algorithm:
  * on encrypt it encapsulates a symmetric key and writes the ciphertext to CipherValue;
  * on decrypt it reads the CipherValue and decapsulates to recover the key.
  */
-#define xmlSecTransformUsageEncapsulationMechanism 0x0080
+#define xmlSecTransformUsageEncapsulationMechanism      0x0080
 
 /**
- * @brief Transform could be used for operation.
+ * @brief Transform usable in any operation.
  */
-#define xmlSecTransformUsageAny                 0xFFFF
+#define xmlSecTransformUsageAny                         0xFFFF
 
 /******************************************************************************
  *
@@ -239,8 +239,8 @@ typedef unsigned int                            xmlSecTransformUsage;
  * @details The callback called after creating transforms chain but before
  * starting data processing. Application can use this callback to
  * do additional transforms chain verification or modification and
- * aborting transforms execution (if necessary).
- * @param transformCtx the pointer to transform's context.
+ * abort transforms execution (if necessary).
+ * @param transformCtx the pointer to the transforms context.
  * @return 0 on success and a negative value otherwise (in this case,
  * transforms chain will not be executed and xmlsec processing stops).
  */
@@ -255,11 +255,25 @@ typedef int             (*xmlSecTransformCtxPreExecuteCallback)         (xmlSecT
 #define XMLSEC_TRANSFORMCTX_FLAGS_USE_VISA3D_HACK               0x00000001
 
 /**
- * @brief Support ASN1 encoded ECDSA signature values.
- * @details If this flag is set then ASN1 encoded ECDSA signature values will be
+ * @brief Support ASN1 encoded DSA/ECDSA signature values.
+ * @details If this flag is set then ASN1 encoded DSA/ECDSA signature values will be
  * used (see https://github.com/lsh123/xmlsec/issues/995).
  */
 #define XMLSEC_TRANSFORMCTX_FLAGS_SUPPORT_ASN1_SIGNATURE_VALUES 0x00000002
+
+/**
+ * @brief Use the legacy (pre-spec-conformance) Relationship transform behaviour.
+ * @details If this flag is set then the Relationship transform restores its historical
+ * behaviour for two aspects that were changed to conform to ECMA-376 Part 2 (ISO/IEC
+ * 29500-2) section 10.6:
+ *   - foreign namespace declarations are written as a single unprefixed xmlns="..."
+ *     (the first declared namespace) instead of being filtered down to the Relationships
+ *     namespace only;
+ *   - text/comment/PI nodes are serialized (as spurious elements) instead of being removed.
+ * This flag exists purely for backward compatibility with documents signed by older xmlsec
+ * versions and is off by default.
+ */
+#define XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY           0x00000004
 
 
 /**
@@ -269,9 +283,9 @@ struct _xmlSecTransformCtx {
     /* user settings */
     void*                                       userData;  /**< the pointer to user data (xmlsec and xmlsec-crypto never touch this). */
     unsigned int                                flags;  /**< the bit mask flags to control transforms execution. */
-    unsigned int                                maxDepth;  /**< the maximum depth for transforms (eg Relationshi Transform) execution (if 0 then depth check is disabled). */
-    xmlSecSize                                  binaryChunkSize;  /**< the chunk of size for binary transforms processing. */
-    xmlSecTransformUriType                      enabledUris;  /**< the allowed transform data source uri types. */
+    unsigned int                                maxDepth;  /**< the maximum depth for transforms (eg Relationship Transform) execution (if 0 then depth check is disabled). */
+    xmlSecSize                                  binaryChunkSize;  /**< the chunk size for binary transforms processing. */
+    xmlSecTransformUriType                      enabledUris;  /**< the allowed transform data source uri types. By default only the Empty and SameDocument URI types are enabled; dereferencing local or remote URIs requires explicit opt-in. */
     xmlSecPtrList                               enabledTransforms;  /**< the list of enabled transforms; if list is empty (default) then all registered transforms are enabled. */
     xmlSecTransformCtxPreExecuteCallback        preExecCallback;  /**< the callback called after preparing transform chain and right before actual data processing; application can use this callback to change transforms parameters, insert additional transforms in the chain or do additional validation (and abort transform execution if needed). */
 
@@ -363,7 +377,7 @@ XMLSEC_EXPORT int                       xmlSecTransformCtxExtraKeyDataAdopt     
  * @brief The transform structure.
  */
 struct _xmlSecTransform {
-    xmlSecTransformId                   id;  /**< the transform id (pointer to #xmlSecTransformId). */
+    xmlSecTransformId                   id;  /**< the transform id (pointer to the transform klass). */
     xmlSecTransformOperation            operation;  /**< the transform's operation. */
     xmlSecTransformStatus               status;  /**< the current status. */
     xmlNodePtr                          hereNode;  /**< the pointer to transform's <dsig:Transform /> node. */
@@ -381,9 +395,9 @@ struct _xmlSecTransform {
     xmlSecNodeSetPtr                    outNodes;  /**< the output XML nodes. */
 
     /* used for some transform (e.g. KDF) to determine the desired output size */
-    xmlSecSize                          expectedOutputSize;  /**< the expected transform output size (used for key wraps). */
+    xmlSecSize                          expectedOutputSize;  /**< the expected transform output size (e.g. for KDF transforms). */
 
-    /* transform flags (use uintptr_t to insure struct size stays the same) )*/
+    /* transform flags (use uintptr_t to ensure struct size stays the same) */
     uintptr_t                           flags;  /**< the transform flags (eg user specified vs inserted by XMLSec). */
 
     /* reserved for the future */
@@ -602,7 +616,7 @@ typedef int             (*xmlSecTransformSetKeyMethod)          (xmlSecTransform
 /**
  * @brief The transform specific method to verify processing results.
  * @details The transform specific method to verify transform processing results
- * (used by digest and signature transforms). This method sets @p status
+ * (used by digest and signature transforms). This method sets the status
  * member of the xmlSecTransform structure to either #xmlSecTransformStatusOk
  * if verification succeeded or #xmlSecTransformStatusFail otherwise.
  * @param transform the pointer to transform object.
@@ -620,7 +634,7 @@ typedef int             (*xmlSecTransformVerifyMethod)          (xmlSecTransform
  * @details The transform specific method to process data from @p data and push
  * result to the next transform in the chain.
  * @param transform the pointer to transform object.
- * @param data the input binary data,
+ * @param data the input binary data.
  * @param dataSize the input data size.
  * @param final the flag: if set to 1 then it's the last
  *                              data chunk.
@@ -666,7 +680,7 @@ typedef int             (*xmlSecTransformPushXmlMethod)         (xmlSecTransform
  * @details The transform specific method to pop data from previous transform in the chain,
  * process the data and return result in @p nodes.
  * @param transform the pointer to transform object.
- * @param nodes the pointer to store popinter to result nodes.
+ * @param nodes the pointer to store pointer to result nodes.
  * @param transformCtx the pointer to transform context object.
  * @return 0 on success or a negative value otherwise.
  */
@@ -694,7 +708,7 @@ struct _xmlSecTransformKlass {
     xmlSecSize                          objSize;  /**< the transform object size. */
     const xmlChar*                      name;  /**< the transform's name. */
     const xmlChar*                      href;  /**< the transform's identification string (href). */
-    xmlSecTransformUsage                usage;  /**< the allowed transforms usages. */
+    xmlSecTransformUsage                usage;  /**< the allowed transform usages. */
 
     /* methods */
     xmlSecTransformInitializeMethod     initialize;  /**< the initialization method. */
@@ -709,14 +723,14 @@ struct _xmlSecTransformKlass {
     xmlSecTransformGetDataTypeMethod    getDataType;  /**< the input/output data type query method. */
 
     xmlSecTransformPushBinMethod        pushBin;  /**< the binary data "push thru chain" processing method. */
-    xmlSecTransformPopBinMethod         popBin;  /**< the binary data "pop from chain" procesing method. */
+    xmlSecTransformPopBinMethod         popBin;  /**< the binary data "pop from chain" processing method. */
     xmlSecTransformPushXmlMethod        pushXml;  /**< the XML data "push thru chain" processing method. */
-    xmlSecTransformPopXmlMethod         popXml;  /**< the XML data "pop from chain" procesing method. */
+    xmlSecTransformPopXmlMethod         popXml;  /**< the XML data "pop from chain" processing method. */
 
     /* low level method */
-    xmlSecTransformExecuteMethod        execute;  /**< the low level data processing method used  by default implementations of #pushBin, #popBin, #pushXml and #popXml. */
+    xmlSecTransformExecuteMethod        execute;  /**< the low level data processing method used by default implementations of #pushBin, #popBin, #pushXml and #popXml. */
 
-    /* reserved for future */
+    /* reserved for the future */
     void*                               reserved0;  /**< reserved for the future. */
     void*                               reserved1;  /**< reserved for the future. */
 };
@@ -772,7 +786,6 @@ XMLSEC_EXPORT void              xmlSecTransformBase64SetLineSize        (xmlSecT
                                                                          xmlSecSize lineSize);
 /**
  * @brief The inclusive C14N without comments transform klass.
- * @details The regular (inclusive) C14N without comments transform klass.
  */
 #define xmlSecTransformInclC14NId \
         xmlSecTransformInclC14NGetKlass()
@@ -780,7 +793,6 @@ XMLSEC_EXPORT xmlSecTransformId xmlSecTransformInclC14NGetKlass         (void);
 
 /**
  * @brief The inclusive C14N with comments transform klass.
- * @details The regular (inclusive) C14N with comments transform klass.
  */
 #define xmlSecTransformInclC14NWithCommentsId \
         xmlSecTransformInclC14NWithCommentsGetKlass()
@@ -788,7 +800,6 @@ XMLSEC_EXPORT xmlSecTransformId xmlSecTransformInclC14NWithCommentsGetKlass(void
 
 /**
  * @brief The inclusive C14N 1.1 without comments transform klass.
- * @details The regular (inclusive) C14N 1.1 without comments transform klass.
  */
 #define xmlSecTransformInclC14N11Id \
         xmlSecTransformInclC14N11GetKlass()
@@ -796,15 +807,13 @@ XMLSEC_EXPORT xmlSecTransformId xmlSecTransformInclC14N11GetKlass       (void);
 
 /**
  * @brief The inclusive C14N 1.1 with comments transform klass.
- * @details The regular (inclusive) C14N 1.1 with comments transform klass.
  */
 #define xmlSecTransformInclC14N11WithCommentsId \
         xmlSecTransformInclC14N11WithCommentsGetKlass()
 XMLSEC_EXPORT xmlSecTransformId xmlSecTransformInclC14N11WithCommentsGetKlass(void);
 
 /**
- * @brief The exclusive C14N without comments transform.
- * @details The exclusive C14N without comments transform klass.
+ * @brief The exclusive C14N without comments transform klass.
  */
 #define xmlSecTransformExclC14NId \
         xmlSecTransformExclC14NGetKlass()
@@ -904,6 +913,6 @@ XMLSEC_EXPORT void              xmlSecTransformHmacSetMinOutputBitsSize(xmlSecSi
 }
 #endif /* __cplusplus */
 
-/** @} */ /** xmlsec_core_transforms */
+/** @} */ /* xmlsec_core_transforms */
 
-#endif /* __XMLSEC_TRANSFORMS_H__ */
+#endif /* XMLSEC_TRANSFORMS_H */

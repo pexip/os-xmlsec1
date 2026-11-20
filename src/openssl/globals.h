@@ -8,8 +8,8 @@
 /**
  * @brief Internal global header for OpenSSL used during compilation.
  */
-#ifndef __XMLSEC_GLOBALS_H__
-#define __XMLSEC_GLOBALS_H__
+#ifndef XMLSEC_OPENSSL_GLOBALS_H
+#define XMLSEC_OPENSSL_GLOBALS_H
 
 /**
  * Use autoconf defines if present.
@@ -18,10 +18,19 @@
 #include "config.h"
 #endif /* HAVE_CONFIG_H */
 
-#include <openssl/crypto.h>
+#include <stdint.h>
 
+#include <openssl/crypto.h>
+#include <openssl/err.h>
+
+#ifndef IN_XMLSEC_CRYPTO
 #define IN_XMLSEC_CRYPTO
+#endif /* IN_XMLSEC_CRYPTO */
+
+#ifndef XMLSEC_PRIVATE
 #define XMLSEC_PRIVATE
+#endif /* XMLSEC_PRIVATE */
+
 
 /* Include common error helper macros. */
 #include "../errors_helpers.h"
@@ -32,22 +41,22 @@
  */
 #define XMLSEC_OPENSSL_ERROR_BUFFER_SIZE                1024
 
-/** AWS LC and OpenSSL have different types for error code type */
-#ifdef OPENSSL_IS_AWSLC
+/** AWS-LC, BoringSSL and OpenSSL use different types for the error code */
+#if defined(OPENSSL_IS_BORINGSSL) || defined(OPENSSL_IS_AWSLC)
 typedef uint32_t xmlSecOpenSSLErrorType;
-#else /* OPENSSL_IS_AWSLC */
+#else /* defined(OPENSSL_IS_BORINGSSL) || defined(OPENSSL_IS_AWSLC) */
 typedef unsigned long xmlSecOpenSSLErrorType;
-#endif /* ! OPENSSL_IS_AWSLC */
+#endif /* defined(OPENSSL_IS_BORINGSSL) || defined(OPENSSL_IS_AWSLC) */
 
 
 /**
  * @brief Macro. Reports OpenSSL crypto errors.
- * @details Macro. The XMLSec library macro for reporting OpenSSL crypro errors.
+ * @details Macro. The XMLSec library macro for reporting OpenSSL crypto errors.
  * @param errorFunction the failed function name.
- * @param errorObject the error specific error object (e.g. transform, key data, etc).
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
  */
 #define xmlSecOpenSSLError(errorFunction, errorObject)      \
-    {                                                       \
+    do {                                                    \
         char _openssl_error_buf[XMLSEC_OPENSSL_ERROR_BUFFER_SIZE]; \
         xmlSecOpenSSLErrorType _openssl_error_code = ERR_peek_last_error(); \
         ERR_error_string_n(_openssl_error_code, _openssl_error_buf, sizeof(_openssl_error_buf)); \
@@ -58,18 +67,19 @@ typedef unsigned long xmlSecOpenSSLErrorType;
                     "openssl error: %s",                    \
                     xmlSecErrorsSafeString(_openssl_error_buf) \
         );                                                  \
-    }
+    } while(0)
 
 
 /**
  * @brief Macro. Reports OpenSSL crypto errors.
- * @details Macro. The XMLSec library macro for reporting OpenSSL crypro errors.
+ * @details Macro. The XMLSec library macro for reporting OpenSSL crypto errors.
  * @param errorFunction the failed function name.
- * @param errorObject the error specific error object (e.g. transform, key data, etc).
- * @param msg the extra message.
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
+ * @param msg the extra message (must be a string literal, it is concatenated with the backend error suffix at compile time).
  * @param param the extra message param.
  */
 #define xmlSecOpenSSLError2(errorFunction, errorObject, msg, param) \
+    do {                                                            \
         char _openssl_error_buf[XMLSEC_OPENSSL_ERROR_BUFFER_SIZE];  \
         xmlSecOpenSSLErrorType _openssl_error_code = ERR_peek_last_error();  \
         ERR_error_string_n(_openssl_error_code, _openssl_error_buf, sizeof(_openssl_error_buf)); \
@@ -81,17 +91,19 @@ typedef unsigned long xmlSecOpenSSLErrorType;
                     (param),                                \
                     xmlSecErrorsSafeString(_openssl_error_buf) \
         );                                                  \
+    } while(0)
 
 /**
  * @brief Macro. Reports OpenSSL crypto errors.
- * @details Macro. The XMLSec library macro for reporting OpenSSL crypro errors.
+ * @details Macro. The XMLSec library macro for reporting OpenSSL crypto errors.
  * @param errorFunction the failed function name.
- * @param errorObject the error specific error object (e.g. transform, key data, etc).
- * @param msg the extra message.
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
+ * @param msg the extra message (must be a string literal, it is concatenated with the backend error suffix at compile time).
  * @param param1 the extra message param1.
  * @param param2 the extra message param2.
  */
 #define xmlSecOpenSSLError3(errorFunction, errorObject, msg, param1, param2) \
+    do {                                                                    \
         char _openssl_error_buf[XMLSEC_OPENSSL_ERROR_BUFFER_SIZE];  \
         xmlSecOpenSSLErrorType _openssl_error_code = ERR_peek_last_error();  \
         ERR_error_string_n(_openssl_error_code, _openssl_error_buf, sizeof(_openssl_error_buf)); \
@@ -104,5 +116,6 @@ typedef unsigned long xmlSecOpenSSLErrorType;
                     (param2),                               \
                     xmlSecErrorsSafeString(_openssl_error_buf) \
         );                                                  \
+    } while(0)
 
-#endif /* ! __XMLSEC_GLOBALS_H__ */
+#endif /* XMLSEC_OPENSSL_GLOBALS_H */

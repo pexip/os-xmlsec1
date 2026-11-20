@@ -13,12 +13,8 @@
 
 #ifndef XMLSEC_NO_X509
 
-#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
-#include <errno.h>
-#include <time.h>
 
 #include <gnutls/gnutls.h>
 #include <gnutls/abstract.h>
@@ -196,7 +192,7 @@ xmlSecGnuTLSX509CertDup(gnutls_x509_crt_t src) {
 }
 
 
-/* returns 1 if self signed; 0 - if not; <0 on error*/
+/* returns 1 if self signed; 0 - if not */
 int
 xmlSecGnuTLSX509CertIsSelfSigned(gnutls_x509_crt_t cert) {
     unsigned ret;
@@ -322,8 +318,7 @@ int
 xmlSecGnuTLSX509DigestWrite(gnutls_x509_crt_t cert, const xmlChar* algorithm, xmlSecBufferPtr buf) {
     gnutls_digest_algorithm_t digestAlgo;
     xmlSecByte md[XMLSEC_GNUTLS_MAX_DIGEST_SIZE];
-    size_t mdLen = sizeof(md);
-    xmlSecSize mdSize;
+    xmlSecSize mdSize = sizeof(md);
     int err;
     int ret;
 
@@ -336,12 +331,11 @@ xmlSecGnuTLSX509DigestWrite(gnutls_x509_crt_t cert, const xmlChar* algorithm, xm
         return(-1);
     }
 
-    err = gnutls_x509_crt_get_fingerprint(cert, digestAlgo, md, &mdLen);
-    if((err != GNUTLS_E_SUCCESS) || (mdLen <= 0)) {
+    err = gnutls_x509_crt_get_fingerprint(cert, digestAlgo, md, &mdSize);
+    if((err != GNUTLS_E_SUCCESS) || (mdSize <= 0)) {
         xmlSecGnuTLSError("gnutls_x509_crt_get_fingerprint", err, NULL);
         return(-1);
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(mdLen, mdSize, return(-1), NULL);
 
     ret = xmlSecBufferSetData(buf, md, mdSize);
     if(ret < 0) {
@@ -404,8 +398,7 @@ xmlSecGnuTLSX509CertRead(const xmlSecByte* buf, xmlSecSize size, xmlSecKeyDataFo
 
 int
 xmlSecGnuTLSX509CertDerWrite(gnutls_x509_crt_t cert, xmlSecBufferPtr buf) {
-    size_t bufSizeT = 0;
-    xmlSecSize bufSize;
+    xmlSecSize bufSize = 0;
     xmlSecByte * bufData;
     int ret;
     int err;
@@ -414,12 +407,11 @@ xmlSecGnuTLSX509CertDerWrite(gnutls_x509_crt_t cert, xmlSecBufferPtr buf) {
     xmlSecAssert2(buf != NULL, -1);
 
     /* get size */
-    err = gnutls_x509_crt_export(cert, GNUTLS_X509_FMT_DER, NULL, &bufSizeT);
-    if((err != GNUTLS_E_SHORT_MEMORY_BUFFER) || (bufSizeT <= 0)) {
+    err = gnutls_x509_crt_export(cert, GNUTLS_X509_FMT_DER, NULL, &bufSize);
+    if((err != GNUTLS_E_SHORT_MEMORY_BUFFER) || (bufSize <= 0)) {
         xmlSecGnuTLSError("gnutls_x509_crt_export(GNUTLS_X509_FMT_DER)", err, NULL);
         return(-1);
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(bufSizeT, bufSize, return(-1), NULL);
 
     /* allocate buffer */
     ret = xmlSecBufferSetSize(buf, bufSize);
@@ -432,7 +424,7 @@ xmlSecGnuTLSX509CertDerWrite(gnutls_x509_crt_t cert, xmlSecBufferPtr buf) {
     xmlSecAssert2(bufData != NULL, -1);
 
     /* write it out */
-    err = gnutls_x509_crt_export(cert, GNUTLS_X509_FMT_DER, bufData, &bufSizeT);
+    err = gnutls_x509_crt_export(cert, GNUTLS_X509_FMT_DER, bufData, &bufSize);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_x509_crt_export(GNUTLS_X509_FMT_DER)", err, NULL);
         return(-1);
@@ -581,6 +573,7 @@ void xmlSecGnuTLSX509FindCertCtxFinalize(xmlSecGnuTLSX509FindCertCtxPtr ctx) {
 static int
 xmlSecGnuTLSX509MatchBySubjectName(gnutls_x509_crt_t cert, const xmlChar* subjectName) {
     xmlChar * certSubjectName;
+    int ret;
 
     xmlSecAssert2(cert != NULL, -1);
 
@@ -590,11 +583,18 @@ xmlSecGnuTLSX509MatchBySubjectName(gnutls_x509_crt_t cert, const xmlChar* subjec
 
     certSubjectName = xmlSecGnuTLSX509CertGetSubjectDN(cert);
     if(certSubjectName == NULL) {
+        /* the cert has no subject DN (or the getter has logged an error):
+         * treat it as a non-matching cert instead of failing the whole scan */
         return(0);
     }
 
-    /* returns 1 if equal */
-    if(xmlSecGnuTLSX509DnsEqual(subjectName, certSubjectName) != 1) {
+    /* returns 1 if equal, -1 on error */
+    ret = xmlSecGnuTLSX509DnsEqual(subjectName, certSubjectName);
+    if(ret < 0) {
+        xmlFree(certSubjectName);
+        return(-1);
+    }
+    if(ret != 1) {
         xmlFree(certSubjectName);
         return(0);
     }
@@ -605,9 +605,10 @@ xmlSecGnuTLSX509MatchBySubjectName(gnutls_x509_crt_t cert, const xmlChar* subjec
 }
 
 static int
-xmlSecGnuTLSX509MatchByIssuer(gnutls_x509_crt_t cert,  const xmlChar* issuerName, const xmlChar* issuerSerial) {
+xmlSecGnuTLSX509MatchByIssuer(gnutls_x509_crt_t cert, const xmlChar* issuerName, const xmlChar* issuerSerial) {
     xmlChar* certIssuerSerial;
     xmlChar* certIssuerName;
+    int ret;
 
     xmlSecAssert2(cert != NULL, -1);
 
@@ -616,14 +617,31 @@ xmlSecGnuTLSX509MatchByIssuer(gnutls_x509_crt_t cert,  const xmlChar* issuerName
     }
 
     certIssuerName = xmlSecGnuTLSX509CertGetIssuerDN(cert);
-    if((certIssuerName == NULL) || (xmlSecGnuTLSX509DnsEqual(issuerName, certIssuerName) != 1)) {
+    if(certIssuerName == NULL) {
+        /* the cert has no issuer DN (or the getter has logged an error):
+         * treat it as a non-matching cert instead of failing the whole scan */
+        return(0);
+    }
+
+    /* returns 1 if equal, -1 on error */
+    ret = xmlSecGnuTLSX509DnsEqual(issuerName, certIssuerName);
+    if(ret < 0) {
+        xmlFree(certIssuerName);
+        return(-1);
+    }
+    if(ret != 1) {
         xmlFree(certIssuerName);
         return(0);
     }
     xmlFree(certIssuerName);
 
     certIssuerSerial = xmlSecGnuTLSX509CertGetIssuerSerial(cert);
-    if((certIssuerSerial == NULL) || (!xmlStrEqual(issuerSerial, certIssuerSerial))) {
+    if(certIssuerSerial == NULL) {
+        /* the cert has no issuer serial (or the getter has logged an error):
+         * treat it as a non-matching cert instead of failing the whole scan */
+        return(0);
+    }
+    if(!xmlStrEqual(issuerSerial, certIssuerSerial)) {
         xmlFree(certIssuerSerial);
         return(0);
     }
@@ -643,7 +661,6 @@ xmlSecGnuTLSX509MatchBySki(gnutls_x509_crt_t cert, const xmlSecByte* ski, xmlSec
         return(0);
     }
 
-    /* TODO: get rid of xmlSecGnuTLSX509CertCompareSKI */
     /* returns 0 if matched */
     ret = xmlSecGnuTLSX509CertCompareSKI(cert, ski, skiSize);
     if(ret < 0) {
@@ -919,8 +936,7 @@ xmlSecGnuTLSX509CrlRead(const xmlSecByte* buf, xmlSecSize size, xmlSecKeyDataFor
 
 int
 xmlSecGnuTLSX509CrlDerWrite(gnutls_x509_crl_t crl, xmlSecBufferPtr buf) {
-    size_t bufSizeT = 0;
-    xmlSecSize bufSize;
+    xmlSecSize bufSize = 0;
     xmlSecByte * bufData;
     int ret;
     int err;
@@ -929,12 +945,11 @@ xmlSecGnuTLSX509CrlDerWrite(gnutls_x509_crl_t crl, xmlSecBufferPtr buf) {
     xmlSecAssert2(buf != NULL, -1);
 
     /* get size */
-    err = gnutls_x509_crl_export(crl, GNUTLS_X509_FMT_DER, NULL, &bufSizeT);
-    if((err != GNUTLS_E_SHORT_MEMORY_BUFFER) || (bufSizeT <= 0)) {
+    err = gnutls_x509_crl_export(crl, GNUTLS_X509_FMT_DER, NULL, &bufSize);
+    if((err != GNUTLS_E_SHORT_MEMORY_BUFFER) || (bufSize <= 0)) {
         xmlSecGnuTLSError("gnutls_x509_crl_export(GNUTLS_X509_FMT_DER)", err, NULL);
         return(-1);
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(bufSizeT, bufSize, return(-1), NULL);
 
     /* allocate buffer */
     ret = xmlSecBufferSetSize(buf, bufSize);
@@ -947,7 +962,7 @@ xmlSecGnuTLSX509CrlDerWrite(gnutls_x509_crl_t crl, xmlSecBufferPtr buf) {
     xmlSecAssert2(bufData != NULL, -1);
 
     /* write it out */
-    err = gnutls_x509_crl_export(crl,GNUTLS_X509_FMT_DER, bufData, &bufSizeT);
+    err = gnutls_x509_crl_export(crl, GNUTLS_X509_FMT_DER, bufData, &bufSize);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_x509_crl_export(GNUTLS_X509_FMT_DER)", err, NULL);
         return(-1);
@@ -999,6 +1014,7 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
     gnutls_x509_privkey_t * priv_key, gnutls_x509_crt_t * key_cert, xmlSecPtrListPtr certsList,
     xmlChar ** keyName
 ) {
+    static const char empty[] = "";
     gnutls_pkcs12_t pkcs12 = NULL;
     gnutls_pkcs12_bag_t bag = NULL;
     gnutls_x509_crt_t cert = NULL;
@@ -1009,18 +1025,26 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
     int idx;
     int err;
     int ret;
+    const char * safePwd;
 
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(dataSize > 0, -1);
     xmlSecAssert2(priv_key != NULL, -1);
     xmlSecAssert2((*priv_key) == NULL, -1);
-    xmlSecAssert2(key_cert!= NULL, -1);
+    xmlSecAssert2(key_cert != NULL, -1);
     xmlSecAssert2((*key_cert) == NULL, -1);
     xmlSecAssert2(certsList != NULL, -1);
     xmlSecAssert2(keyName != NULL, -1);
     xmlSecAssert2((*keyName) == NULL, -1);
 
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(dataSize, dataLen, return(-1), NULL);
+
+    /* GnuTLS >= 3.8 calls strlen() on the password in the PBMAC1 (RFC 7292)
+     * MAC verification path (and in the bag decryption / encrypted key import
+     * paths), so a NULL password must be normalized to an empty string, which
+     * is the conventional "no password" value (the OpenSSL backend treats a
+     * NULL password as an empty password). */
+    safePwd = (pwd != NULL) ? pwd : empty;
 
     /* read pkcs12 in internal structure */
     err = gnutls_pkcs12_init(&pkcs12);
@@ -1037,11 +1061,20 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
         goto done;
     }
 
-    /* verify */
-    err = gnutls_pkcs12_verify_mac(pkcs12, pwd);
-    if(err != GNUTLS_E_SUCCESS) {
-        xmlSecGnuTLSError("gnutls_pkcs12_verify_mac", err, NULL);
+    /* verify the MAC; macData is OPTIONAL per RFC 7292, so skip
+     * verification if the pkcs12 object does not contain a MAC */
+    err = gnutls_pkcs12_mac_info(pkcs12, NULL, NULL, NULL, NULL, NULL);
+    if(err == GNUTLS_E_INVALID_REQUEST) {
+        /* no MAC in the pkcs12 object, nothing to verify */
+    } else if(err != GNUTLS_E_SUCCESS) {
+        xmlSecGnuTLSError("gnutls_pkcs12_mac_info", err, NULL);
         goto done;
+    } else {
+        err = gnutls_pkcs12_verify_mac(pkcs12, safePwd);
+        if(err != GNUTLS_E_SUCCESS) {
+            xmlSecGnuTLSError("gnutls_pkcs12_verify_mac", err, NULL);
+            goto done;
+        }
     }
 
     /* scan the pkcs structure and find the first private key */
@@ -1065,6 +1098,24 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
             goto done;
         }
 
+        /* get the element count first; an empty bag (0 elements) is
+         * harmless and skipped (per RFC 7292 a SafeContents holds at
+         * least one SafeBag, so this can only happen with malformed
+         * input). Checking the count first also avoids calling
+         * gnutls_pkcs12_bag_get_type(bag, 0) on a bag that has no
+         * elements. */
+        elements_in_bag = gnutls_pkcs12_bag_get_count(bag);
+        if(elements_in_bag < 0) {
+            xmlSecGnuTLSError("gnutls_pkcs12_bag_get_count", elements_in_bag, NULL);
+            goto done;
+        }
+        if(elements_in_bag == 0) {
+            /* nothing to do with an empty bag */
+            gnutls_pkcs12_bag_deinit(bag);
+            bag = NULL;
+            continue;
+        }
+
         /* check if we need to decrypt the bag */
         bag_type = gnutls_pkcs12_bag_get_type(bag, 0);
         if(bag_type < 0) {
@@ -1072,19 +1123,20 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
             goto done;
         }
         if(bag_type == GNUTLS_BAG_ENCRYPTED) {
-            err = gnutls_pkcs12_bag_decrypt(bag, pwd);
+            err = gnutls_pkcs12_bag_decrypt(bag, safePwd);
             if(err != GNUTLS_E_SUCCESS) {
                 xmlSecGnuTLSError("gnutls_pkcs12_bag_decrypt", err, NULL);
+                goto done;
+            }
+            /* the element count changes after decryption */
+            elements_in_bag = gnutls_pkcs12_bag_get_count(bag);
+            if(elements_in_bag < 0) {
+                xmlSecGnuTLSError("gnutls_pkcs12_bag_get_count", elements_in_bag, NULL);
                 goto done;
             }
         }
 
         /* scan elements in bag */
-        elements_in_bag = gnutls_pkcs12_bag_get_count(bag);
-        if(elements_in_bag < 0) {
-            xmlSecGnuTLSError("gnutls_pkcs12_bag_get_count", elements_in_bag, NULL);
-            goto done;
-        }
         XMLSEC_SAFE_CAST_INT_TO_UINT(elements_in_bag, num, goto done, NULL);
         for(ii = 0; ii < num; ++ii) {
             bag_type = gnutls_pkcs12_bag_get_type(bag, ii);
@@ -1112,7 +1164,7 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
 
                     err = gnutls_x509_privkey_import_pkcs8((*priv_key),
                                 &datum, GNUTLS_X509_FMT_DER,
-                                pwd,
+                                safePwd,
                                 (bag_type == GNUTLS_BAG_PKCS8_KEY) ? GNUTLS_PKCS_PLAIN : 0);
                     if(err != GNUTLS_E_SUCCESS) {
                         xmlSecGnuTLSError("gnutls_x509_privkey_import_pkcs8", err, NULL);
@@ -1200,8 +1252,9 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
             cert_id_size = sizeof(cert_id);
             err = gnutls_x509_crt_get_key_id(tmp, 0, cert_id, &cert_id_size);
             if(err != GNUTLS_E_SUCCESS) {
+                /* can't get the key id of this certificate, skip it */
                 xmlSecGnuTLSError("gnutls_x509_crt_get_key_id", err, NULL);
-                goto done;
+                continue;
             }
 
             /* if key ids match, then this is THE key cert!!! */
@@ -1229,6 +1282,15 @@ xmlSecGnuTLSPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
     res = 0;
 
 done:
+    /* on failure, make sure no output is left allocated */
+    if((res < 0) && ((*priv_key) != NULL)) {
+        gnutls_x509_privkey_deinit(*priv_key);
+        (*priv_key) = NULL;
+    }
+    if((res < 0) && ((*keyName) != NULL)) {
+        xmlFree(*keyName);
+        (*keyName) = NULL;
+    }
     if(cert != NULL) {
         gnutls_x509_crt_deinit(cert);
     }
@@ -1272,11 +1334,30 @@ xmlSecGnuTLSDnAttrsDeinitialize(xmlSecGnuTLSDnAttr * attrs, xmlSecSize attrsSize
     memset(attrs, 0, attrsSize * sizeof(xmlSecGnuTLSDnAttr));
 }
 
+static int
+xmlSecGnuTLSDnAttrKeyMatch(const xmlChar * key1, const xmlChar * key2) {
+    /* simple case */
+    if(xmlStrcasecmp(key1, key2) == 0) {
+        return(1);
+    }
+
+    /* special case for emailAddress (as usual) */
+    if((xmlStrcasecmp(key1, BAD_CAST "emailAddress") == 0) &&
+       (xmlStrcasecmp(key2, BAD_CAST "email") == 0))
+    {
+        return(1);
+    }
+    if((xmlStrcasecmp(key1, BAD_CAST "email") == 0) &&
+       (xmlStrcasecmp(key2, BAD_CAST "emailAddress") == 0))
+    {
+        return(1);
+    }
+
+    return(0);
+}
+
 const xmlSecGnuTLSDnAttr *
-xmlSecGnuTLSDnAttrrsFind(const xmlSecGnuTLSDnAttr * attrs,
-                         xmlSecSize attrsSize,
-                         const xmlChar * key)
-{
+xmlSecGnuTLSDnAttrsFind(const xmlSecGnuTLSDnAttr * attrs, xmlSecSize attrsSize, const xmlChar * key) {
     xmlSecSize ii;
 
     xmlSecAssert2(attrs != NULL, NULL);
@@ -1284,20 +1365,7 @@ xmlSecGnuTLSDnAttrrsFind(const xmlSecGnuTLSDnAttr * attrs,
     xmlSecAssert2(key != NULL, NULL);
 
     for(ii = 0; ii < attrsSize; ++ii) {
-        /* simple case */
-        if(xmlStrcasecmp(key, attrs[ii].key) == 0) {
-            return(&(attrs[ii]));
-        }
-
-        /* special case for emailAddress (as usual) */
-        if((xmlStrcasecmp(key, BAD_CAST "emailAddress") == 0) &&
-           (xmlStrcasecmp(attrs[ii].key, BAD_CAST "email") == 0))
-        {
-            return(&(attrs[ii]));
-        }
-        if((xmlStrcasecmp(key, BAD_CAST "email") == 0) &&
-           (xmlStrcasecmp(attrs[ii].key, BAD_CAST "emailAddress") == 0))
-        {
+        if((attrs[ii].key != NULL) && xmlSecGnuTLSDnAttrKeyMatch(key, attrs[ii].key)) {
             return(&(attrs[ii]));
         }
     }
@@ -1307,52 +1375,78 @@ xmlSecGnuTLSDnAttrrsFind(const xmlSecGnuTLSDnAttr * attrs,
 }
 
 int
-xmlSecGnuTLSDnAttrsEqual(const xmlSecGnuTLSDnAttr * ll, xmlSecSize llSize,
-                         const xmlSecGnuTLSDnAttr * rr, xmlSecSize rrSize)
+xmlSecGnuTLSDnAttrsEqual(const xmlSecGnuTLSDnAttr * left, xmlSecSize leftSize,
+                          const xmlSecGnuTLSDnAttr * right, xmlSecSize rightSize)
 {
-    xmlSecSize llNum = 0;
-    xmlSecSize rrNum = 0;
-    const xmlSecGnuTLSDnAttr * tmp;
+    xmlSecSize leftNum = 0;
+    xmlSecSize rightNum = 0;
+    int * rightUsed = NULL;
     xmlSecSize ii;
+    xmlSecSize jj;
+    int res = -1;
 
-    xmlSecAssert2(ll != NULL, -1);
-    xmlSecAssert2(llSize > 0, -1);
-    xmlSecAssert2(rr != NULL, -1);
-    xmlSecAssert2(rrSize > 0, -1);
+    xmlSecAssert2(left != NULL, -1);
+    xmlSecAssert2(leftSize > 0, -1);
+    xmlSecAssert2(right != NULL, -1);
+    xmlSecAssert2(rightSize > 0, -1);
 
-    /* compare number of non-nullattributes */
-    for(ii = 0; ii < llSize; ++ii) {
-        if(ll[ii].key != NULL) {
-            ++llNum;
+    /* compare number of non-null attributes */
+    for(ii = 0; ii < leftSize; ++ii) {
+        if(left[ii].key != NULL) {
+            ++leftNum;
         }
     }
-    for(ii = 0; ii < rrSize; ++ii) {
-        if(rr[ii].key != NULL) {
-            ++rrNum;
+    for(ii = 0; ii < rightSize; ++ii) {
+        if(right[ii].key != NULL) {
+            ++rightNum;
         }
     }
-    if(llNum != rrNum) {
+    if(leftNum != rightNum) {
         return(0);
     }
 
-    /* make sure that all ll attrs are equal to rr attrs */
-    for(ii = 0; ii < llSize; ++ii) {
-        if(ll[ii].key == NULL) {
+    rightUsed = (int *)xmlMalloc(sizeof(int) * rightSize);
+    if(rightUsed == NULL) {
+        xmlSecMallocError(sizeof(int) * rightSize, NULL);
+        goto done;
+    }
+    memset(rightUsed, 0, sizeof(int) * rightSize);
+
+    /* make sure that each left attr matches a unique right attr with the
+     * same key and value; a right attr may be matched at most once, so
+     * duplicate keys are compared positionally as well */
+    for(ii = 0; (ii < leftSize) && (res == -1); ++ii) {
+        if(left[ii].key == NULL) {
             continue;
         }
 
-        tmp = xmlSecGnuTLSDnAttrrsFind(rr, rrSize, ll[ii].key);
-        if(tmp == NULL) {
-            return(0); /* attribute was not found */
+        for(jj = 0; (jj < rightSize) && (res == -1); ++jj) {
+            if((right[jj].key == NULL) || (rightUsed[jj] != 0)) {
+                continue;
+            }
+            if(!xmlSecGnuTLSDnAttrKeyMatch(left[ii].key, right[jj].key)) {
+                continue;
+            }
+            if(!xmlStrEqual(left[ii].value, right[jj].value)) {
+                continue;
+            }
+            rightUsed[jj] = 1;
+            break;
         }
-
-        if(!xmlStrEqual(ll[ii].value, tmp->value)) {
-            return(0); /* different values */
+        if(jj == rightSize) {
+            res = 0; /* no matching right attribute */
+            goto done;
         }
     }
 
-    /* good!!! */
-    return(1);
+    /* success */
+    res = 1;
+
+done:
+    if(rightUsed != NULL) {
+        xmlFree(rightUsed);
+    }
+    return(res);
 }
 
 /*
@@ -1429,6 +1523,7 @@ xmlSecGnuTLSDnAttrsParse(const xmlChar * dn,
 {
     xmlChar * tmp = NULL;
     xmlChar * p;
+    xmlChar * lastEscaped = NULL;
     xmlChar ch;
     enum xmlSecGnuTLSDnParseState state;
     int slash;
@@ -1475,6 +1570,10 @@ xmlSecGnuTLSDnAttrsParse(const xmlChar * dn,
                 while((p > tmp) && (XMLSEC_GNUTLS_IS_SPACE(*(p - 1)))) {
                     *(--p) = '\0';
                 }
+                if(p == tmp) {
+                    xmlSecInvalidDataError("empty attribute key in DN", NULL);
+                    goto done;
+                }
 
                 /* insert into the attrs */
                 if(pos >= attrsSize) {
@@ -1493,10 +1592,21 @@ xmlSecGnuTLSDnAttrsParse(const xmlChar * dn,
             }
             break;
         case xmlSecGnuTLSDnParseState_BeforeString:
-            if(!XMLSEC_GNUTLS_IS_SPACE(ch)) {
+            if(ch == '\0') {
+                /* the last name component has an empty unquoted value */
+                *(p) = '\0';
+                attrs[pos].value = xmlStrdup(tmp);
+                if(attrs[pos].value == NULL) {
+                    xmlSecStrdupError(tmp, NULL);
+                    goto done;
+                }
+                state = xmlSecGnuTLSDnParseState_BeforeNameComponent;
+                ++pos;
+            } else if(!XMLSEC_GNUTLS_IS_SPACE(ch)) {
                 if(ch != '\"') {
                     state = xmlSecGnuTLSDnParseState_String;
                     slash = 0;
+                    lastEscaped = NULL;
                     --dn; /* small hack, so we can look at the same char
                            again with the correct state */
                 } else {
@@ -1511,12 +1621,14 @@ xmlSecGnuTLSDnAttrsParse(const xmlChar * dn,
             if(slash == 1) {
                 *(p++) = ch; /* we are sure we have enough buffer */
                 slash = 0;
+                lastEscaped = (p - 1); /* remember the escaped char, it must not be stripped */
             } else if(ch == '\\') {
                 slash = 1;
             } else if((ch == ',') || (ch == ';') || (ch == '\0')) {
                 *(p) = '\0';
-                /* remove spaces back */
-                while((p > tmp) && (XMLSEC_GNUTLS_IS_SPACE(*(p - 1)))) {
+                /* remove spaces back, but keep a backslash-escaped trailing space
+                 * (GnuTLS emits "CN=abc\ " for values ending in a space) */
+                while((p > tmp) && (XMLSEC_GNUTLS_IS_SPACE(*(p - 1))) && ((p - 1) != lastEscaped)) {
                     *(--p) = '\0';
                 }
 
@@ -1590,5 +1702,9 @@ done:
     return(res);
 }
 
+#else /* XMLSEC_NO_X509 */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_X509 */

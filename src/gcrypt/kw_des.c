@@ -96,7 +96,7 @@ typedef xmlSecTransformKWDes3Ctx xmlSecGCryptKWDes3Ctx,
 
 /******************************************************************************
  *
- * Tripple DES KW transforms
+ * Triple DES KW transforms
  *
  * xmlSecTransform + xmlSecGCryptKWDes3Ctx
  *
@@ -128,7 +128,7 @@ static xmlSecTransformKlass xmlSecGCryptKWDes3Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecGCryptKWDes3SetKeyReq,                /* xmlSecTransformSetKeyMethod setKeyReq; */
     xmlSecGCryptKWDes3SetKey,                   /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -230,7 +230,7 @@ xmlSecGCryptKWDes3Execute(xmlSecTransformPtr transform, int last,
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGCryptTransformKWDes3Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGCryptKWDes3Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGCryptKWDes3GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -253,7 +253,6 @@ xmlSecGCryptKWDes3Sha1(xmlSecTransformPtr transform,
                        const xmlSecByte * in, xmlSecSize inSize,
                        xmlSecByte * out, xmlSecSize outSize,
                        xmlSecSize * outWritten) {
-    xmlSecGCryptKWDes3CtxPtr ctx;
     gcry_md_hd_t digestCtx;
     xmlSecByte* outBuf;
     unsigned int outBufSize;
@@ -266,9 +265,6 @@ xmlSecGCryptKWDes3Sha1(xmlSecTransformPtr transform,
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize > 0, -1);
     xmlSecAssert2(outWritten != NULL, -1);
-
-    ctx = xmlSecGCryptKWDes3GetCtx(transform);
-    xmlSecAssert2(ctx != NULL, -1);
 
     outBufSize = gcry_md_get_algo_dlen(GCRY_MD_SHA1);
     xmlSecAssert2(outSize >= outBufSize, -1);
@@ -290,7 +286,7 @@ xmlSecGCryptKWDes3Sha1(xmlSecTransformPtr transform,
 
     outBuf = gcry_md_read(digestCtx, GCRY_MD_SHA1);
     if(outBuf == NULL) {
-        xmlSecGCryptError("gcry_md_read", (gcry_error_t)GPG_ERR_NO_ERROR, NULL);
+        xmlSecInternalError("gcry_md_read", NULL);
         gcry_md_close(digestCtx);
         return(-1);
     }
@@ -307,7 +303,7 @@ static int
 xmlSecGCryptKWDes3GenerateRandom(xmlSecTransformPtr transform XMLSEC_ATTRIBUTE_UNUSED,
                                  xmlSecByte * out, xmlSecSize outSize,
                                  xmlSecSize * outWritten) {
-    UNREFERENCED_PARAMETER(transform);
+    XMLSEC_UNREFERENCED(transform);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize > 0, -1);
     xmlSecAssert2(outWritten != NULL, -1);
@@ -404,9 +400,10 @@ xmlSecGCryptKWDes3Encrypt(const xmlSecByte *key, xmlSecSize keySize,
     gcry_error_t err;
 
     xmlSecAssert2(key != NULL, -1);
-    xmlSecAssert2(keySize >= key_len, -1);
+    xmlSecAssert2(keySize > 0, -1);
+    xmlSecAssert2(keySize == key_len, -1);
     xmlSecAssert2(iv != NULL, -1);
-    xmlSecAssert2(ivSize >= block_len, -1);
+    xmlSecAssert2(ivSize == block_len, -1);
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(inSize > 0, -1);
     xmlSecAssert2(out != NULL, -1);

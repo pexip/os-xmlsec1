@@ -42,7 +42,7 @@ static int      xmlSecNodeSetWalkRecursive              (xmlSecNodeSetPtr nset,
 
 /**
  * @brief Creates a new nodes set.
- * @details Creates new nodes set. Caller is responsible for freeing returned object
+ * @details Creates a new nodes set. Caller is responsible for freeing returned object
  * by calling #xmlSecNodeSetDestroy function.
  * @param doc the pointer to parent XML document.
  * @param nodes the list of nodes.
@@ -58,7 +58,7 @@ xmlSecNodeSetCreate(xmlDocPtr doc, xmlNodeSetPtr nodes, xmlSecNodeSetType type) 
         xmlSecMallocError(sizeof(xmlSecNodeSet), NULL);
         return(NULL);
     }
-    memset(nset, 0,  sizeof(xmlSecNodeSet));
+    memset(nset, 0, sizeof(xmlSecNodeSet));
 
     nset->doc   = doc;
     nset->nodes = nodes;
@@ -96,7 +96,6 @@ xmlSecNodeSetDestroy(xmlSecNodeSetPtr nset) {
             xmlSecAssert((destroyDoc == NULL) || (tmp->doc == destroyDoc));
             destroyDoc = tmp->doc; /* can't destroy here because other node sets can refer to it */
         }
-        memset(tmp, 0,  sizeof(xmlSecNodeSet));
         xmlFree(tmp);
     }
 
@@ -108,7 +107,7 @@ xmlSecNodeSetDestroy(xmlSecNodeSetPtr nset) {
 
 /**
  * @brief Marks node set to destroy the parent document.
- * @details Instructs node set to destroy nodes parent doc when node set is destroyed.
+ * @details Instructs node set to destroy the node's parent doc when node set is destroyed.
  * @param nset the pointer to node set.
  */
 void
@@ -131,21 +130,51 @@ xmlSecNodeSetCheckNode(xmlNodeSetPtr nodes, xmlNodePtr node, xmlNodePtr parent) 
     if(node->type != XML_NAMESPACE_DECL) {
         return(xmlXPathNodeSetContains(nodes, node));
     } else {
-        xmlNs ns;
+        xmlNsPtr ns;
+        xmlNodePtr hostingNode;
+        int ii;
 
-        memcpy(&ns, node, sizeof(ns));
-
-        /* this is a libxml hack! check xpath.c for details */
+        /* the "hosting" element the namespace is in scope on (this is a libxml hack! check xpath.c for details) */
         if((parent != NULL) && (parent->type == XML_ATTRIBUTE_NODE)) {
-            ns.next = (xmlNsPtr)parent->parent;
+            hostingNode = parent->parent;
         } else {
-            ns.next = (xmlNsPtr)parent;
+            hostingNode = parent;
+        }
+        if(hostingNode == NULL) {
+            return(0);
         }
 
         /** If the input is an XPath node-set, then the node-set must explicitly
          * contain every node to be rendered to the canonical form.
          */
-        return(xmlXPathNodeSetContains(nodes, (xmlNodePtr)&ns));
+        /*
+         * libxml2 stores namespace nodes in XPath node sets as copies whose
+         * ->next field points at the hosting element; match on that plus the
+         * prefix and the namespace URI. This is done manually (instead of
+         * relying on xmlXPathNodeSetContains) because older libxml2 versions
+         * compare namespace nodes by pointer only, which would never match.
+         *
+         * On a single element the prefix uniquely identifies the namespace
+         * declaration (XML well-formedness forbids duplicate namespace
+         * prefixes on the same element, and libxml2 enforces this both in
+         * the parser and in xmlNewNs()); the namespace URI is compared as
+         * well so that a shadowed same-prefix namespace on an ancestor
+         * (different URI) cannot match the descendant's own same-prefix
+         * declaration when the descendant (shadowing) element is used as
+         * the hosting context.
+         */
+        for(ii = 0; ii < nodes->nodeNr; ii++) {
+            if(nodes->nodeTab[ii]->type != XML_NAMESPACE_DECL) {
+                continue;
+            }
+            ns = (xmlNsPtr)nodes->nodeTab[ii];
+            if((ns->next == (xmlNsPtr)hostingNode) &&
+               (xmlStrEqual(ns->prefix, ((xmlNsPtr)node)->prefix)) &&
+               (xmlStrEqual(ns->href, ((xmlNsPtr)node)->href))) {
+                return(1);
+            }
+        }
+        return(0);
     }
 }
 
@@ -163,7 +192,8 @@ xmlSecNodeSetCheckNodeOrParent(xmlNodeSetPtr nodes, xmlNodePtr node, xmlNodePtr 
             return(1);
         }
 
-        /* traverse up the tree, only element nodes can have children */
+        /* traverse up the tree, only element nodes can have children
+         * (we explicitly do not include the doc itself to avoid duplicates) */
         if((parent != NULL) && (parent->type == XML_ELEMENT_NODE)) {
             node = parent;
             parent = parent->parent;
@@ -177,7 +207,7 @@ xmlSecNodeSetCheckNodeOrParent(xmlNodeSetPtr nodes, xmlNodePtr node, xmlNodePtr 
     return(0);
 }
 
-/* checks node against THIS nodeset only */
+/* checks node against THIS nodeset only: returns 1 if the node is in the set, 0 otherwise or if an error occurs */
 static int
 xmlSecNodeSetContainsNode(xmlSecNodeSetPtr nset, xmlNodePtr node, xmlNodePtr parent) {
     xmlSecAssert2(nset != NULL, 0);
@@ -218,16 +248,18 @@ xmlSecNodeSetContainsNode(xmlSecNodeSetPtr nset, xmlNodePtr node, xmlNodePtr par
 
 /**
  * @brief Checks if a node is in the nodes set.
- * @details Checks whether the @p node is in the nodes set or not.
+ * @details Checks whether the @p node is in the nodes set or not. The function returns
+ * 0 (not visible) in case of an error to match the LibXML2 C14N IsVisibleCallback expectations.
  * @param nset the pointer to node set.
  * @param node the pointer to XML node to check.
  * @param parent the pointer to @p node parent node.
  * @return 1 if the @p node is in the nodes set @p nset, 0 if it is not
- * and a negative value if an error occurs.
+ * or if @p node is NULL or  if an error occurs.
  */
 int
 xmlSecNodeSetContains(xmlSecNodeSetPtr nset, xmlNodePtr node, xmlNodePtr parent) {
-    int status = 1;
+    int status;
+    int first = 1;
     xmlSecNodeSetPtr curNset;
 
     xmlSecAssert2(node != NULL, 0);
@@ -241,28 +273,35 @@ xmlSecNodeSetContains(xmlSecNodeSetPtr nset, xmlNodePtr node, xmlNodePtr parent)
     status = 1;
     curNset = nset;
     do {
-        switch(curNset->op) {
-        case xmlSecNodeSetIntersection:
-            if(status && !xmlSecNodeSetContainsNode(curNset, node, parent)) {
-                status = 0;
+        /* the first element defines the base set */
+        if(first) {
+            status = xmlSecNodeSetContainsNode(curNset, node, parent);
+            first = 0;
+        } else {
+            switch(curNset->op) {
+            case xmlSecNodeSetIntersection:
+                if(status && !xmlSecNodeSetContainsNode(curNset, node, parent)) {
+                    status = 0;
+                }
+                break;
+            case xmlSecNodeSetSubtraction:
+                if(status && xmlSecNodeSetContainsNode(curNset, node, parent)) {
+                    status = 0;
+                }
+                break;
+            case xmlSecNodeSetUnion:
+                if(!status && xmlSecNodeSetContainsNode(curNset, node, parent)) {
+                    status = 1;
+                }
+                break;
+            default:
+                xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_OPERATION, NULL,
+                    "node set operation=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(curNset->op));
+                return(0);
             }
-            break;
-        case xmlSecNodeSetSubtraction:
-            if(status && xmlSecNodeSetContainsNode(curNset, node, parent)) {
-                status = 0;
-            }
-            break;
-        case xmlSecNodeSetUnion:
-            if(!status && xmlSecNodeSetContainsNode(curNset, node, parent)) {
-                status = 1;
-            }
-            break;
-        default:
-            xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_OPERATION, NULL,
-                "node set operation=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(curNset->op));
-            return(-1);
         }
         curNset = curNset->next;
+        xmlSecAssert2(curNset != NULL, 0);
     } while(curNset != nset);
 
     /* done */
@@ -312,27 +351,141 @@ xmlSecNodeSetAddList(xmlSecNodeSetPtr nset XMLSEC_ATTRIBUTE_UNUSED,
     xmlSecNodeSetPtr newNSet XMLSEC_ATTRIBUTE_UNUSED,
     xmlSecNodeSetOp op XMLSEC_ATTRIBUTE_UNUSED
 ) {
-    UNREFERENCED_PARAMETER(nset);
-    UNREFERENCED_PARAMETER(newNSet);
-    UNREFERENCED_PARAMETER(op);
+    XMLSEC_UNREFERENCED(nset);
+    XMLSEC_UNREFERENCED(newNSet);
+    XMLSEC_UNREFERENCED(op);
 
     xmlSecNotImplementedError("xmlSecNodeSetAddList is deprecated");
     return(NULL);
 }
 
+/* checks if any of the walk roots is a strict ancestor of the node */
+static int
+xmlSecNodeSetWalkRootIsAncestor(xmlNodeSetPtr roots, xmlNodePtr node) {
+    xmlNodePtr cur;
+
+    xmlSecAssert2(roots != NULL, 0);
+    xmlSecAssert2(node != NULL, 0);
+
+    for(cur = xmlSecGetParent(node); (cur != NULL) && (cur->type != XML_NAMESPACE_DECL); cur = cur->parent) {
+        if(xmlXPathNodeSetContains(roots, cur)) {
+            return(1);
+        }
+    }
+    return(0);
+}
+
+/*
+ * Checks if the node set contains any namespace nodes.
+ *
+ * Namespace nodes in an XPath node set are copies (see libxml2's
+ * xmlXPathNodeSetDupNs) rather than the actual namespace nodes from the
+ * document tree, so they must not be used as fast-path walk roots: the fast
+ * path would report the copies while the slow path reports the document nodes.
+ */
+static int
+xmlSecNodeSetContainsNamespaceNode(xmlNodeSetPtr nodes) {
+    int ii;
+
+    xmlSecAssert2(nodes != NULL, 0);
+
+    for(ii = 0; ii < nodes->nodeNr; ++ii) {
+        if(nodes->nodeTab[ii]->type == XML_NAMESPACE_DECL) {
+            return(1);
+        }
+    }
+    return(0);
+}
+
+/*
+ * Returns the node list to use as the fast-path walk roots for @p nset, or
+ * NULL if the fast path cannot be used.
+ *
+ * The fast path walks the subtrees rooted at the returned nodes, so it is only
+ * valid when every node of the combined set is guaranteed to lie inside those
+ * subtrees:
+ *   - a single Normal/Tree/TreeWithoutComments set: its own nodes; or
+ *
+ *   - a combined set whose operations are all intersections: the nodes of the
+ *     first member that has a non-NULL node list. The intersection is a subset
+ *     of every member, so it is fully covered by that member's subtrees.
+ *     Members with a NULL node list (the whole document, e.g. the Normal input
+ *     set of a "#fragment" reference) are skipped.
+ *
+ * The fast path is also disabled when the candidate node set contains namespace
+ * nodes, see xmlSecNodeSetContainsNamespaceNode.
+ */
+static xmlNodeSetPtr
+xmlSecNodeSetGetFastPathNodes(xmlSecNodeSetPtr nset) {
+    xmlSecNodeSetPtr cur;
+    xmlNodeSetPtr res = NULL;
+
+    xmlSecAssert2(nset != NULL, NULL);
+
+    /* a single set */
+    if(nset->next == nset) {
+        switch(nset->type) {
+        case xmlSecNodeSetNormal:
+        case xmlSecNodeSetTree:
+        case xmlSecNodeSetTreeWithoutComments:
+            /* the fast path must not use namespace node copies as walk roots */
+            if((nset->nodes != NULL) && xmlSecNodeSetContainsNamespaceNode(nset->nodes)) {
+                return(NULL);
+            }
+            return(nset->nodes);
+        default:
+            return(NULL);
+        }
+    }
+
+    /* an intersections only list of sets */
+    cur = nset;
+    do {
+        if(cur->op != xmlSecNodeSetIntersection) {
+            return(NULL);
+        }
+        /* use the first member that has a non-NULL node list; a NULL node list
+         * represents the whole document and provides no walk roots */
+        if((res == NULL) && (cur->nodes != NULL)) {
+            switch(cur->type) {
+            case xmlSecNodeSetNormal:
+            case xmlSecNodeSetTree:
+            case xmlSecNodeSetTreeWithoutComments:
+                res = cur->nodes;
+                break;
+            default:
+                break;
+            }
+        }
+        cur = cur->next;
+    } while(cur != nset);
+
+    /* the fast path must not use namespace node copies as walk roots */
+    if((res != NULL) && xmlSecNodeSetContainsNamespaceNode(res)) {
+        return(NULL);
+    }
+
+    /* done */
+    return(res);
+}
 
 /**
  * @brief Walks all nodes in a set calling a callback function.
- * @details Calls the function @p walkFunc once per each node in the nodes set @p nset.
+ * @details Calls the function @p walkFunc for each node in the nodes set @p nset.
+ * Element and attribute nodes are reported once each. Namespace nodes, however,
+ * are reported once per descendant element in which they are in scope (the walk
+ * revisits the namespace declarations along each element's ancestor chain), so a
+ * namespace declared on a common ancestor may be reported more than once.
  * If the @p walkFunc returns a negative value, then the walk procedure
  * is interrupted.
  * @param nset the pointer to node set.
- * @param walkFunc the callback functions.
+ * @param walkFunc the callback function.
  * @param data the application specific data passed to the @p walkFunc.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecNodeSetWalk(xmlSecNodeSetPtr nset, xmlSecNodeSetWalkCallback walkFunc, void* data) {
+    xmlNodeSetPtr fastPathNodes;
     xmlNodePtr cur;
     int ret = 0;
 
@@ -340,27 +493,35 @@ xmlSecNodeSetWalk(xmlSecNodeSetPtr nset, xmlSecNodeSetWalkCallback walkFunc, voi
     xmlSecAssert2(nset->doc != NULL, -1);
     xmlSecAssert2(walkFunc != NULL, -1);
 
-    /* special cases */
-    if(nset->nodes != NULL) {
+
+    /* try fast path first if we can iterate through a subset of nodes */
+    fastPathNodes = xmlSecNodeSetGetFastPathNodes(nset);
+    if(fastPathNodes != NULL) {
         int ii;
 
-        switch(nset->type) {
-        case xmlSecNodeSetNormal:
-        case xmlSecNodeSetTree:
-        case xmlSecNodeSetTreeWithoutComments:
-            for(ii = 0; (ret >= 0) && (ii < nset->nodes->nodeNr); ++ii) {
-                ret = xmlSecNodeSetWalkRecursive(nset, nset->nodes->nodeTab[ii], walkFunc, data);
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecNodeSetWalkRecursive", NULL);
-                    return(ret);
-                }
+        for(ii = 0; (ret >= 0) && (ii < fastPathNodes->nodeNr); ++ii) {
+            cur = fastPathNodes->nodeTab[ii];
+
+            /* skip nodes that are covered by an ancestor walk root: that
+             * ancestor's walk covers this node's entire subtree, so
+             * starting a second walk here would visit the overlapping
+             * nodes more than once. For a combined set the walk roots are
+             * the first member's nodes, which are not all part of the set,
+             * so the check must be against the walk roots rather than the
+             * set itself */
+            if(xmlSecNodeSetWalkRootIsAncestor(fastPathNodes, cur)) {
+                continue;
             }
-            return(ret);
-        default:
-            break;
+            ret = xmlSecNodeSetWalkRecursive(nset, cur, walkFunc, data);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecNodeSetWalkRecursive", NULL);
+                return(ret);
+            }
         }
+        return(ret);
     }
 
+    /* if we can't do fast path, fall back to the slow path iterating through all doc nodes */
     for(cur = nset->doc->children; (cur != NULL) && (ret >= 0); cur = cur->next) {
         ret = xmlSecNodeSetWalkRecursive(nset, cur, walkFunc, data);
         if(ret < 0) {
@@ -389,7 +550,7 @@ xmlSecNodeSetWalkRecursiveCallback(xmlNodePtr cur, void* data) {
     xmlSecAssert2(cur != NULL, -1);
 
     /* the node itself */
-    if(xmlSecNodeSetContains(ctx->nset, cur, parent)) {
+    if(xmlSecNodeSetContains(ctx->nset, cur, parent) == 1) {
         ret = ctx->walkFunc(ctx->nset, cur, parent, ctx->data);
         if(ret < 0) {
             return(-1);
@@ -404,7 +565,7 @@ xmlSecNodeSetWalkRecursiveCallback(xmlNodePtr cur, void* data) {
 
         attr = (xmlAttrPtr)cur->properties;
         while(attr != NULL) {
-            if(xmlSecNodeSetContains(ctx->nset, (xmlNodePtr)attr, cur)) {
+            if(xmlSecNodeSetContains(ctx->nset, (xmlNodePtr)attr, cur) == 1) {
                 ret = ctx->walkFunc(ctx->nset, (xmlNodePtr)attr, cur, ctx->data);
                 if(ret < 0) {
                     return(-1);
@@ -418,7 +579,7 @@ xmlSecNodeSetWalkRecursiveCallback(xmlNodePtr cur, void* data) {
             ns = node->nsDef;
             while(ns != NULL) {
                 tmp = xmlSearchNs(ctx->nset->doc, cur, ns->prefix);
-                if((tmp == ns) && xmlSecNodeSetContains(ctx->nset, (xmlNodePtr)ns, cur)) {
+                if((tmp == ns) && (xmlSecNodeSetContains(ctx->nset, (xmlNodePtr)ns, cur) == 1)) {
                     ret = ctx->walkFunc(ctx->nset, (xmlNodePtr)ns, cur, ctx->data);
                     if(ret < 0) {
                         return(-1);
@@ -463,14 +624,14 @@ xmlSecNodeSetWalkRecursive(xmlSecNodeSetPtr nset, xmlNodePtr startNode, xmlSecNo
  *    all nodes in the @p parent subtree;
  *  - if @p withComments is 0 and @p invert is 0:
  *    all nodes in the @p parent subtree except comment nodes;
- *  - if @p withComments is not 0 and @p invert not is 0:
+ *  - if @p withComments is not 0 and @p invert is not 0:
  *    all nodes in the @p doc except nodes in the @p parent subtree;
- *  - if @p withComments is 0 and @p invert is 0:
+ *  - if @p withComments is 0 and @p invert is not 0:
  *    all nodes in the @p doc except nodes in the @p parent subtree
  *    and comment nodes.
  * @param doc the pointer to an XML document.
  * @param parent the pointer to parent XML node or NULL if we want to include all document nodes.
- * @param withComments the flag include  comments or not.
+ * @param withComments the flag to include comments or not.
  * @param invert the "invert" flag.
  * @return pointer to the newly created xmlSecNodeSet structure
  * or NULL if an error occurs.
@@ -494,7 +655,14 @@ xmlSecNodeSetGetChildren(xmlDocPtr doc, const xmlNodePtr parent, int withComment
         xmlNodePtr cur;
         for(cur = doc->children; cur != NULL; cur = cur->next) {
             if(withComments || (cur->type != XML_COMMENT_NODE)) {
-                xmlXPathNodeSetAdd(nodes, cur);
+                int ret;
+
+                ret = xmlXPathNodeSetAdd(nodes, cur);
+                if(ret < 0) {
+                    xmlSecXmlError("xmlXPathNodeSetAdd", NULL);
+                    xmlXPathFreeNodeSet(nodes);
+                    return(NULL);
+                }
             }
         }
     }
@@ -527,9 +695,12 @@ xmlSecNodeSetDumpTextNodesWalkCallback(xmlSecNodeSetPtr nset, xmlNodePtr cur,
     xmlSecAssert2(cur != NULL, -1);
     xmlSecAssert2(data != NULL, -1);
 
-    UNREFERENCED_PARAMETER(parent);
+    XMLSEC_UNREFERENCED(parent);
 
     if(cur->type != XML_TEXT_NODE) {
+        return(0);
+    }
+    if(cur->content == NULL) {
         return(0);
     }
     ret = xmlOutputBufferWriteString((xmlOutputBufferPtr)data,
@@ -557,62 +728,78 @@ xmlSecNodeSetDumpTextNodes(xmlSecNodeSetPtr nset, xmlOutputBufferPtr out) {
 }
 /**
  * @brief Prints information about @p nset to the @p output.
+ * @details Prints the type, operation, and node count of each set in the
+ * circular list starting from @p nset. The first set defines the base and
+ * has no operation; each following set carries the operation that combines
+ * it with the previous ones.
  * @param nset the pointer to node set.
  * @param output the pointer to output FILE.
  */
 void
 xmlSecNodeSetDebugDump(xmlSecNodeSetPtr nset, FILE *output) {
-    int ii, len;
-    xmlNodePtr cur;
+    int len;
+    xmlSecNodeSetPtr curNset;
 
     xmlSecAssert(nset != NULL);
     xmlSecAssert(output != NULL);
 
-    fprintf(output, "== Nodes set ");
-    switch(nset->type) {
-    case xmlSecNodeSetNormal:
-        fprintf(output, "(xmlSecNodeSetNormal)\n");
-        break;
-    case xmlSecNodeSetInvert:
-        fprintf(output, "(xmlSecNodeSetInvert)\n");
-        break;
-    case xmlSecNodeSetTree:
-        fprintf(output, "(xmlSecNodeSetTree)\n");
-        break;
-    case xmlSecNodeSetTreeWithoutComments:
-        fprintf(output, "(xmlSecNodeSetTreeWithoutComments)\n");
-        break;
-    case xmlSecNodeSetTreeInvert:
-        fprintf(output, "(xmlSecNodeSetTreeInvert)\n");
-        break;
-    case xmlSecNodeSetTreeWithoutCommentsInvert:
-        fprintf(output, "(xmlSecNodeSetTreeWithoutCommentsInvert)\n");
-        break;
-    case xmlSecNodeSetList:
-        xmlSecNotImplementedError("xmlSecNodeSetList is deprecated");
-        fprintf(output, "(xmlSecNodeSetList)\n");
-        break;
-    }
+    fprintf(output, "== Nodes set\n");
 
-    len = xmlXPathNodeSetGetLength(nset->nodes);
-    for(ii = 0; ii < len; ++ii) {
-        cur = xmlXPathNodeSetItem(nset->nodes, ii);
-        xmlSecAssert(cur != NULL);
-
-        if(cur->type != XML_NAMESPACE_DECL) {
-            fprintf(output, XMLSEC_ENUM_FMT ": %s\n",
-                XMLSEC_ENUM_CAST(cur->type),
-                (cur->name) ? cur->name : BAD_CAST "null");
-        } else {
-            xmlNsPtr ns = (xmlNsPtr)cur;
-            fprintf(output, XMLSEC_ENUM_FMT ": %s=%s (%s:%s)\n",
-                XMLSEC_ENUM_CAST(cur->type),
-                (ns->prefix) ? ns->prefix : BAD_CAST "null",
-                (ns->href) ? ns->href : BAD_CAST "null",
-                (((xmlNodePtr)ns->next)->ns &&
-                 ((xmlNodePtr)ns->next)->ns->prefix) ?
-                  ((xmlNodePtr)ns->next)->ns->prefix : BAD_CAST "null",
-                ((xmlNodePtr)ns->next)->name);
+    /* the sets are linked in a circular list; walk all of them */
+    curNset = nset;
+    do {
+        switch(curNset->type) {
+        case xmlSecNodeSetNormal:
+            fprintf(output, "  type: (xmlSecNodeSetNormal)\n");
+            break;
+        case xmlSecNodeSetInvert:
+            fprintf(output, "  type: (xmlSecNodeSetInvert)\n");
+            break;
+        case xmlSecNodeSetTree:
+            fprintf(output, "  type: (xmlSecNodeSetTree)\n");
+            break;
+        case xmlSecNodeSetTreeWithoutComments:
+            fprintf(output, "  type: (xmlSecNodeSetTreeWithoutComments)\n");
+            break;
+        case xmlSecNodeSetTreeInvert:
+            fprintf(output, "  type: (xmlSecNodeSetTreeInvert)\n");
+            break;
+        case xmlSecNodeSetTreeWithoutCommentsInvert:
+            fprintf(output, "  type: (xmlSecNodeSetTreeWithoutCommentsInvert)\n");
+            break;
+        case xmlSecNodeSetList:
+            xmlSecNotImplementedError("xmlSecNodeSetList is deprecated");
+            fprintf(output, "  type: (xmlSecNodeSetList)\n");
+            break;
+        default:
+            xmlSecUnsupportedEnumValueError("node set type", curNset->type, NULL);
+            break;
         }
-    }
+
+        if(curNset == nset) {
+            /* the first set has no operation (the op field is only used for combined sets) */
+            fprintf(output, "  operation: (none)\n");
+        } else {
+            switch(curNset->op) {
+            case xmlSecNodeSetUnion:
+                fprintf(output, "  operation: xmlSecNodeSetUnion\n");
+                break;
+            case xmlSecNodeSetIntersection:
+                fprintf(output, "  operation: xmlSecNodeSetIntersection\n");
+                break;
+            case xmlSecNodeSetSubtraction:
+                fprintf(output, "  operation: xmlSecNodeSetSubtraction\n");
+                break;
+            default:
+                xmlSecUnsupportedEnumValueError("node set operation", curNset->op, NULL);
+                break;
+            }
+        }
+
+        len = xmlXPathNodeSetGetLength(curNset->nodes);
+        fprintf(output, "  nodes: %d\n", len);
+
+        curNset = curNset->next;
+        xmlSecAssert(curNset != NULL);
+    } while(curNset != nset);
 }

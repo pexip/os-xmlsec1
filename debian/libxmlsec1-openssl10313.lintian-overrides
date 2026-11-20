@@ -1,0 +1,2 @@
+# no idea when this appeared. This is ancient though most probably and the SONAME changed anyway. Just override it
+libxmlsec1-openssl10313: symbols-file-contains-debian-revision on symbol xmlSecOpenSSLCreateMemBio@Base and 5 others (libxmlsec1-openssl.so.10313) [symbols]

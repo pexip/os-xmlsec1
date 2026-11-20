@@ -35,10 +35,10 @@ Depends:
  libnss3-dev (>= 2:3.91),
  libssl-dev,
  libxml2-dev,
- libxmlsec1-10312 (= ${binary:Version}),
- libxmlsec1-gnutls10312 (= ${binary:Version}),
- libxmlsec1-nss10312 (= ${binary:Version}),
- libxmlsec1-openssl10312 (= ${binary:Version}),
+ libxmlsec1-10313 (= ${binary:Version}),
+ libxmlsec1-gnutls10313 (= ${binary:Version}),
+ libxmlsec1-nss10313 (= ${binary:Version}),
+ libxmlsec1-openssl10313 (= ${binary:Version}),
  libxslt1-dev,
  ${misc:Depends},
 Description: Development files for the XML security library
@@ -50,7 +50,7 @@ Description: Development files for the XML security library
  This package provides development files including documentation, examples,
  headers, static libraries, and configuration support.
 
-Package: libxmlsec1-10312
+Package: libxmlsec1-10313
 Section: libs
 Architecture: any
 Depends:
@@ -68,7 +68,7 @@ Description: XML security library
  Specifically, it provides all XML security library functionality
  except for the cryptography engine.
 
-Package: libxmlsec1-openssl10312
+Package: libxmlsec1-openssl10313
 Section: libs
 Architecture: any
 Depends:
@@ -86,7 +86,7 @@ Description: Openssl engine for the XML security library
  Specifically, it provides the openssl implementation of the XML security
  library cryptography functions.
 
-Package: libxmlsec1-gnutls10312
+Package: libxmlsec1-gnutls10313
 Section: libs
 Architecture: any
 Depends:
@@ -104,7 +104,7 @@ Description: Gnutls engine for the XML security library
  Specifically, it provides the gnutls implementation of the XML security
  library cryptography functions.
 
-Package: libxmlsec1-nss10312
+Package: libxmlsec1-nss10313
 Section: libs
 Architecture: any
 Depends:

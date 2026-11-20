@@ -15,8 +15,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <openssl/rand.h>
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keyinfo.h>
@@ -27,11 +25,13 @@
 #include <xmlsec/openssl/crypto.h>
 
 #include "openssl_compat.h"
+
+#include "../cast_helpers.h"
 #include "../keysdata_helpers.h"
 
 /******************************************************************************
  *
- * Symmetic (binary) keys - just a wrapper for xmlSecKeyDataBinary
+ * Symmetric (binary) keys - just a wrapper for xmlSecKeyDataBinary
  *
   *****************************************************************************/
 static int      xmlSecOpenSSLSymKeyDataInitialize       (xmlSecKeyDataPtr data);
@@ -137,12 +137,14 @@ xmlSecOpenSSLSymKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlS
 
     xmlSecAssert2(xmlSecOpenSSLSymKeyDataCheckId(data), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
     xmlSecAssert2(buffer != NULL, -1);
 
-    size = (sizeBits + 7) / 8;
+    size = XMLSEC_BITS_TO_BYTES(sizeBits);
+    xmlSecAssert2(size > 0, -1);
+
     ret = xmlSecBufferSetSize(buffer, size);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, size);
@@ -254,7 +256,7 @@ static xmlSecKeyDataKlass xmlSecOpenSSLKeyData ## name ## Klass = {             
     ns,                                         /* const xmlChar* dataNodeNs; */                     \
                                                                                                      \
     /* constructors/destructor */                                                                    \
-    xmlSecOpenSSLSymKeyDataInitialize,          /* xmlSecKeyDataInitializeMethod initialize; */      \
+    xmlSecOpenSSLSymKeyDataInitialize,          /* xmlSecKeyDataInitMethod initialize; */      \
     xmlSecOpenSSLSymKeyDataDuplicate,           /* xmlSecKeyDataDuplicateMethod duplicate; */        \
     xmlSecOpenSSLSymKeyDataFinalize,            /* xmlSecKeyDataFinalizeMethod finalize; */          \
     xmlSecOpenSSLSymKeyDataGenerate,            /* xmlSecKeyDataGenerateMethod generate; */          \
@@ -416,7 +418,7 @@ xmlSecOpenSSLKeyDataChaCha20Set(xmlSecKeyDataPtr data, const xmlSecByte* buf, xm
 XMLSEC_OPENSSL_SYMKEY_KLASS_EX(ConcatKdf,
     xmlSecNameConcatKdf,
     xmlSecHrefConcatKdf,
-    xmlSecKeyDataUsageReadFromFile,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml,
     NULL,
     NULL,
     NULL,
@@ -543,7 +545,7 @@ xmlSecOpenSSLKeyDataHmacSet(xmlSecKeyDataPtr data, const xmlSecByte* buf, xmlSec
 XMLSEC_OPENSSL_SYMKEY_KLASS_EX(Pbkdf2,
     xmlSecNamePbkdf2,
     xmlSecHrefPbkdf2,
-    xmlSecKeyDataUsageReadFromFile,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml,
     NULL,
     NULL,
     NULL,
@@ -560,7 +562,7 @@ xmlSecOpenSSLKeyDataPbkdf2GetKlass(void) {
 
 /**
  * @brief Sets the value of PBKDF2 key data.
- * @param data the pointer to Pbkdf2 key data.
+ * @param data the pointer to PBKDF2 key data.
  * @param buf the pointer to key value.
  * @param bufSize the key value size (in bytes).
  * @return 0 on success or a negative value if an error occurs.
@@ -589,7 +591,7 @@ xmlSecOpenSSLKeyDataPbkdf2Set(xmlSecKeyDataPtr data, const xmlSecByte* buf, xmlS
 XMLSEC_OPENSSL_SYMKEY_KLASS_EX(Hkdf,
     xmlSecNameHkdf,
     xmlSecHrefHkdf,
-    xmlSecKeyDataUsageReadFromFile,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml,
     NULL,
     NULL,
     NULL,
@@ -606,7 +608,7 @@ xmlSecOpenSSLKeyDataHkdfGetKlass(void) {
 
 /**
  * @brief Sets the value of HKDF key data (IKM).
- * @param data the pointer to Hkdf key data.
+ * @param data the pointer to HKDF key data.
  * @param buf the pointer to key value.
  * @param bufSize the key value size (in bytes).
  * @return 0 on success or a negative value if an error occurs.

@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <errno.h>
 
 #include <libxml/tree.h>
 #include <libxml/valid.h>
@@ -33,7 +34,7 @@
 #include "cast_helpers.h"
 
 
-static const xmlChar*    g_xmlsec_xmltree_default_linefeed = xmlSecStringCR;
+static const xmlChar*    g_xmlsec_xmltree_default_linefeed = xmlSecStringLF;
 
 /**
  * @brief Gets the current default linefeed.
@@ -60,7 +61,8 @@ xmlSecSetDefaultLineFeed(const xmlChar *linefeed)
 
 /**
  * @brief Reads and trims XML node content.
- * @details Reads @p cur node content and trims it (both sides).
+ * @details Reads @p cur node content and trims it (both sides). The returned
+ * string is newly allocated and must be freed by the caller with xmlFree.
  * @param cur the pointer to XML node.
  * @return trimmed node content or NULL if an error occurs.
  */
@@ -69,6 +71,8 @@ xmlSecGetNodeContentAndTrim(const xmlNodePtr cur) {
     xmlChar * content;
     xmlChar * bb;
     xmlChar * ee;
+
+    xmlSecAssert2(cur != NULL, NULL);
 
     content = xmlNodeGetContent(cur);
     if(content == NULL) {
@@ -80,11 +84,13 @@ xmlSecGetNodeContentAndTrim(const xmlNodePtr cur) {
     while(((*bb) != '\0') && isspace(*bb)) { ++bb; }
 
     /* rtrim */
-    ee = bb + xmlStrlen(bb) - 1;
-    while((bb <= ee) && isspace(*ee)) { --ee; }
-    *(ee + 1) = '\0';
+    if((*bb) != '\0') {
+        ee = bb + xmlStrlen(bb) - 1;
+        while((bb <= ee) && isspace(*ee)) { --ee; }
+        *(ee + 1) = '\0';
+    }
 
-    /* move string to the beggining */
+    /* move string to the beginning */
     if(content != bb) {
         memmove(content, bb, (size_t)xmlStrlen(bb) + 1);
     }
@@ -109,7 +115,7 @@ xmlSecGetNodeContentAsHex(const xmlNodePtr cur, xmlSecBufferPtr res) {
 
     content = xmlSecGetNodeContentAndTrim(cur);
     if(content == NULL) {
-        xmlSecInvalidNodeContentError(cur, NULL, "empty");
+        xmlSecInternalError("xmlSecGetNodeContentAndTrim", NULL);
         return(-1);
     }
 
@@ -141,6 +147,12 @@ xmlSecSetNodeContentAsHex(xmlNodePtr node, const xmlSecByte* data, xmlSecSize si
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(data != NULL, -1);
 
+    /* guard against integer overflow in 'contentSize = (2 * size) + 1' */
+    if(size > ((XMLSEC_SIZE_MAX - 1) / 2)) {
+        xmlSecInvalidSizeError("size", size, ((XMLSEC_SIZE_MAX - 1) / 2), NULL);
+        return(-1);
+    }
+
     contentSize = (2 * size) + 1;
     content = (xmlChar*)xmlMalloc(contentSize);
     if(content == NULL) {
@@ -154,7 +166,16 @@ xmlSecSetNodeContentAsHex(xmlNodePtr node, const xmlSecByte* data, xmlSecSize si
     }
     content[2 * size] = '\0';
 
+#if LIBXML_VERSION >= 21300
+    if(xmlNodeSetContent(node, content) < 0) {
+        xmlSecXmlError("xmlNodeSetContent", node);
+        xmlFree(content);
+        return(-1);
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
     xmlNodeSetContent(node, content);
+#endif /* LIBXML_VERSION >= 21300 */
     xmlFree(content);
     return(0);
 }
@@ -170,21 +191,56 @@ xmlSecSetNodeContentAsHex(xmlNodePtr node, const xmlSecByte* data, xmlSecSize si
 int
 xmlSecGetNodeContentAsSize(const xmlNodePtr cur, xmlSecSize defValue, xmlSecSize* res) {
     xmlChar *content;
-    long int val;
+    xmlChar *start;
+    unsigned long long int val;
     char* endptr = NULL;
 
     xmlSecAssert2(cur != NULL, -1);
     xmlSecAssert2(res != NULL, -1);
 
+    /* a node without children has no content: use the default value */
+    if(cur->children == NULL) {
+        (*res) = defValue;
+        return(0);
+    }
+
+    /* Get the content of the node and trim whitespace, the function returns NULL on error or
+     * if the node has no content. Assume no content and return the default value. */
     content = xmlSecGetNodeContentAndTrim(cur);
     if(content == NULL) {
         (*res) = defValue;
         return(0);
     }
 
-    val = strtol((char*)content, &endptr, 10);
-    if((val < 0) || (val == LONG_MAX) || (endptr == NULL)) {
-        xmlSecInvalidNodeContentError(cur, NULL, "can't parse node content as size");
+    /* skip whitespaces at the beginning (the content is already trimmed by
+     * xmlSecGetNodeContentAndTrim(), this is defensive) */
+    start = content;
+    while(isspace((*start))) {
+        ++start;
+    }
+    if((*start) == '\0') {
+        /* empty or whitespace-only content: use the default value */
+        xmlFree(content);
+        (*res) = defValue;
+        return(0);
+    }
+
+    /* reject negative values and the non-canonical explicit '+' sign: the
+     * XML Schema types these values come from (xs:positiveInteger /
+     * xs:nonNegativeInteger) forbid any sign, but strtoull() would accept one */
+    if((*start == '-') || (*start == '+')) {
+        xmlSecInvalidNodeContentError(cur, NULL, "can't parse node content as size (invalid sign)");
+        xmlFree(content);
+        return(-1);
+    }
+
+    /* parse as an unsigned 64-bit value and check for overflow; using an unsigned
+     * conversion allows values that exceed LONG_MAX on platforms where long is
+     * narrower than size_t (e.g. LLP64/Windows 64-bit) */
+    errno = 0;
+    val = strtoull((char*)start, &endptr, 10);
+    if(errno == ERANGE) {
+        xmlSecInvalidNodeContentError(cur, NULL, "can't parse node content as size (value out of range)");
         xmlFree(content);
         return(-1);
     }
@@ -193,15 +249,15 @@ xmlSecGetNodeContentAsSize(const xmlNodePtr cur, xmlSecSize defValue, xmlSecSize
     while(isspace((unsigned char)(*endptr))) {
         ++endptr;
     }
-    if((content + xmlStrlen(content)) != BAD_CAST endptr) {
+    if((*endptr) != '\0') {
         xmlSecInvalidNodeContentError(cur, NULL, "can't parse node content as size (extra characters at the end)");
         xmlFree(content);
         return(-1);
     }
     xmlFree(content);
 
-    /* success */
-    XMLSEC_SAFE_CAST_LONG_TO_SIZE(val, (*res), return(-1), NULL);
+    /* check that the value fits into xmlSecSize */
+    XMLSEC_SAFE_CAST_ULLONG_TO_SIZE(val, (*res), return(-1), NULL);
     return(0);
 }
 
@@ -249,9 +305,9 @@ xmlSecFindChild(const xmlNodePtr parent, const xmlChar *name, const xmlChar *ns)
 }
 
 /**
- * @brief Searches ancestor nodes by name and namespace.
- * @details Searches the ancestors axis of the @p cur node for a node having given name
- * and namespace href.
+ * @brief Searches a node and its ancestors by name and namespace.
+ * @details Searches the @p cur node itself and its ancestors (up to the
+ * document root, inclusive) for a node having given name and namespace href.
  * @param cur the pointer to an XML node.
  * @param name the name.
  * @param ns the namespace href (may be NULL).
@@ -292,9 +348,9 @@ xmlSecFindNodeCallback(xmlNodePtr cur, void* data) {
 }
 
 /**
- * @brief Searches child nodes by name and namespace.
- * @details Searches all children of the @p parent node having given name and
- * namespace href.
+ * @brief Searches for a node by name and namespace.
+ * @details Searches the @p parent node, all of its following siblings, and
+ * their entire subtrees for a node having the given name and namespace href.
  * @param parent the pointer to XML node.
  * @param name the name.
  * @param ns the namespace href (may be NULL).
@@ -356,7 +412,7 @@ xmlSecGetNodeNsHref(const xmlNodePtr cur) {
  * @brief Checks if a node has the given name and namespace.
  * @details Checks that the node has a given name and a given namespace href.
  * @param cur the pointer to an XML node.
- * @param name the name,
+ * @param name the name.
  * @param ns the namespace href.
  * @return 1 if the node matches or 0 otherwise.
  */
@@ -391,7 +447,11 @@ xmlSecAddChild(xmlNodePtr parent, const xmlChar *name, const xmlChar *ns) {
             xmlSecXmlError("xmlNewText", NULL);
             return(NULL);
         }
-        xmlAddChild(parent, text);
+        if(xmlAddChild(parent, text) == NULL) {
+            xmlSecXmlError("xmlAddChild", NULL);
+            xmlFreeNode(text);
+            return(NULL);
+        }
     }
 
     cur = xmlNewChild(parent, NULL, name, NULL);
@@ -410,6 +470,8 @@ xmlSecAddChild(xmlNodePtr parent, const xmlChar *name, const xmlChar *ns) {
             nsPtr = xmlNewNs(cur, ns, NULL);
             if(nsPtr == NULL) {
                 xmlSecXmlError("xmlNewNs", NULL);
+                xmlUnlinkNode(cur);
+                xmlFreeNode(cur);
                 return(NULL);
             }
         }
@@ -420,9 +482,17 @@ xmlSecAddChild(xmlNodePtr parent, const xmlChar *name, const xmlChar *ns) {
     text = xmlNewText(xmlSecGetDefaultLineFeed());
     if(text == NULL) {
         xmlSecXmlError("xmlNewText", NULL);
+        xmlUnlinkNode(cur);
+        xmlFreeNode(cur);
         return(NULL);
     }
-    xmlAddChild(parent, text);
+    if(xmlAddChild(parent, text) == NULL) {
+        xmlSecXmlError("xmlAddChild", NULL);
+        xmlFreeNode(text);
+        xmlUnlinkNode(cur);
+        xmlFreeNode(cur);
+        return(NULL);
+    }
 
     return(cur);
 }
@@ -431,6 +501,10 @@ xmlSecAddChild(xmlNodePtr parent, const xmlChar *name, const xmlChar *ns) {
  * @brief Adds @p child node to the @p parent node.
  * @param parent the pointer to an XML node.
  * @param child the new node.
+ *
+ * Note: in case of failure, the @p parent node might be left in an inconsistent
+ * state.
+ *
  * @return pointer to the new node or NULL if an error occurs.
  */
 xmlNodePtr
@@ -447,10 +521,17 @@ xmlSecAddChildNode(xmlNodePtr parent, xmlNodePtr child) {
             xmlSecXmlError("xmlNewText", NULL);
             return(NULL);
         }
-        xmlAddChild(parent, text);
+        if(xmlAddChild(parent, text) == NULL) {
+            xmlSecXmlError("xmlAddChild", NULL);
+            xmlFreeNode(text);
+            return(NULL);
+        }
     }
 
-    xmlAddChild(parent, child);
+    if(xmlAddChild(parent, child) == NULL) {
+        xmlSecXmlError("xmlAddChild", NULL);
+        return(NULL);
+    }
 
     /* TODO: add indents */
     text = xmlNewText(xmlSecGetDefaultLineFeed());
@@ -458,7 +539,11 @@ xmlSecAddChildNode(xmlNodePtr parent, xmlNodePtr child) {
         xmlSecXmlError("xmlNewText", NULL);
         return(NULL);
     }
-    xmlAddChild(parent, text);
+    if(xmlAddChild(parent, text) == NULL) {
+        xmlSecXmlError("xmlAddChild", NULL);
+        xmlFreeNode(text);
+        return(NULL);
+    }
 
     return(child);
 }
@@ -482,13 +567,15 @@ xmlSecEnsureEmptyChild(xmlNodePtr parent, const xmlChar *name, const xmlChar *ns
     xmlSecAssert2(name != NULL, NULL);
 
     /* try to find an empty node first */
-    tmp = xmlSecFindNode(parent, name, ns);
+    tmp = xmlSecFindChild(parent, name, ns);
     while(tmp != NULL) {
-        cur = tmp;
-        if(xmlSecIsEmptyNode(cur) == 1) {
-            return(cur);
+        if(xmlSecIsEmptyNode(tmp) == 1) {
+            /* found! */
+            return(tmp);
         }
-        tmp = xmlSecFindSibling(cur->next, name, ns);
+        /* remember that we found this node */
+        cur = tmp;
+        tmp = xmlSecFindSibling(tmp->next, name, ns);
     }
 
     /* if not found then either add next or add at the end */
@@ -526,7 +613,11 @@ xmlSecAddNextSibling(xmlNodePtr node, const xmlChar *name, const xmlChar *ns) {
         xmlSecXmlError("xmlNewNode", NULL);
         return(NULL);
     }
-    xmlAddNextSibling(node, cur);
+    if(xmlAddNextSibling(node, cur) == NULL) {
+        xmlSecXmlError("xmlAddNextSibling", NULL);
+        xmlFreeNode(cur);
+        return(NULL);
+    }
 
     /* namespaces support */
     if(ns != NULL) {
@@ -536,6 +627,12 @@ xmlSecAddNextSibling(xmlNodePtr node, const xmlChar *name, const xmlChar *ns) {
         nsPtr = xmlSearchNsByHref(cur->doc, cur, ns);
         if((nsPtr == NULL) || (xmlSearchNs(cur->doc, cur, nsPtr->prefix) != nsPtr)) {
             nsPtr = xmlNewNs(cur, ns, NULL);
+            if(nsPtr == NULL) {
+                xmlSecXmlError("xmlNewNs", NULL);
+                xmlUnlinkNode(cur);
+                xmlFreeNode(cur);
+                return(NULL);
+            }
         }
         xmlSetNs(cur, nsPtr);
     }
@@ -544,9 +641,17 @@ xmlSecAddNextSibling(xmlNodePtr node, const xmlChar *name, const xmlChar *ns) {
     text = xmlNewText(xmlSecGetDefaultLineFeed());
     if(text == NULL) {
         xmlSecXmlError("xmlNewText", NULL);
+        xmlUnlinkNode(cur);
+        xmlFreeNode(cur);
         return(NULL);
     }
-    xmlAddNextSibling(node, text);
+    if(xmlAddNextSibling(node, text) == NULL) {
+        xmlSecXmlError("xmlAddNextSibling", NULL);
+        xmlFreeNode(text);
+        xmlUnlinkNode(cur);
+        xmlFreeNode(cur);
+        return(NULL);
+    }
 
     return(cur);
 }
@@ -572,7 +677,11 @@ xmlSecAddPrevSibling(xmlNodePtr node, const xmlChar *name, const xmlChar *ns) {
         xmlSecXmlError("xmlNewNode", NULL);
         return(NULL);
     }
-    xmlAddPrevSibling(node, cur);
+    if(xmlAddPrevSibling(node, cur) == NULL) {
+        xmlSecXmlError("xmlAddPrevSibling", NULL);
+        xmlFreeNode(cur);
+        return(NULL);
+    }
 
     /* namespaces support */
     if(ns != NULL) {
@@ -582,6 +691,12 @@ xmlSecAddPrevSibling(xmlNodePtr node, const xmlChar *name, const xmlChar *ns) {
         nsPtr = xmlSearchNsByHref(cur->doc, cur, ns);
         if((nsPtr == NULL) || (xmlSearchNs(cur->doc, cur, nsPtr->prefix) != nsPtr)) {
             nsPtr = xmlNewNs(cur, ns, NULL);
+            if(nsPtr == NULL) {
+                xmlSecXmlError("xmlNewNs", NULL);
+                xmlUnlinkNode(cur);
+                xmlFreeNode(cur);
+                return(NULL);
+            }
         }
         xmlSetNs(cur, nsPtr);
     }
@@ -590,9 +705,17 @@ xmlSecAddPrevSibling(xmlNodePtr node, const xmlChar *name, const xmlChar *ns) {
     text = xmlNewText(xmlSecGetDefaultLineFeed());
     if(text == NULL) {
         xmlSecXmlError("xmlNewText", NULL);
+        xmlUnlinkNode(cur);
+        xmlFreeNode(cur);
         return(NULL);
     }
-    xmlAddPrevSibling(node, text);
+    if(xmlAddPrevSibling(node, text) == NULL) {
+        xmlSecXmlError("xmlAddPrevSibling", NULL);
+        xmlFreeNode(text);
+        xmlUnlinkNode(cur);
+        xmlFreeNode(cur);
+        return(NULL);
+    }
 
     return(cur);
 }
@@ -613,7 +736,13 @@ xmlSecGetNextElementNode(xmlNodePtr cur) {
 
 /**
  * @brief Swaps a node with a new node in the XML tree.
- * @details Swaps the @p node and @p newNode in the XML tree.
+ * @details Swaps the @p node and @p newNode in the XML tree. Both the old
+ * and the new node must have the same node type.
+ *
+ * Note: on error, the state of the @p newNode is undefined and the caller
+ * should not make any assumptions about it. The recommended way is to
+ * release it with xmlUnlinkNode(newNode); xmlFreeNode(newNode); immediately.
+ *
  * @param node the current node.
  * @param newNode the new node.
  * @return 0 on success or a negative value if an error occurs.
@@ -625,7 +754,13 @@ xmlSecReplaceNode(xmlNodePtr node, xmlNodePtr newNode) {
 
 /**
  * @brief Swaps a node with another and optionally returns the replaced node.
- * @details Swaps the @p node and @p newNode in the XML tree.
+ * @details Swaps the @p node and @p newNode in the XML tree. Both the old
+ * and the new node must have the same node type.
+ *
+ * Note: on error, the state of the @p newNode is undefined and the caller
+ * should not make any assumptions about it. The recommended way is to
+ * release it with xmlUnlinkNode(newNode); xmlFreeNode(newNode); immediately.
+ *
  * @param node the current node.
  * @param newNode the new node.
  * @param replaced the replaced node, or release it if NULL is given
@@ -634,31 +769,29 @@ xmlSecReplaceNode(xmlNodePtr node, xmlNodePtr newNode) {
 int
 xmlSecReplaceNodeAndReturn(xmlNodePtr node, xmlNodePtr newNode, xmlNodePtr* replaced) {
     xmlNodePtr oldNode;
-    int restoreRoot = 0;
 
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(newNode != NULL, -1);
+    xmlSecAssert2(node != newNode, -1);
+    xmlSecAssert2(node->type == newNode->type, -1);
 
-    /* fix documents children if necessary first */
-    if((node->doc != NULL) && (node->doc->children == node)) {
-        node->doc->children = node->next;
-        restoreRoot = 1;
-    }
-    if((newNode->doc != NULL) && (newNode->doc->children == newNode)) {
-        newNode->doc->children = newNode->next;
-    }
-
-    oldNode = xmlReplaceNode(node, newNode);
-    if(oldNode == NULL) {
-        xmlSecXmlError("xmlReplaceNode", NULL);
-        return(-1);
-    }
-
-    if(restoreRoot != 0) {
-        xmlDocSetRootElement(oldNode->doc, newNode);
+    if((node->doc != NULL) && (xmlDocGetRootElement(node->doc) == node)) {
+        /* Handle Root node */
+        oldNode = xmlDocSetRootElement(node->doc, newNode);
+        if(oldNode == NULL) {
+            xmlSecXmlError("xmlDocSetRootElement", NULL);
+            return(-1);
+        }
+    } else {
+        /* Handle generic structural replacement */
+        oldNode = xmlReplaceNode(node, newNode);
+        if(oldNode == NULL) {
+            xmlSecXmlError("xmlReplaceNode", NULL);
+            return(-1);
+        }
     }
 
-    /* return the old node if requested */
+    /* Return or free the unlinked node */
     if(replaced != NULL) {
         (*replaced) = oldNode;
     } else {
@@ -670,17 +803,29 @@ xmlSecReplaceNodeAndReturn(xmlNodePtr node, xmlNodePtr newNode, xmlNodePtr* repl
 
 /**
  * @brief Swaps the content of @p node and @p newNode.
+ * @details Swaps the content of @p node and @p newNode.
+ *
+ * Note: on error, the state of the @p newNode is undefined and the caller
+ * should not make any assumptions about it. The recommended way is to
+ * release it with xmlUnlinkNode(newNode); xmlFreeNode(newNode); immediately.
+ *
  * @param node the current node.
  * @param newNode the new node.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecReplaceContent(xmlNodePtr node, xmlNodePtr newNode) {
-     return xmlSecReplaceContentAndReturn(node, newNode, NULL);
+    return xmlSecReplaceContentAndReturn(node, newNode, NULL);
 }
 
 /**
  * @brief Swaps the content of @p node and @p newNode, optionally returning replaced nodes.
+ * @details Swaps the content of @p node and @p newNode, optionally returning replaced nodes.
+ *
+ * Note: on error, the state of the @p newNode is undefined and the caller
+ * should not make any assumptions about it. The recommended way is to
+ * release it with xmlUnlinkNode(newNode); xmlFreeNode(newNode); immediately.
+ *
  * @param node the current node.
  * @param newNode the new node.
  * @param replaced the replaced nodes, or release them if NULL is given
@@ -690,6 +835,7 @@ int
 xmlSecReplaceContentAndReturn(xmlNodePtr node, xmlNodePtr newNode, xmlNodePtr *replaced) {
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(newNode != NULL, -1);
+    xmlSecAssert2(node != newNode, -1);
 
     /* return the old nodes if requested */
     if(replaced != NULL) {
@@ -698,24 +844,39 @@ xmlSecReplaceContentAndReturn(xmlNodePtr node, xmlNodePtr newNode, xmlNodePtr *r
         (*replaced) = tail = NULL;
         for(cur = node->children; (cur != NULL); cur = next) {
             next = cur->next;
-            if((*replaced) != NULL) {
-                /* cur is unlinked in this function */
-                xmlAddNextSibling(tail, cur);
-                tail = cur;
+            /* unlink cur and append it to the detached *replaced list;
+             * xmlUnlinkNode() does not merge text nodes, so cur stays valid */
+            xmlUnlinkNode(cur);
+            if(tail != NULL) {
+                tail->next = cur;
+                cur->prev = tail;
             } else {
-                /* this is the first node, (*replaced) is the head */
-                xmlUnlinkNode(cur);
-                (*replaced) = tail = cur;
-          }
+                (*replaced) = cur;
+            }
+            tail = cur;
         }
     } else {
         /* just delete the content */
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(node, NULL) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", node);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(node, NULL);
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     /* swap nodes */
+    if((newNode->doc != NULL) && (newNode->doc->children == newNode)) {
+        newNode->doc->children = newNode->next;
+    }
     xmlUnlinkNode(newNode);
-    xmlAddChildList(node, newNode);
+    if(xmlAddChildList(node, newNode) == NULL) {
+        xmlSecXmlError("xmlAddChildList", node);
+        return(-1);
+    }
 
     return(0);
 }
@@ -756,6 +917,8 @@ xmlSecReplaceNodeBufferAndReturn(xmlNodePtr node, const xmlSecByte *buffer, xmlS
 
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(node->parent != NULL, -1);
+    xmlSecAssert2(node->doc != NULL, -1);
+    xmlSecAssert2(buffer != NULL, -1);
 
     /* parse buffer in the context of node's parent */
     XMLSEC_SAFE_CAST_SIZE_TO_INT(size, len, return(-1), NULL);
@@ -768,11 +931,29 @@ xmlSecReplaceNodeBufferAndReturn(xmlNodePtr node, const xmlSecByte *buffer, xmlS
         xmlSecXmlError("xmlParseInNodeContext", NULL);
         return(-1);
     }
+    /* xmlParseInNodeContext() returns XML_ERR_OK with a NULL result list for
+     * an empty buffer; fail instead of silently deleting @p node without
+     * replacing it */
+    if(results == NULL) {
+        xmlSecInvalidDataError("buffer does not contain any XML nodes", xmlSecNodeGetName(node));
+        return(-1);
+    }
 
     /* add new nodes */
     while (results != NULL) {
         next = results->next;
-        xmlAddPrevSibling(node, results);
+        if(xmlAddPrevSibling(node, results) == NULL) {
+            xmlSecXmlError("xmlAddPrevSibling", NULL);
+            /* release the current node and all remaining parsed nodes */
+            xmlFreeNode(results);
+            results = next;
+            while(results != NULL) {
+                next = results->next;
+                xmlFreeNode(results);
+                results = next;
+            }
+            return(-1);
+        }
         results = next;
     }
 
@@ -800,7 +981,6 @@ xmlSecReplaceNodeBufferAndReturn(xmlNodePtr node, const xmlSecByte *buffer, xmlS
 int
 xmlSecNodeEncodeAndSetContent(xmlNodePtr node, const xmlChar * buffer) {
     xmlSecAssert2(node != NULL, -1);
-    xmlSecAssert2(node->doc != NULL, -1);
 
     if(buffer != NULL) {
         xmlChar * tmp;
@@ -809,10 +989,27 @@ xmlSecNodeEncodeAndSetContent(xmlNodePtr node, const xmlChar * buffer) {
             xmlSecXmlError("xmlEncodeSpecialChars", NULL);
             return(-1);
         }
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(node, tmp) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", node);
+            xmlFree(tmp);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(node, tmp);
+#endif /* LIBXML_VERSION >= 21300 */
         xmlFree(tmp);
     } else {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(node, NULL) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", node);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(node, NULL);
+#endif /* LIBXML_VERSION >= 21300 */
     }
     return(0);
 }
@@ -849,7 +1046,11 @@ xmlSecAddIDsCallback(xmlNodePtr cur, void* data) {
 
             tmp = xmlGetID(ctx->doc, name);
             if(tmp == NULL) {
-                xmlAddID(NULL, ctx->doc, name, attr);
+                if(xmlAddID(NULL, ctx->doc, name, attr) == NULL) {
+                    xmlSecXmlError("xmlAddID", NULL);
+                    xmlFree(name);
+                    return(-1);
+                }
             } else if(tmp != attr) {
                 xmlSecInvalidStringDataError("id", name, "unique id (id already defined)", NULL);
                 /* ignore error */
@@ -887,7 +1088,7 @@ xmlSecAddIDs(xmlDocPtr doc, xmlNodePtr node, const xmlChar** ids) {
             xmlSecInternalError("xmlSecDepthFirstTreeWalk", NULL);
             return;
         }
-    } else if(node == NULL) {
+    } else if((node == NULL) || (node->type == XML_DOCUMENT_NODE)) {
         for(cur = doc->children; cur != NULL; cur = cur->next) {
             if(cur->type != XML_ELEMENT_NODE) {
                 continue;
@@ -934,14 +1135,16 @@ xmlSecCreateTree(const xmlChar* rootNodeName, const xmlChar* rootNodeNs) {
     xmlDocSetRootElement(doc, root);
 
     /* and set root node namespace */
-    ns = xmlNewNs(root, rootNodeNs, NULL);
-    if(ns == NULL) {
-        xmlSecXmlError2("xmlNewNs", NULL,
-                        "ns=%s", xmlSecErrorsSafeString(rootNodeNs));
-        xmlFreeDoc(doc);
-        return(NULL);
+    if(rootNodeNs != NULL) {
+        ns = xmlNewNs(root, rootNodeNs, NULL);
+        if(ns == NULL) {
+            xmlSecXmlError2("xmlNewNs", NULL,
+                            "ns=%s", xmlSecErrorsSafeString(rootNodeNs));
+            xmlFreeDoc(doc);
+            return(NULL);
+        }
+        xmlSetNs(root, ns);
     }
-    xmlSetNs(root, ns);
 
     return(doc);
 }
@@ -963,6 +1166,7 @@ xmlSecIsEmptyNode(xmlNodePtr node) {
         return(0);
     }
 
+    /* xmlNodeGetContent may return NULL if there are no children nodes or content */
     content = xmlNodeGetContent(node);
     if(content == NULL) {
         return(1);
@@ -975,7 +1179,7 @@ xmlSecIsEmptyNode(xmlNodePtr node) {
 
 /**
  * @brief Checks whether a string contains only whitespace.
- * @details Checks whether the @p str is empty (i.e. has only whitespaces children).
+ * @details Checks whether the @p str is empty (i.e. contains only whitespace characters).
  * @param str the string to check
  * @return 1 if @p str is empty, 0 otherwise or a negative value if an error occurs.
  */
@@ -992,7 +1196,7 @@ xmlSecIsEmptyString(const xmlChar* str) {
 }
 
 
-/* Helpers  for XML Tree traversal */
+/* Helpers for XML Tree traversal */
 #define xmlSecXmlNodePtrListId  (&xmlSecXmlNodePtrListKlass)
 static xmlSecPtrListKlass xmlSecXmlNodePtrListKlass = {
     BAD_CAST "xml-node-ptr-list",
@@ -1079,11 +1283,13 @@ xmlSecDepthFirstTreeWalk(xmlNodePtr node, xmlSecTreeWalkCallback callback, void*
  * @details Encodes the @p str (e.g. replaces '&' with '&amp;') and writes it to @p fd.
  * @param fd the file descriptor to write the XML string to
  * @param str the string
- * @return he number of bytes transmitted or a negative value if an error occurs.
+ * @return the number of characters written or a negative value if an error occurs.
  */
 int
 xmlSecPrintXmlString(FILE * fd, const xmlChar * str) {
     int res;
+
+    xmlSecAssert2(fd != NULL, -1);
 
     if(str != NULL) {
         xmlChar * encoded_str = NULL;
@@ -1136,9 +1342,15 @@ xmlSecGetQName(xmlNodePtr node, const xmlChar* href, const xmlChar* local) {
 
     if((ns != NULL) && (ns->prefix != NULL)) {
         xmlSecSize size;
-        int len;
+        int len, localLen, prefixLen;
 
-        len = xmlStrlen(local) + xmlStrlen(ns->prefix) + 4;
+        localLen = xmlStrlen(local);
+        prefixLen = xmlStrlen(ns->prefix);
+        if(localLen > (INT_MAX - prefixLen - 2)) {
+            xmlSecInvalidSizeError("size", (xmlSecSize)localLen, (xmlSecSize)(INT_MAX - prefixLen - 2), NULL);
+            return(NULL);
+        }
+        len = localLen + prefixLen + 2;
         XMLSEC_SAFE_CAST_INT_TO_SIZE(len, size, return(NULL), NULL);
 
         qname = (xmlChar *)xmlMalloc(size);
@@ -1195,12 +1407,12 @@ xmlSecQName2IntegerGetInfo(xmlSecQName2IntegerInfoConstPtr info, int intValue) {
 
 /**
  * @brief Maps a QName to an integer value.
- * @details Maps qname qname to an integer and returns it in @p intValue.
+ * @details Maps a qname to an integer and returns it in @p intValue.
  * @param info the qname<->integer mapping information.
  * @param qnameHref the qname href value.
  * @param qnameLocalPart the qname local part value.
  * @param intValue the pointer to result integer value.
- * @return 0 on success or a negative value if an error occurs,
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecQName2IntegerGetInteger(xmlSecQName2IntegerInfoConstPtr info,
@@ -1230,7 +1442,7 @@ xmlSecQName2IntegerGetInteger(xmlSecQName2IntegerInfoConstPtr info,
  * @param node the pointer to node.
  * @param qname the qname string.
  * @param intValue the pointer to result integer value.
- * @return 0 on success or a negative value if an error occurs,
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecQName2IntegerGetIntegerFromString(xmlSecQName2IntegerInfoConstPtr info,
@@ -1299,11 +1511,11 @@ xmlSecQName2IntegerGetIntegerFromString(xmlSecQName2IntegerInfoConstPtr info,
 /**
  * @brief Creates a QName string from an integer value.
  * @details Creates qname string for @p intValue in context of given @p node. Caller
- * is responsible for freeing returned string with @p xmlFree.
+ * is responsible for freeing returned string with xmlFree().
  * @param info the qname<->integer mapping information.
  * @param node the pointer to node.
  * @param intValue the integer value.
- * @return pointer to newly allocated string on success or NULL if an error occurs,
+ * @return pointer to newly allocated string on success or NULL if an error occurs.
  */
 xmlChar*
 xmlSecQName2IntegerGetStringFromInteger(xmlSecQName2IntegerInfoConstPtr info,
@@ -1332,7 +1544,7 @@ xmlSecQName2IntegerGetStringFromInteger(xmlSecQName2IntegerInfoConstPtr info,
  * @param info the qname<->integer mapping information.
  * @param node the pointer to node.
  * @param intValue the pointer to result integer value.
- * @return 0 on success or a negative value if an error occurs,
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecQName2IntegerNodeRead(xmlSecQName2IntegerInfoConstPtr info, xmlNodePtr node, int* intValue) {
@@ -1372,7 +1584,11 @@ xmlSecQName2IntegerNodeRead(xmlSecQName2IntegerInfoConstPtr info, xmlNodePtr nod
  * @param nodeName the child node name.
  * @param nodeNs the child node namespace.
  * @param intValue the integer value.
- * @return 0 on success or a negative value if an error occurs,
+ *
+ * Note: if xmlNodeSetContent() fails, the child node created by xmlSecAddChild()
+ * is left in the tree (not unlinked or freed).
+ *
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecQName2IntegerNodeWrite(xmlSecQName2IntegerInfoConstPtr info, xmlNodePtr node,
@@ -1397,27 +1613,36 @@ xmlSecQName2IntegerNodeWrite(xmlSecQName2IntegerInfoConstPtr info, xmlNodePtr no
     cur = xmlSecAddChild(node, nodeName, nodeNs);
     if(cur == NULL) {
         xmlSecInternalError3("xmlSecAddChild", NULL,
-                             "node=%s,intValue=%d",
+                             "nodeName=%s,intValue=%d",
                              xmlSecErrorsSafeString(nodeName),
                              intValue);
         xmlFree(qname);
         return(-1);
     }
 
+#if LIBXML_VERSION >= 21300
+    if(xmlNodeSetContent(cur, qname) < 0) {
+        xmlSecXmlError("xmlNodeSetContent", cur);
+        xmlFree(qname);
+        return(-1);
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
     xmlNodeSetContent(cur, qname);
+#endif /* LIBXML_VERSION >= 21300 */
     xmlFree(qname);
     return(0);
 }
 
 /**
  * @brief Reads an attribute's QName value and converts it to an integer.
- * @details Gets the value of @p attrName atrtibute from @p node and converts it to integer
+ * @details Gets the value of @p attrName attribute from @p node and converts it to integer
  * according to @p info.
  * @param info the qname<->integer mapping information.
  * @param node the element node.
  * @param attrName the attribute name.
  * @param intValue the pointer to result integer value.
- * @return 0 on success or a negative value if an error occurs,
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecQName2IntegerAttributeRead(xmlSecQName2IntegerInfoConstPtr info, xmlNodePtr node,
@@ -1460,7 +1685,7 @@ xmlSecQName2IntegerAttributeRead(xmlSecQName2IntegerInfoConstPtr info, xmlNodePt
  * @param node the parent node.
  * @param attrName the name of attribute.
  * @param intValue the integer value.
- * @return 0 on success or a negative value if an error occurs,
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecQName2IntegerAttributeWrite(xmlSecQName2IntegerInfoConstPtr info, xmlNodePtr node,
@@ -1517,8 +1742,8 @@ xmlSecQName2IntegerDebugDump(xmlSecQName2IntegerInfoConstPtr info, int intValue,
     qnameInfo = xmlSecQName2IntegerGetInfo(info, intValue);
     if(qnameInfo != NULL) {
         fprintf(output, "== %s: %d (name=\"%s\", href=\"%s\")\n", name, intValue,
-            (qnameInfo->qnameLocalPart) ? qnameInfo->qnameLocalPart : BAD_CAST NULL,
-            (qnameInfo->qnameHref) ? qnameInfo->qnameHref : BAD_CAST NULL);
+            (qnameInfo->qnameLocalPart) ? qnameInfo->qnameLocalPart : BAD_CAST "",
+            (qnameInfo->qnameHref) ? qnameInfo->qnameHref : BAD_CAST "");
     }
 }
 
@@ -1540,9 +1765,9 @@ xmlSecQName2IntegerDebugXmlDump(xmlSecQName2IntegerInfoConstPtr info, int intVal
 
     qnameInfo = xmlSecQName2IntegerGetInfo(info, intValue);
     if(qnameInfo != NULL) {
-        fprintf(output, "<%s value=\"%d\" href=\"%s\">%s<%s>\n", name, intValue,
-            (qnameInfo->qnameHref) ? qnameInfo->qnameHref : BAD_CAST NULL,
-            (qnameInfo->qnameLocalPart) ? qnameInfo->qnameLocalPart : BAD_CAST NULL,
+        fprintf(output, "<%s value=\"%d\" href=\"%s\">%s</%s>\n", name, intValue,
+            (qnameInfo->qnameHref) ? qnameInfo->qnameHref : BAD_CAST "",
+            (qnameInfo->qnameLocalPart) ? qnameInfo->qnameLocalPart : BAD_CAST "",
             name);
     }
 }
@@ -1578,15 +1803,18 @@ xmlSecQName2BitMaskGetInfo(xmlSecQName2BitMaskInfoConstPtr info, xmlSecBitMask m
 /**
  * @brief Converts @p qnameLocalPart to @p mask.
  * @param info the qname<->bit mask mapping information.
- * @param qnameHref the qname Href value.
  * @param qnameLocalPart the qname LocalPart value.
+ * @param qnameHref the qname Href value.
  * @param mask the pointer to result mask.
- * @return 0 on success or a negative value if an error occurs,
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
-xmlSecQName2BitMaskGetBitMask(xmlSecQName2BitMaskInfoConstPtr info,
-                            const xmlChar* qnameHref, const xmlChar* qnameLocalPart,
-                            xmlSecBitMask* mask) {
+xmlSecQName2BitMaskGetBitMask(
+    xmlSecQName2BitMaskInfoConstPtr info,
+    const xmlChar* qnameLocalPart,
+    const xmlChar* qnameHref,
+    xmlSecBitMask* mask
+) {
     unsigned int ii;
 
     xmlSecAssert2(info != NULL, -1);
@@ -1608,12 +1836,12 @@ xmlSecQName2BitMaskGetBitMask(xmlSecQName2BitMaskInfoConstPtr info,
 
 /**
  * @brief Converts a QName string to a bit mask value.
- * @details Converts @p qname into integer in context of @p node.
- * @param info the qname<->integer mapping information.
+ * @details Converts @p qname into a bit mask value in context of @p node.
+ * @param info the qname<->bit mask mapping information.
  * @param node the pointer to node.
  * @param qname the qname string.
- * @param mask the pointer to result msk value.
- * @return 0 on success or a negative value if an error occurs,
+ * @param mask the pointer to result mask value.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecQName2BitMaskGetBitMaskFromString(xmlSecQName2BitMaskInfoConstPtr info,
@@ -1658,8 +1886,8 @@ xmlSecQName2BitMaskGetBitMaskFromString(xmlSecQName2BitMaskInfoConstPtr info,
     }
     qnameHref = (ns != NULL) ? ns->href : BAD_CAST NULL;
 
-    /* and finally search for integer */
-    ret = xmlSecQName2BitMaskGetBitMask(info, qnameHref, qnameLocalPart, mask);
+    /* and finally search for mask */
+    ret = xmlSecQName2BitMaskGetBitMask(info, qnameLocalPart, qnameHref, mask);
     if(ret < 0) {
         xmlSecInternalError4("xmlSecQName2BitMaskGetBitMask", NULL,
                              "node=%s,qnameLocalPart=%s,qnameHref=%s",
@@ -1683,10 +1911,10 @@ xmlSecQName2BitMaskGetBitMaskFromString(xmlSecQName2BitMaskInfoConstPtr info,
  * @brief Creates a QName string from a bit mask value.
  * @details Creates qname string for @p mask in context of given @p node. Caller
  * is responsible for freeing returned string with xmlFree.
- * @param info the qname<->integer mapping information.
+ * @param info the qname<->bit mask mapping information.
  * @param node the pointer to node.
  * @param mask the mask.
- * @return pointer to newly allocated string on success or NULL if an error occurs,
+ * @return pointer to newly allocated string on success or NULL if an error occurs.
  */
 xmlChar*
 xmlSecQName2BitMaskGetStringFromBitMask(xmlSecQName2BitMaskInfoConstPtr info,
@@ -1718,7 +1946,7 @@ xmlSecQName2BitMaskGetStringFromBitMask(xmlSecQName2BitMaskInfoConstPtr info,
  * @param stopOnUnknown if this flag is set then function exits if unknown
  *                      value was found.
  * @param mask the pointer to result mask.
- * @return 0 on success or a negative value if an error occurs,
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecQName2BitMaskNodesRead(xmlSecQName2BitMaskInfoConstPtr info, xmlNodePtr* node,
@@ -1732,6 +1960,7 @@ xmlSecQName2BitMaskNodesRead(xmlSecQName2BitMaskInfoConstPtr info, xmlNodePtr* n
     xmlSecAssert2(info != NULL, -1);
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(mask != NULL, -1);
+    xmlSecAssert2(nodeName != NULL, -1);
 
     (*mask) = 0;
     cur = (*node);
@@ -1751,9 +1980,7 @@ xmlSecQName2BitMaskNodesRead(xmlSecQName2BitMaskInfoConstPtr info, xmlNodePtr* n
             return(-1);
         }
         if((stopOnUnknown != 0) && (tmp == 0)) {
-            /* todo: better error */
-            xmlSecInternalError2("xmlSecQName2BitMaskGetBitMaskFromString", NULL,
-                                 "value=%s", xmlSecErrorsSafeString(content));
+            xmlSecInvalidNodeContentError(cur, NULL, "unknown value");
             xmlFree(content);
             return(-1);
         }
@@ -1769,13 +1996,17 @@ xmlSecQName2BitMaskNodesRead(xmlSecQName2BitMaskInfoConstPtr info, xmlNodePtr* n
 
 /**
  * @brief Writes bit mask values as QName child elements.
- * @details Writes <@p nodeNs:@p nodeName> elemnts with values from @p mask to @p node.
+ * @details Writes <@p nodeNs:@p nodeName> elements with values from @p mask to @p node.
  * @param info the qname<->bit mask mapping information.
  * @param node the parent element for mask nodes.
  * @param nodeName the mask nodes name.
  * @param nodeNs the mask nodes namespace.
  * @param mask the bit mask.
- * @return 0 on success or a negative value if an error occurs,
+ *
+ * Note: if xmlNodeSetContent() fails, the child node created by xmlSecAddChild()
+ * is left in the tree (not unlinked or freed).
+ *
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecQName2BitMaskNodesWrite(xmlSecQName2BitMaskInfoConstPtr info, xmlNodePtr node,
@@ -1787,7 +2018,7 @@ xmlSecQName2BitMaskNodesWrite(xmlSecQName2BitMaskInfoConstPtr info, xmlNodePtr n
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(nodeName != NULL, -1);
 
-    for(ii = 0; (mask != 0) && (info[ii].qnameLocalPart != NULL); ii++) {
+    for(ii = 0; info[ii].qnameLocalPart != NULL; ii++) {
         xmlSecAssert2(info[ii].mask != 0, -1);
 
         if((mask & info[ii].mask) != 0) {
@@ -1796,20 +2027,27 @@ xmlSecQName2BitMaskNodesWrite(xmlSecQName2BitMaskInfoConstPtr info, xmlNodePtr n
 
             qname = xmlSecGetQName(node, info[ii].qnameHref, info[ii].qnameLocalPart);
             if(qname == NULL) {
-                xmlSecXmlError2("xmlSecGetQName", NULL,
-                                "node=%s", xmlSecErrorsSafeString(nodeName));
+                xmlSecXmlError2("xmlSecGetQName", NULL, "nodeName=%s", xmlSecErrorsSafeString(nodeName));
                 return(-1);
             }
 
             cur = xmlSecAddChild(node, nodeName, nodeNs);
             if(cur == NULL) {
-                xmlSecXmlError2("xmlSecAddChild", NULL,
-                                "node=%s", xmlSecErrorsSafeString(nodeName));
+                xmlSecXmlError2("xmlSecAddChild", NULL, "nodeName=%s", xmlSecErrorsSafeString(nodeName));
                 xmlFree(qname);
                 return(-1);
             }
 
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, qname) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                xmlFree(qname);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, qname);
+#endif /* LIBXML_VERSION >= 21300 */
             xmlFree(qname);
         }
     }
@@ -1838,11 +2076,12 @@ xmlSecQName2BitMaskDebugDump(xmlSecQName2BitMaskInfoConstPtr info, xmlSecBitMask
     }
 
     fprintf(output, "== %s (0x%08x): ", name, mask);
-    for(ii = 0; (mask != 0) && (info[ii].qnameLocalPart != NULL); ii++) {
+    for(ii = 0; info[ii].qnameLocalPart != NULL; ii++) {
         xmlSecAssert(info[ii].mask != 0);
 
         if((mask & info[ii].mask) != 0) {
-            fprintf(output, "name=\"%s\" (href=\"%s\"),", info[ii].qnameLocalPart, info[ii].qnameHref);
+            fprintf(output, "name=\"%s\" (href=\"%s\"),", info[ii].qnameLocalPart,
+                    (info[ii].qnameHref != NULL) ? info[ii].qnameHref : BAD_CAST "");
         }
     }
     fprintf(output, "\n");
@@ -1870,12 +2109,13 @@ xmlSecQName2BitMaskDebugXmlDump(xmlSecQName2BitMaskInfoConstPtr info, xmlSecBitM
     }
 
     fprintf(output, "<%sList>\n", name);
-    for(ii = 0; (mask != 0) && (info[ii].qnameLocalPart != NULL); ii++) {
+    for(ii = 0; info[ii].qnameLocalPart != NULL; ii++) {
         xmlSecAssert(info[ii].mask != 0);
 
         if((mask & info[ii].mask) != 0) {
             fprintf(output, "<%s href=\"%s\">%s</%s>\n", name,
-                    info[ii].qnameHref, info[ii].qnameLocalPart, name);
+                    (info[ii].qnameHref != NULL) ? info[ii].qnameHref : BAD_CAST "",
+                    info[ii].qnameLocalPart, name);
         }
     }
     fprintf(output, "</%sList>\n", name);
@@ -1907,7 +2147,7 @@ xmlSecWin32ConvertUtf8ToUnicode(const xmlChar* str) {
     if(ret <= 0) {
         return(NULL);
     }
-    len = ret + 1;
+    len = ret;
     XMLSEC_SAFE_CAST_INT_TO_SIZE(len, size, return(NULL), NULL);
 
     /* allocate buffer */
@@ -1947,7 +2187,7 @@ xmlSecWin32ConvertUnicodeToUtf8(LPCWSTR str) {
     if(ret <= 0) {
         return(NULL);
     }
-    len = ret + 1;
+    len = ret;
     XMLSEC_SAFE_CAST_INT_TO_SIZE(len, size, return(NULL), NULL);
 
     /* allocate buffer */
@@ -1987,7 +2227,7 @@ xmlSecWin32ConvertLocaleToUnicode(const char* str) {
     if(ret <= 0) {
         return(NULL);
     }
-    len = ret + 1;
+    len = ret;
     XMLSEC_SAFE_CAST_INT_TO_SIZE(len, size, return(NULL), NULL);
 
     /* allocate buffer */
@@ -2029,12 +2269,12 @@ xmlSecWin32ConvertLocaleToUtf8(const char * str) {
     }
 
     /* call WideCharToMultiByte first to get the buffer size */
-    ret = WideCharToMultiByte(CP_ACP, 0, strW, -1, NULL, 0, NULL, NULL);
+    ret = WideCharToMultiByte(CP_UTF8, 0, strW, -1, NULL, 0, NULL, NULL);
     if(ret <= 0) {
         xmlFree(strW);
         return(NULL);
     }
-    len = ret + 1;
+    len = ret;
     XMLSEC_SAFE_CAST_INT_TO_SIZE(len, size, return(NULL), NULL);
 
     /* allocate buffer */
@@ -2046,7 +2286,7 @@ xmlSecWin32ConvertLocaleToUtf8(const char * str) {
     }
 
     /* convert */
-    ret = WideCharToMultiByte(CP_ACP, 0, strW, -1, (LPSTR)res, len, NULL, NULL);
+    ret = WideCharToMultiByte(CP_UTF8, 0, strW, -1, (LPSTR)res, len, NULL, NULL);
     if(ret <= 0) {
         xmlFree(strW);
         xmlFree(res);
@@ -2084,7 +2324,7 @@ xmlSecWin32ConvertUtf8ToLocale(const xmlChar* str) {
         xmlFree(strW);
         return(NULL);
     }
-    len = ret + 1;
+    len = ret;
     XMLSEC_SAFE_CAST_INT_TO_SIZE(len, size, return(NULL), NULL);
 
     /* allocate buffer */

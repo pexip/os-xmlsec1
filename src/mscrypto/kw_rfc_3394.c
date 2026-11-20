@@ -8,7 +8,7 @@
  */
 /**
  * @addtogroup xmlsec_mscrypto_crypto
- * @brief AES/Camellia Key Transport (RFC 3394) implementation for MSCrypto.
+ * @brief AES Key Wrap (RFC 3394) implementation for MSCrypto.
  */
 #include "globals.h"
 
@@ -147,7 +147,7 @@ xmlSecMSCryptoKWAesInitialize(xmlSecTransformPtr transform) {
         ctx->providers              = xmlSecMSCryptoProviderInfo_Aes;
         keyExpectedSize             = XMLSEC_BINARY_KEY_BYTES_SIZE_256;
     } else {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -171,7 +171,7 @@ xmlSecMSCryptoKWAesInitialize(xmlSecTransformPtr transform) {
 
     /* Create dummy key to be able to import plain session keys */
     if (!xmlSecMSCryptoCreatePrivateExponentOneKey(ctx->cryptProvider, &(ctx->pubPrivKey))) {
-        xmlSecInternalError("xmlSecMSCryptoCreatePrivateExponentOneKey",
+        xmlSecMSCryptoError("xmlSecMSCryptoCreatePrivateExponentOneKey",
                              xmlSecTransformGetName(transform));
         xmlSecMSCryptoKWAesFinalize(transform);
         return(-1);
@@ -248,7 +248,7 @@ xmlSecMSCryptoKWAesExecute(xmlSecTransformPtr transform, int last,
 
     xmlSecAssert2(xmlSecMSCryptoKWAesCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCryptoKWAesSize), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCryptoKWAesGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -281,7 +281,7 @@ xmlSecMSCryptoKWAesBlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte *
     xmlSecAssert2(xmlSecMSCryptoKWAesCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCryptoKWAesSize), -1);
     xmlSecAssert2(in != NULL, -1);
-    xmlSecAssert2(inSize >= XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
+    xmlSecAssert2(inSize == XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize >= inSize, -1);
     xmlSecAssert2(outWritten != NULL, -1);
@@ -297,8 +297,9 @@ xmlSecMSCryptoKWAesBlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte *
     xmlSecAssert2(keySize == ctx->parentCtx.keyExpectedSize, -1);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(keySize, dwKeySize, goto done, NULL);
 
-    /* Import this key and get an HCRYPTKEY handle, we do it again and again
-       to ensure we don't go into CBC mode */
+    /* Import this key and get an HCRYPTKEY handle. We do it again and again
+     * to obtain a fresh session key per call (AES KW runs in ECB mode).
+     * we do not want to cache the key */
     if (!xmlSecMSCryptoImportPlainSessionBlob(ctx->cryptProvider,
         ctx->pubPrivKey,
         ctx->algorithmIdentifier,
@@ -312,14 +313,13 @@ xmlSecMSCryptoKWAesBlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte *
     }
     xmlSecAssert2(cryptKey != 0, -1);
 
-    /* Set process last block to false, since we handle padding ourselves, and MSCrypto padding
-     * can be skipped. I hope this will work .... */
     if(out != in) {
         memcpy(out, in, inSize);
     }
 
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inSize, dwCLen, goto done, NULL);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(outSize, dwOutSize, goto done, NULL);
+    /* Pass Final=FALSE to CryptEncrypt since the input is a whole number of blocks and MSCrypto's own padding must be skipped. */
     if(!CryptEncrypt(cryptKey, 0, FALSE, 0, out, &dwCLen, dwOutSize)) {
         xmlSecMSCryptoError("CryptEncrypt", NULL);
         goto done;
@@ -352,7 +352,7 @@ xmlSecMSCryptoKWAesBlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte *
     xmlSecAssert2(xmlSecMSCryptoKWAesCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCryptoKWAesSize), -1);
     xmlSecAssert2(in != NULL, -1);
-    xmlSecAssert2(inSize >= XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
+    xmlSecAssert2(inSize == XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize >= inSize, -1);
     xmlSecAssert2(outWritten != NULL, -1);
@@ -368,8 +368,9 @@ xmlSecMSCryptoKWAesBlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte *
     xmlSecAssert2(keySize == ctx->parentCtx.keyExpectedSize, -1);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(keySize, dwKeySize, goto done, NULL);
 
-    /* Import this key and get an HCRYPTKEY handle, we do it again and again
-       to ensure we don't go into CBC mode */
+    /* Import this key and get an HCRYPTKEY handle. We do it again and again
+     * to obtain a fresh session key per call (AES KW runs in ECB mode).
+     * we do not want to cache the key */
     if (!xmlSecMSCryptoImportPlainSessionBlob(ctx->cryptProvider,
         ctx->pubPrivKey,
         ctx->algorithmIdentifier,
@@ -383,13 +384,12 @@ xmlSecMSCryptoKWAesBlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte *
     }
     xmlSecAssert2(cryptKey != 0, -1);
 
-    /* Set process last block to false, since we handle padding ourselves, and MSCrypto padding
-     * can be skipped. I hope this will work .... */
     if(out != in) {
         memcpy(out, in, inSize);
     }
 
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inSize, dwCLen, goto done, NULL);
+    /* Pass Final=FALSE to CryptDecrypt since the input is a whole number of blocks and MSCrypto's own padding must be skipped. */
     if(!CryptDecrypt(cryptKey, 0, FALSE, 0, out, &dwCLen)) {
         xmlSecMSCryptoError("CryptDecrypt", NULL);
         goto done;
@@ -414,7 +414,7 @@ done:
   *****************************************************************************/
 
 /*
- * The AES-128 kew wrapper transform klass.
+ * The AES-128 key wrapper transform klass.
  */
 static xmlSecTransformKlass xmlSecMSCryptoKWAes128Klass = {
     /* klass/object sizes */
@@ -454,7 +454,7 @@ xmlSecMSCryptoTransformKWAes128GetKlass(void) {
 
 
 /*
- * The AES-192 kew wrapper transform klass.
+ * The AES-192 key wrapper transform klass.
  */
 static xmlSecTransformKlass xmlSecMSCryptoKWAes192Klass = {
     /* klass/object sizes */
@@ -493,7 +493,7 @@ xmlSecMSCryptoTransformKWAes192GetKlass(void) {
 }
 
 /*
- * The AES-256 kew wrapper transform klass.
+ * The AES-256 key wrapper transform klass.
  */
 static xmlSecTransformKlass xmlSecMSCryptoKWAes256Klass = {
     /* klass/object sizes */

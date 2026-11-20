@@ -13,7 +13,7 @@
 # March 2002, Igor Zlatkovic <igor@stud.fh-frankfurt.de>
 #	Created for LibXML and LibXSLT
 # April 2002, Aleksey Sanin <aleksey@aleksey.com>
-#	Modified for XMLSec Libary
+#	Modified for XMLSec Library
 #
 
 AUTOCONF = .\configure.txt
@@ -26,9 +26,9 @@ AUTOCONF = .\configure.txt
 #XMLSEC_SRCDIR = $(BASEDIR)\src
 #APPS_SRCDIR = $(BASEDIR)\apps
 #BINDIR = binaries
-#XMLSEC_MAJOR_VERSION = 0 # set this to the right value.
-#XMLSEC_MINOR_VERSION = 0 # set this to the right value.
-#XMLSEC_MICRO_VERSION = 0 # set this to the right value.
+#XMLSEC_VERSION_MAJOR = 0 # set this to the right value.
+#XMLSEC_VERSION_MINOR = 0 # set this to the right value.
+#XMLSEC_VERSION_SUBMINOR = 0 # set this to the right value.
 #WITH_XMLSEC_DEBUG = 1
 #UNICODE = 1
 #DEBUG = 0
@@ -42,8 +42,18 @@ AUTOCONF = .\configure.txt
 #WITH_MSCRYPTO=0
 #WITH_MSCNG=0
 #WITH_LIBXSLT=1
+#WITH_ICONV=0
+#WITH_FTP=0
+#WITH_HTTP=0
+#WITH_GOST=0
+#WITH_RSA_PKCS15=1
+#WITH_LEGACY_FEATURES=0
 #STATIC = 0
+#WITH_APPS = 1
 #PEDANTIC = 1
+#HARDENING = 1
+#CC = cl.exe
+#CRUNTIME = /MD
 #PREFIX = . # set this to the right value.
 #BINPREFIX = $(PREFIX)\bin
 #INCPREFIX = $(PREFIX)\include
@@ -61,15 +71,27 @@ AUTOCONF = .\configure.txt
 !if "$(STATIC)" == "1"
 APP_NAME = xmlseca.exe
 UNIT_TESTS_APP_NAME = xmlsec_unit_testsa.exe
+XMLSEC_FUZZER_APP_NAME = xmlsec_fuzzera.exe
+XMLSEC_RELATIONSHIP_FUZZER_APP_NAME = xmlsec_relationship_fuzzera.exe
+XMLSEC_DSIG_VERIFY_FUZZER_APP_NAME = xmlsec_dsig_verify_fuzzera.exe
+XMLSEC_KEYINFO_FUZZER_APP_NAME = xmlsec_keyinfo_fuzzera.exe
+XMLSEC_KEYLOAD_FUZZER_APP_NAME = xmlsec_keyload_fuzzera.exe
+XMLSEC_ENC_FUZZER_APP_NAME = xmlsec_enc_fuzzera.exe
 !else
 APP_NAME = xmlsec.exe
 UNIT_TESTS_APP_NAME = xmlsec_unit_tests.exe
+XMLSEC_FUZZER_APP_NAME = xmlsec_fuzzer.exe
+XMLSEC_RELATIONSHIP_FUZZER_APP_NAME = xmlsec_relationship_fuzzer.exe
+XMLSEC_DSIG_VERIFY_FUZZER_APP_NAME = xmlsec_dsig_verify_fuzzer.exe
+XMLSEC_KEYINFO_FUZZER_APP_NAME = xmlsec_keyinfo_fuzzer.exe
+XMLSEC_KEYLOAD_FUZZER_APP_NAME = xmlsec_keyload_fuzzer.exe
+XMLSEC_ENC_FUZZER_APP_NAME = xmlsec_enc_fuzzer.exe
 !endif
 APP_NAME_MANIFEST = $(APP_NAME).manifest
 
 XMLSEC_NAME 		= xmlsec
 XMLSEC_BASENAME 	= lib$(XMLSEC_NAME)
-XMLSEC_SO 		= $(XMLSEC_BASENAME).dll
+XMLSEC_SO 		    = $(XMLSEC_BASENAME).dll
 XMLSEC_SO_MANIFEST	= $(XMLSEC_BASENAME).dll.manifest
 XMLSEC_PDB 		= $(XMLSEC_BASENAME).pdb
 XMLSEC_IMP 		= $(XMLSEC_BASENAME).lib
@@ -113,6 +135,9 @@ XMLSEC_MSCNG_A 		= $(XMLSEC_MSCNG_BASENAME)_a.lib
 XMLSEC_APPS_INTDIR      = apps.int
 XMLSEC_APPS_INTDIR_A    = apps_a.int
 
+XMLSEC_OSS_FUZZ_INTDIR  = apps_oss_fuzz.int
+XMLSEC_OSS_FUZZ_INTDIR_A= apps_oss_fuzz_a.int
+
 XMLSEC_INTDIR           = $(XMLSEC_BASENAME).int
 XMLSEC_INTDIR_A         = $(XMLSEC_BASENAME)_a.int
 
@@ -135,6 +160,7 @@ XMLSEC_OPENSSL_SRCDIR   = $(XMLSEC_SRCDIR)\openssl
 XMLSEC_NSS_SRCDIR   	= $(XMLSEC_SRCDIR)\nss
 XMLSEC_MSCRYPTO_SRCDIR  = $(XMLSEC_SRCDIR)\mscrypto
 XMLSEC_MSCNG_SRCDIR  = $(XMLSEC_SRCDIR)\mscng
+XMLSEC_OSS_FUZZ_SRCDIR  = $(APPS_SRCDIR)\oss-fuzz
 
 #
 # Object files for libraries and apps.
@@ -152,6 +178,7 @@ XMLSEC_UNIT_TESTS_OBJS = \
 	$(XMLSEC_APPS_INTDIR)\unit_tests\base64_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR)\unit_tests\bn_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR)\unit_tests\buffer_unit_tests.obj \
+	$(XMLSEC_APPS_INTDIR)\unit_tests\cast_helpers_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR)\unit_tests\list_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR)\unit_tests\nodeset_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR)\unit_tests\templates_unit_tests.obj \
@@ -163,6 +190,7 @@ XMLSEC_UNIT_TESTS_OBJS_A = \
 	$(XMLSEC_APPS_INTDIR_A)\unit_tests\base64_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR_A)\unit_tests\bn_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR_A)\unit_tests\buffer_unit_tests.obj \
+	$(XMLSEC_APPS_INTDIR_A)\unit_tests\cast_helpers_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR_A)\unit_tests\list_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR_A)\unit_tests\nodeset_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR_A)\unit_tests\templates_unit_tests.obj \
@@ -170,6 +198,48 @@ XMLSEC_UNIT_TESTS_OBJS_A = \
 	$(XMLSEC_APPS_INTDIR_A)\unit_tests\x509_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR_A)\unit_tests\xmltree_unit_tests.obj \
 	$(XMLSEC_APPS_INTDIR_A)\unit_tests\xmlsec_unit_tests.obj
+
+XMLSEC_FUZZER_OBJS = \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\xmlsec_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\standalone_fuzz_runner.obj
+XMLSEC_FUZZER_OBJS_A = \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\xmlsec_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\standalone_fuzz_runner.obj
+
+XMLSEC_RELATIONSHIP_FUZZER_OBJS = \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\xmlsec_relationship_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\standalone_fuzz_runner.obj
+XMLSEC_RELATIONSHIP_FUZZER_OBJS_A = \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\xmlsec_relationship_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\standalone_fuzz_runner.obj
+
+XMLSEC_DSIG_VERIFY_FUZZER_OBJS = \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\xmlsec_dsig_verify_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\standalone_fuzz_runner.obj
+XMLSEC_DSIG_VERIFY_FUZZER_OBJS_A = \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\xmlsec_dsig_verify_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\standalone_fuzz_runner.obj
+
+XMLSEC_KEYINFO_FUZZER_OBJS = \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\xmlsec_keyinfo_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\standalone_fuzz_runner.obj
+XMLSEC_KEYINFO_FUZZER_OBJS_A = \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\xmlsec_keyinfo_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\standalone_fuzz_runner.obj
+
+XMLSEC_KEYLOAD_FUZZER_OBJS = \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\xmlsec_keyload_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\standalone_fuzz_runner.obj
+XMLSEC_KEYLOAD_FUZZER_OBJS_A = \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\xmlsec_keyload_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\standalone_fuzz_runner.obj
+
+XMLSEC_ENC_FUZZER_OBJS = \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\xmlsec_enc_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR)\standalone_fuzz_runner.obj
+XMLSEC_ENC_FUZZER_OBJS_A = \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\xmlsec_enc_target.obj \
+	$(XMLSEC_OSS_FUZZ_INTDIR_A)\standalone_fuzz_runner.obj
 
 XMLSEC_OBJS = \
 	$(XMLSEC_INTDIR)\app.obj\
@@ -236,6 +306,7 @@ XMLSEC_OBJS_A = \
 	$(XMLSEC_INTDIR_A)\xslt.obj \
 	$(XMLSEC_INTDIR_A)\x509_helpers.obj
 
+# Include strings.obj -> src/strings.c to prevent "error LNK2001: unresolved external symbol"
 XMLSEC_OPENSSL_OBJS = \
 	$(XMLSEC_OPENSSL_INTDIR)\app.obj\
 	$(XMLSEC_OPENSSL_INTDIR)\ciphers.obj \
@@ -279,11 +350,11 @@ XMLSEC_OPENSSL_OBJS_A = \
 	$(XMLSEC_OPENSSL_INTDIR_A)\x509.obj \
 	$(XMLSEC_OPENSSL_INTDIR_A)\x509vfy.obj
 
+# Include strings.obj -> src/strings.c to prevent "error LNK2001: unresolved external symbol"
 XMLSEC_NSS_OBJS = \
 	$(XMLSEC_NSS_INTDIR)\app.obj \
 	$(XMLSEC_NSS_INTDIR)\ciphers_cbc.obj \
 	$(XMLSEC_NSS_INTDIR)\ciphers_aead.obj \
-	$(XMLSEC_NSS_INTDIR)\concatkdf.obj \
 	$(XMLSEC_NSS_INTDIR)\crypto.obj \
 	$(XMLSEC_NSS_INTDIR)\der_encoded_value.obj \
 	$(XMLSEC_NSS_INTDIR)\digests.obj \
@@ -293,7 +364,7 @@ XMLSEC_NSS_OBJS = \
 	$(XMLSEC_NSS_INTDIR)\key_agrmnt.obj \
 	$(XMLSEC_NSS_INTDIR)\kw_des.obj \
 	$(XMLSEC_NSS_INTDIR)\kw_rfc_3394.obj \
-	$(XMLSEC_NSS_INTDIR)\pbkdf2.obj \
+	$(XMLSEC_NSS_INTDIR)\kdf.obj \
 	$(XMLSEC_NSS_INTDIR)\pkikeys.obj \
 	$(XMLSEC_NSS_INTDIR)\signatures.obj \
 	$(XMLSEC_NSS_INTDIR)\strings.obj \
@@ -304,7 +375,6 @@ XMLSEC_NSS_OBJS_A = \
 	$(XMLSEC_NSS_INTDIR_A)\app.obj \
 	$(XMLSEC_NSS_INTDIR_A)\ciphers_cbc.obj \
 	$(XMLSEC_NSS_INTDIR_A)\ciphers_aead.obj \
-	$(XMLSEC_NSS_INTDIR_A)\concatkdf.obj \
 	$(XMLSEC_NSS_INTDIR_A)\crypto.obj \
 	$(XMLSEC_NSS_INTDIR_A)\der_encoded_value.obj \
 	$(XMLSEC_NSS_INTDIR_A)\digests.obj \
@@ -314,7 +384,7 @@ XMLSEC_NSS_OBJS_A = \
 	$(XMLSEC_NSS_INTDIR_A)\key_agrmnt.obj \
 	$(XMLSEC_NSS_INTDIR_A)\kw_des.obj \
 	$(XMLSEC_NSS_INTDIR_A)\kw_rfc_3394.obj \
-	$(XMLSEC_NSS_INTDIR_A)\pbkdf2.obj \
+	$(XMLSEC_NSS_INTDIR_A)\kdf.obj \
 	$(XMLSEC_NSS_INTDIR_A)\pkikeys.obj \
 	$(XMLSEC_NSS_INTDIR_A)\strings.obj \
 	$(XMLSEC_NSS_INTDIR_A)\signatures.obj \
@@ -322,6 +392,7 @@ XMLSEC_NSS_OBJS_A = \
 	$(XMLSEC_NSS_INTDIR_A)\x509.obj \
 	$(XMLSEC_NSS_INTDIR_A)\x509vfy.obj
 
+# Include strings.obj -> src/strings.c to prevent "error LNK2001: unresolved external symbol"
 XMLSEC_MSCRYPTO_OBJS = \
 	$(XMLSEC_MSCRYPTO_INTDIR)\app.obj\
 	$(XMLSEC_MSCRYPTO_INTDIR)\crypto.obj \
@@ -355,6 +426,7 @@ XMLSEC_MSCRYPTO_OBJS_A = \
 	$(XMLSEC_MSCRYPTO_INTDIR_A)\x509.obj \
 	$(XMLSEC_MSCRYPTO_INTDIR_A)\x509vfy.obj
 
+# Include strings.obj -> src/strings.c to prevent "error LNK2001: unresolved external symbol"
 XMLSEC_MSCNG_OBJS = \
 	$(XMLSEC_MSCNG_INTDIR)\app.obj\
 	$(XMLSEC_MSCNG_INTDIR)\certkeys.obj \
@@ -456,6 +528,11 @@ CFLAGS = $(CFLAGS) /W4 /WX
 CFLAGS = $(CFLAGS) /W1
 !endif
 
+# Security hardening: Control Flow Guard.
+!if "$(HARDENING)" == "1"
+CFLAGS = $(CFLAGS) /guard:cf
+!endif
+
 # C4127: conditional expression is constant
 #     this generates a false warning inside asserts
 # C4130: '!=': logical operation on address of string constant:
@@ -480,7 +557,7 @@ CFLAGS = $(CFLAGS) /D "NDEBUG" /O2 /Zi
 
 # Enable memcheck.
 !if "$(MEMCHECK)" == "leaks"
-CFLAGS = $(CFLAGS) /EHsc /D "_CRTDBG_MAP_ALLOC" /D_DEBUG
+CFLAGS = $(CFLAGS) /EHsc /D "_CRTDBG_MAP_ALLOC" /D "_DEBUG"
 !endif
 !if "$(MEMCHECK)" == "asan"
 CFLAGS = $(CFLAGS) /fsanitize=address
@@ -494,21 +571,20 @@ CFLAGS = $(CFLAGS) $(CRUNTIME)
 CFLAGS = $(CFLAGS) /DXMLSEC_NO_XSLT=1
 !endif
 
-CFLAGS = $(CFLAGS) /D "XMLSEC_DEFAULT_CRYPTO=\"$(XMLSEC_DEFAULT_CRYPTO)\""
+CFLAGS = $(CFLAGS) /D "XMLSEC_DEFAULT_CRYPTO=\"$(WITH_DEFAULT_CRYPTO)\""
 !if "$(STATIC)" == "1"
 CFLAGS 	= $(CFLAGS) /D "XMLSEC_NO_CRYPTO_DYNAMIC_LOADING"
-APP_CFLAGS = $(APP_CFLAGS) $(XMLSEC_CRYPTO_CFLAGS)
 !else
 CFLAGS = $(CFLAGS) /D "XMLSEC_DL_WIN32"
 APP_CFLAGS = $(APP_CFLAGS) /D "XMLSEC_CRYPTO_DYNAMIC_LOADING"
 !endif
 
-XMLSEC_OPENSSL_CFLAGS   = /D "XMLSEC_CRYPTO_OPENSSL" /D "XMLSEC_DEFAULT_CRYPTO=\"openssl\""
-XMLSEC_NSS_CFLAGS   	= /D "XMLSEC_CRYPTO_NSS" /D "XMLSEC_DEFAULT_CRYPTO=\"nss\""
-XMLSEC_MSCRYPTO_CFLAGS  = /D "XMLSEC_CRYPTO_MSCRYPTO" /D "XMLSEC_DEFAULT_CRYPTO=\"mscrypto\""
-XMLSEC_MSCNG_CFLAGS     = /D "XMLSEC_CRYPTO_MSCNG" /D "XMLSEC_DEFAULT_CRYPTO=\"mscng\""
+XMLSEC_OPENSSL_CFLAGS   = /D "XMLSEC_CRYPTO_OPENSSL"
+XMLSEC_NSS_CFLAGS   	= /D "XMLSEC_CRYPTO_NSS"
+XMLSEC_MSCRYPTO_CFLAGS  = /D "XMLSEC_CRYPTO_MSCRYPTO"
+XMLSEC_MSCNG_CFLAGS     = /D "XMLSEC_CRYPTO_MSCNG"
 
-# Crytpo options
+# Crypto options
 !if "$(WITH_OPENSSL_VERSION)" == "XMLSEC_OPENSSL_300"
 !if "$(WITH_OPENSSL3_ENGINES)" == "1"
 XMLSEC_OPENSSL_CFLAGS  = $(XMLSEC_OPENSSL_CFLAGS) /D "XMLSEC_OPENSSL3_ENGINES=1"
@@ -538,6 +614,16 @@ ALIBS 		    = libxml2s.lib $(LIBS)
 LDFLAGS = $(LDFLAGS) /WX
 !endif
 
+# Security hardening: Control Flow Guard, ASLR, and DEP.
+!if "$(HARDENING)" == "1"
+LDFLAGS = $(LDFLAGS) /guard:cf /DYNAMICBASE /NXCOMPAT
+!endif
+
+# Enable memcheck.
+!if "$(MEMCHECK)" == "asan"
+LDFLAGS = $(LDFLAGS) /fsanitize=address
+!endif
+
 
 !if "$(WITH_ICONV)" == "1"
 CFLAGS          = $(CFLAGS) /D "LIBXML_ICONV_ENABLED"
@@ -558,12 +644,8 @@ ALIBS 			= $(ALIBS) libxslts.lib
 XMLSEC_OPENSSL_SOLIBS   = libcrypto.lib wsock32.lib kernel32.lib user32.lib gdi32.lib crypt32.lib advapi32.lib ws2_32.lib
 XMLSEC_OPENSSL_ALIBS    = libcrypto.lib wsock32.lib kernel32.lib user32.lib gdi32.lib crypt32.lib advapi32.lib ws2_32.lib
 
-!if "$(WITH_OPENSSL_VERSION)" == "XMLSEC_OPENSSL_300"
-!elseif "$(WITH_OPENSSL_VERSION)" == "XMLSEC_OPENSSL_111"
-!endif
-
 XMLSEC_NSS_SOLIBS       = smime3.lib ssl3.lib nss3.lib libnspr4.lib libplds4.lib libplc4.lib kernel32.lib user32.lib gdi32.lib
-XMLSEC_NSS_ALIBS        = smime3.lib ssl3.lib nss3.lib libnspr4_s.lib libplds4_s.lib libplc4_s.lib kernel32.lib user32.lib gdi32.lib
+XMLSEC_NSS_ALIBS        = smime3.lib ssl3.lib nss3.lib libplds4_s.lib libplc4_s.lib libnspr4_s.lib kernel32.lib user32.lib gdi32.lib
 
 XMLSEC_MSCRYPTO_SOLIBS  = kernel32.lib user32.lib gdi32.lib Crypt32.lib Advapi32.lib
 XMLSEC_MSCRYPTO_ALIBS   = kernel32.lib user32.lib gdi32.lib Crypt32.lib Advapi32.lib
@@ -636,6 +718,10 @@ XMLSEC_CRYPTO_IMP	    = $(XMLSEC_MSCNG_IMP)
 XMLSEC_CRYPTO_A		    = $(XMLSEC_MSCNG_A)
 !endif
 
+!if "$(STATIC)" == "1"
+APP_CFLAGS = $(APP_CFLAGS) $(XMLSEC_CRYPTO_CFLAGS)
+!endif
+
 
 !if "$(WITH_OPENSSL_VERSION)" == "XMLSEC_OPENSSL_300"
 XMLSEC_OPENSSL_TEST_CONFIG = openssl3.cnf
@@ -673,13 +759,24 @@ EXTRA_CRYPTO_TARGETS = $(EXTRA_CRYPTO_TARGETS) $(XMLSEC_MSCNG_TARGETS)
 EXTRA_CRYPTO_TARGETS = $(EXTRA_CRYPTO_TARGETS) $(XMLSEC_MSCRYPTO_TARGETS)
 !endif
 
+!if "$(WITH_APPS)" == "1"
+XMLSEC_APPS_TARGETS = apps
+!else
+XMLSEC_APPS_TARGETS =
+!endif
+
 #
 # Build rules
 #
 
-all: apps $(XMLSEC_APP_TARGETS) $(EXTRA_CRYPTO_TARGETS)
+all: $(XMLSEC_APPS_TARGETS) $(XMLSEC_APP_TARGETS) $(EXTRA_CRYPTO_TARGETS)
 
-apps: $(BINDIR)\$(APP_NAME) $(BINDIR)\$(UNIT_TESTS_APP_NAME)
+XMLSEC_OPENSSL_FUZZER_TARGETS =
+!if "$(WITH_OPENSSL)" == "1"
+XMLSEC_OPENSSL_FUZZER_TARGETS = $(BINDIR)\$(XMLSEC_DSIG_VERIFY_FUZZER_APP_NAME) $(BINDIR)\$(XMLSEC_KEYINFO_FUZZER_APP_NAME) $(BINDIR)\$(XMLSEC_KEYLOAD_FUZZER_APP_NAME) $(BINDIR)\$(XMLSEC_ENC_FUZZER_APP_NAME)
+!endif
+
+apps: $(BINDIR)\$(APP_NAME) $(BINDIR)\$(UNIT_TESTS_APP_NAME) $(BINDIR)\$(XMLSEC_FUZZER_APP_NAME) $(BINDIR)\$(XMLSEC_RELATIONSHIP_FUZZER_APP_NAME) $(XMLSEC_OPENSSL_FUZZER_TARGETS)
 
 xmlseca: $(BINDIR)\$(XMLSEC_A) $(XMLSEC_DEFAULT_CRYPTO_A)
 xmlsec: $(BINDIR)\$(XMLSEC_SO) $(XMLSEC_DEFAULT_CRYPTO)
@@ -688,7 +785,7 @@ openssla: $(BINDIR)\$(XMLSEC_OPENSSL_A)
 openssl: $(BINDIR)\$(XMLSEC_OPENSSL_SO)
 
 nssa: $(BINDIR)\$(XMLSEC_NSS_A)
-nss: $(BINDIR)\$(XMLSEC_NSS_SO) $(XMLSEC_NSS_TARGETS)
+nss: $(BINDIR)\$(XMLSEC_NSS_SO)
 
 mscryptoa: $(BINDIR)\$(XMLSEC_MSCRYPTO_A)
 mscrypto: $(BINDIR)\$(XMLSEC_MSCRYPTO_SO)
@@ -696,7 +793,21 @@ mscrypto: $(BINDIR)\$(XMLSEC_MSCRYPTO_SO)
 mscnga: $(BINDIR)\$(XMLSEC_MSCNG_A)
 mscng: $(BINDIR)\$(XMLSEC_MSCNG_SO)
 
-check : check-unit-tests check-keys check-dsig check-enc
+check : check-unit-tests check-keys check-dsig check-enc check-fuzz
+
+check-fuzz : $(BINDIR)\$(XMLSEC_FUZZER_APP_NAME) $(BINDIR)\$(XMLSEC_RELATIONSHIP_FUZZER_APP_NAME) $(XMLSEC_OPENSSL_FUZZER_TARGETS)
+	set ASAN_OPTIONS=continue_on_error=0
+	cd ..
+	win32\$(BINDIR)\$(XMLSEC_FUZZER_APP_NAME)
+	win32\$(BINDIR)\$(XMLSEC_RELATIONSHIP_FUZZER_APP_NAME)
+!if "$(WITH_OPENSSL)" == "1"
+	win32\$(BINDIR)\$(XMLSEC_DSIG_VERIFY_FUZZER_APP_NAME)
+	win32\$(BINDIR)\$(XMLSEC_KEYINFO_FUZZER_APP_NAME)
+	win32\$(BINDIR)\$(XMLSEC_KEYLOAD_FUZZER_APP_NAME)
+	win32\$(BINDIR)\$(XMLSEC_ENC_FUZZER_APP_NAME)
+!endif
+	cd win32
+	set ASAN_OPTIONS=
 
 check-unit-tests : $(BINDIR)\$(UNIT_TESTS_APP_NAME)
 	set ASAN_OPTIONS=continue_on_error=0
@@ -748,12 +859,14 @@ clean :
 	if exist $(XMLSEC_MSCNG_INTDIR_A) rmdir /S /Q $(XMLSEC_MSCNG_INTDIR_A)
 	if exist $(XMLSEC_APPS_INTDIR) rmdir /S /Q $(XMLSEC_APPS_INTDIR)
 	if exist $(XMLSEC_APPS_INTDIR_A) rmdir /S /Q $(XMLSEC_APPS_INTDIR_A)
+	if exist $(XMLSEC_OSS_FUZZ_INTDIR) rmdir /S /Q $(XMLSEC_OSS_FUZZ_INTDIR)
+	if exist $(XMLSEC_OSS_FUZZ_INTDIR_A) rmdir /S /Q $(XMLSEC_OSS_FUZZ_INTDIR_A)
 	if exist $(BINDIR) rmdir /S /Q $(BINDIR)
 
 rebuild : clean all
 
 install : all
-    :: directoreies
+	:: directories
 	if not exist $(INCPREFIX)\$(XMLSEC_NAME) mkdir $(INCPREFIX)\$(XMLSEC_NAME)
 	if not exist $(BINPREFIX) mkdir $(BINPREFIX)
 	if not exist $(LIBPREFIX) mkdir $(LIBPREFIX)
@@ -763,7 +876,7 @@ install : all
 	if exist $(BINDIR)\$(XMLSEC_OPENSSL_SO) if not exist $(INCPREFIX)\$(XMLSEC_NAME)\openssl mkdir $(INCPREFIX)\$(XMLSEC_NAME)\openssl
 	if exist $(BINDIR)\$(XMLSEC_OPENSSL_A) if not exist $(INCPREFIX)\$(XMLSEC_NAME)\openssl mkdir $(INCPREFIX)\$(XMLSEC_NAME)\openssl
 	if exist $(BINDIR)\$(XMLSEC_OPENSSL_SO) copy $(BASEDIR)\include\$(XMLSEC_NAME)\openssl\*.h $(INCPREFIX)\$(XMLSEC_NAME)\openssl
-    if exist $(BINDIR)\$(XMLSEC_OPENSSL_A) copy $(BASEDIR)\include\$(XMLSEC_NAME)\openssl\*.h $(INCPREFIX)\$(XMLSEC_NAME)\openssl
+	if exist $(BINDIR)\$(XMLSEC_OPENSSL_A) copy $(BASEDIR)\include\$(XMLSEC_NAME)\openssl\*.h $(INCPREFIX)\$(XMLSEC_NAME)\openssl
 	if exist $(BINDIR)\$(XMLSEC_NSS_SO) if not exist $(INCPREFIX)\$(XMLSEC_NAME)\nss mkdir $(INCPREFIX)\$(XMLSEC_NAME)\nss
 	if exist $(BINDIR)\$(XMLSEC_NSS_A) if not exist $(INCPREFIX)\$(XMLSEC_NAME)\nss mkdir $(INCPREFIX)\$(XMLSEC_NAME)\nss
 	if exist $(BINDIR)\$(XMLSEC_NSS_SO) copy $(BASEDIR)\include\$(XMLSEC_NAME)\nss\*.h $(INCPREFIX)\$(XMLSEC_NAME)\nss
@@ -811,27 +924,27 @@ install : all
 uninstall :
 	if exist $(INCPREFIX)\$(XMLSEC_NAME) rmdir /S /Q $(INCPREFIX)\$(XMLSEC_NAME)
 	if exist $(SOPREFIX)\$(XMLSEC_SO) del /F /S /Q $(SOPREFIX)\$(XMLSEC_SO)
-	if exist $(SOPREFIX)\$(XMLSEC_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_SO)
+	if exist $(SOPREFIX)\$(XMLSEC_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_SO_MANIFEST)
 	if exist $(SOPREFIX)\$(XMLSEC_PDB) del /F /S /Q $(SOPREFIX)\$(XMLSEC_PDB)
 	if exist $(LIBPREFIX)\$(XMLSEC_A) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_A)
 	if exist $(LIBPREFIX)\$(XMLSEC_IMP) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_IMP)
 	if exist $(SOPREFIX)\$(XMLSEC_OPENSSL_SO) del /F /S /Q $(SOPREFIX)\$(XMLSEC_OPENSSL_SO)
-	if exist $(SOPREFIX)\$(XMLSEC_OPENSSL_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_OPENSSL_SO)
+	if exist $(SOPREFIX)\$(XMLSEC_OPENSSL_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_OPENSSL_SO_MANIFEST)
 	if exist $(SOPREFIX)\$(XMLSEC_OPENSSL_PDB) del /F /S /Q $(SOPREFIX)\$(XMLSEC_OPENSSL_PDB)
 	if exist $(LIBPREFIX)\$(XMLSEC_OPENSSL_A) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_OPENSSL_A)
 	if exist $(LIBPREFIX)\$(XMLSEC_OPENSSL_IMP) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_OPENSSL_IMP)
 	if exist $(SOPREFIX)\$(XMLSEC_NSS_SO) del /F /S /Q $(SOPREFIX)\$(XMLSEC_NSS_SO)
-	if exist $(SOPREFIX)\$(XMLSEC_NSS_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_NSS_SO)
+	if exist $(SOPREFIX)\$(XMLSEC_NSS_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_NSS_SO_MANIFEST)
 	if exist $(SOPREFIX)\$(XMLSEC_NSS_PDB) del /F /S /Q $(SOPREFIX)\$(XMLSEC_NSS_PDB)
 	if exist $(LIBPREFIX)\$(XMLSEC_NSS_A) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_NSS_A)
 	if exist $(LIBPREFIX)\$(XMLSEC_NSS_IMP) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_NSS_IMP)
 	if exist $(SOPREFIX)\$(XMLSEC_MSCRYPTO_SO) del /F /S /Q $(SOPREFIX)\$(XMLSEC_MSCRYPTO_SO)
-	if exist $(SOPREFIX)\$(XMLSEC_MSCRYPTO_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_MSCRYPTO_SO)
+	if exist $(SOPREFIX)\$(XMLSEC_MSCRYPTO_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_MSCRYPTO_SO_MANIFEST)
 	if exist $(SOPREFIX)\$(XMLSEC_MSCRYPTO_PDB) del /F /S /Q $(SOPREFIX)\$(XMLSEC_MSCRYPTO_PDB)
 	if exist $(LIBPREFIX)\$(XMLSEC_MSCRYPTO_A) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_MSCRYPTO_A)
 	if exist $(LIBPREFIX)\$(XMLSEC_MSCRYPTO_IMP) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_MSCRYPTO_IMP)
 	if exist $(SOPREFIX)\$(XMLSEC_MSCNG_SO) del /F /S /Q $(SOPREFIX)\$(XMLSEC_MSCNG_SO)
-	if exist $(SOPREFIX)\$(XMLSEC_MSCNG_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_MSCNG_SO)
+	if exist $(SOPREFIX)\$(XMLSEC_MSCNG_SO_MANIFEST) del /F /S /Q $(SOPREFIX)\$(XMLSEC_MSCNG_SO_MANIFEST)
 	if exist $(SOPREFIX)\$(XMLSEC_MSCNG_PDB) del /F /S /Q $(SOPREFIX)\$(XMLSEC_MSCNG_PDB)
 	if exist $(LIBPREFIX)\$(XMLSEC_MSCNG_A) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_MSCNG_A)
 	if exist $(LIBPREFIX)\$(XMLSEC_MSCNG_IMP) del /F /S /Q $(LIBPREFIX)\$(XMLSEC_MSCNG_IMP)
@@ -855,6 +968,10 @@ $(XMLSEC_APPS_INTDIR_A) :
 	if not exist $(XMLSEC_APPS_INTDIR_A) mkdir $(XMLSEC_APPS_INTDIR_A)
 $(XMLSEC_APPS_INTDIR_A)\unit_tests : $(XMLSEC_APPS_INTDIR_A)
 	if not exist $(XMLSEC_APPS_INTDIR_A)\unit_tests mkdir $(XMLSEC_APPS_INTDIR_A)\unit_tests
+$(XMLSEC_OSS_FUZZ_INTDIR) :
+	if not exist $(XMLSEC_OSS_FUZZ_INTDIR) mkdir $(XMLSEC_OSS_FUZZ_INTDIR)
+$(XMLSEC_OSS_FUZZ_INTDIR_A) :
+	if not exist $(XMLSEC_OSS_FUZZ_INTDIR_A) mkdir $(XMLSEC_OSS_FUZZ_INTDIR_A)
 
 $(XMLSEC_INTDIR) :
 	if not exist $(XMLSEC_INTDIR) mkdir $(XMLSEC_INTDIR)
@@ -888,6 +1005,8 @@ $(XMLSEC_MSCNG_INTDIR_A) :
 	$(CC) $(CFLAGS) $(APP_CFLAGS) /Fo$(XMLSEC_APPS_INTDIR)\ /c $<
 {$(APPS_SRCDIR)\unit_tests}.c{$(XMLSEC_APPS_INTDIR)\unit_tests}.obj::
 	$(CC) $(CFLAGS) $(APP_CFLAGS) /Fo$(XMLSEC_APPS_INTDIR)\unit_tests\ /c $<
+{$(XMLSEC_OSS_FUZZ_SRCDIR)}.c{$(XMLSEC_OSS_FUZZ_INTDIR)}.obj::
+	$(CC) $(CFLAGS) $(XMLSEC_OPENSSL_CFLAGS) /Fo$(XMLSEC_OSS_FUZZ_INTDIR)\ /c $<
 
 {$(XMLSEC_SRCDIR)}.c{$(XMLSEC_INTDIR)}.obj::
 	$(CC) $(CFLAGS) /Fo$(XMLSEC_INTDIR)\ /c $<
@@ -921,6 +1040,9 @@ $(XMLSEC_MSCNG_INTDIR_A) :
 {$(APPS_SRCDIR)\unit_tests}.c{$(XMLSEC_APPS_INTDIR_A)\unit_tests}.obj::
 	$(CC) /D "LIBXML_STATIC" /D "LIBXSLT_STATIC" /D "XMLSEC_STATIC" \
 		$(CFLAGS) $(APP_CFLAGS) /Fo$(XMLSEC_APPS_INTDIR_A)\unit_tests\ /c $<
+{$(XMLSEC_OSS_FUZZ_SRCDIR)}.c{$(XMLSEC_OSS_FUZZ_INTDIR_A)}.obj::
+	$(CC) /D "LIBXML_STATIC" /D "LIBXSLT_STATIC" /D "XMLSEC_STATIC" \
+		$(CFLAGS) $(XMLSEC_OPENSSL_CFLAGS) /Fo$(XMLSEC_OSS_FUZZ_INTDIR_A)\ /c $<
 
 {$(XMLSEC_SRCDIR)}.c{$(XMLSEC_INTDIR_A)}.obj::
 	$(CC) /D "LIBXML_STATIC" /D "LIBXSLT_STATIC" /D "XMLSEC_STATIC" \
@@ -1017,6 +1139,42 @@ $(XMLSEC_UNIT_TESTS_RES) : version.rc $(BINDIR)
 		/d "RC_DESCRIPTION=\"XML Security Library - unit tests\"" \
 		/d "RC_FILETYPE=VFT_APP" /fo $@ version.rc
 
+XMLSEC_FUZZER_RES = $(BINDIR)\xmlsec-fuzzer.res
+$(XMLSEC_FUZZER_RES) : version.rc $(BINDIR)
+	$(RC) $(RCFLAGS) /d "RC_FILENAME=\"$(XMLSEC_FUZZER_APP_NAME)\"" \
+		/d "RC_DESCRIPTION=\"XML Security Library - fuzzer\"" \
+		/d "RC_FILETYPE=VFT_APP" /fo $@ version.rc
+
+XMLSEC_RELATIONSHIP_FUZZER_RES = $(BINDIR)\xmlsec-relationship-fuzzer.res
+$(XMLSEC_RELATIONSHIP_FUZZER_RES) : version.rc $(BINDIR)
+	$(RC) $(RCFLAGS) /d "RC_FILENAME=\"$(XMLSEC_RELATIONSHIP_FUZZER_APP_NAME)\"" \
+		/d "RC_DESCRIPTION=\"XML Security Library - OPC relationship fuzzer\"" \
+		/d "RC_FILETYPE=VFT_APP" /fo $@ version.rc
+
+XMLSEC_DSIG_VERIFY_FUZZER_RES = $(BINDIR)\xmlsec-dsig-verify-fuzzer.res
+$(XMLSEC_DSIG_VERIFY_FUZZER_RES) : version.rc $(BINDIR)
+	$(RC) $(RCFLAGS) /d "RC_FILENAME=\"$(XMLSEC_DSIG_VERIFY_FUZZER_APP_NAME)\"" \
+		/d "RC_DESCRIPTION=\"XML Security Library - DSig verify fuzzer\"" \
+		/d "RC_FILETYPE=VFT_APP" /fo $@ version.rc
+
+XMLSEC_KEYINFO_FUZZER_RES = $(BINDIR)\xmlsec-keyinfo-fuzzer.res
+$(XMLSEC_KEYINFO_FUZZER_RES) : version.rc $(BINDIR)
+	$(RC) $(RCFLAGS) /d "RC_FILENAME=\"$(XMLSEC_KEYINFO_FUZZER_APP_NAME)\"" \
+		/d "RC_DESCRIPTION=\"XML Security Library - KeyInfo fuzzer\"" \
+		/d "RC_FILETYPE=VFT_APP" /fo $@ version.rc
+
+XMLSEC_KEYLOAD_FUZZER_RES = $(BINDIR)\xmlsec-keyload-fuzzer.res
+$(XMLSEC_KEYLOAD_FUZZER_RES) : version.rc $(BINDIR)
+	$(RC) $(RCFLAGS) /d "RC_FILENAME=\"$(XMLSEC_KEYLOAD_FUZZER_APP_NAME)\"" \
+		/d "RC_DESCRIPTION=\"XML Security Library - key loader fuzzer\"" \
+		/d "RC_FILETYPE=VFT_APP" /fo $@ version.rc
+
+XMLSEC_ENC_FUZZER_RES = $(BINDIR)\xmlsec-enc-fuzzer.res
+$(XMLSEC_ENC_FUZZER_RES) : version.rc $(BINDIR)
+	$(RC) $(RCFLAGS) /d "RC_FILENAME=\"$(XMLSEC_ENC_FUZZER_APP_NAME)\"" \
+		/d "RC_DESCRIPTION=\"XML Security Library - XML Encryption fuzzer\"" \
+		/d "RC_FILETYPE=VFT_APP" /fo $@ version.rc
+
 #
 # Creates the shared objects and archives.
 #
@@ -1058,13 +1216,48 @@ $(BINDIR)\$(XMLSEC_MSCNG_A) : $(BINDIR) $(BINDIR)\$(XMLSEC_A) $(XMLSEC_MSCNG_OBJ
 #
 # An implicit rule for xmlsec command line tool
 #
+# In the static link rules the object files precede the archives and the
+# crypto plugin archive precedes the core archive: the MSVC linker resolves
+# static archives left-to-right in a single pass and does not re-scan an
+# archive for symbols that become unresolved after it was processed.
+#
 $(BINDIR)\xmlseca.exe: xmlseca $(XMLSEC_APPS_INTDIR_A) $(BINDIR) $(XMLSEC_APPS_OBJS_A) $(XMLSEC_APP_RES)
-	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_A) $(XMLSEC_CRYPTO_A) $(APP_LIBS) $(XMLSEC_APPS_OBJS_A) $(XMLSEC_APP_RES)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_APPS_OBJS_A) $(XMLSEC_APP_RES) $(XMLSEC_CRYPTO_A) $(XMLSEC_A) $(APP_LIBS)
 $(BINDIR)\xmlsec.exe: xmlsec $(XMLSEC_APPS_INTDIR) $(BINDIR) $(XMLSEC_APPS_OBJS) $(XMLSEC_APP_RES)
 	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_IMP) $(XMLSEC_CRYPTO_IMP) $(APP_LIBS) $(XMLSEC_APPS_OBJS) $(XMLSEC_APP_RES)
 
 $(BINDIR)\xmlsec_unit_testsa.exe: xmlseca $(XMLSEC_APPS_INTDIR_A)\unit_tests $(BINDIR) $(XMLSEC_UNIT_TESTS_OBJS_A) $(XMLSEC_UNIT_TESTS_RES)
-	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_A) $(XMLSEC_CRYPTO_A) $(APP_LIBS) $(XMLSEC_UNIT_TESTS_OBJS_A) $(XMLSEC_UNIT_TESTS_RES)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_UNIT_TESTS_OBJS_A) $(XMLSEC_UNIT_TESTS_RES) $(XMLSEC_CRYPTO_A) $(XMLSEC_A) $(APP_LIBS)
 $(BINDIR)\xmlsec_unit_tests.exe: xmlsec $(XMLSEC_APPS_INTDIR)\unit_tests $(BINDIR) $(XMLSEC_UNIT_TESTS_OBJS) $(XMLSEC_UNIT_TESTS_RES)
 	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_IMP) $(XMLSEC_CRYPTO_IMP) $(APP_LIBS) $(XMLSEC_UNIT_TESTS_OBJS) $(XMLSEC_UNIT_TESTS_RES)
+
+$(BINDIR)\xmlsec_fuzzera.exe: xmlseca $(XMLSEC_OSS_FUZZ_INTDIR_A) $(BINDIR) $(XMLSEC_FUZZER_OBJS_A) $(XMLSEC_FUZZER_RES)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_FUZZER_OBJS_A) $(XMLSEC_FUZZER_RES) $(XMLSEC_A) $(ALIBS)
+$(BINDIR)\xmlsec_fuzzer.exe: xmlsec $(XMLSEC_OSS_FUZZ_INTDIR) $(BINDIR) $(XMLSEC_FUZZER_OBJS) $(XMLSEC_FUZZER_RES)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_IMP) $(SOLIBS) $(XMLSEC_FUZZER_OBJS) $(XMLSEC_FUZZER_RES)
+
+$(BINDIR)\xmlsec_relationship_fuzzera.exe: xmlseca $(XMLSEC_OSS_FUZZ_INTDIR_A) $(BINDIR) $(XMLSEC_RELATIONSHIP_FUZZER_OBJS_A) $(XMLSEC_RELATIONSHIP_FUZZER_RES)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_RELATIONSHIP_FUZZER_OBJS_A) $(XMLSEC_RELATIONSHIP_FUZZER_RES) $(XMLSEC_A) $(ALIBS)
+$(BINDIR)\xmlsec_relationship_fuzzer.exe: xmlsec $(XMLSEC_OSS_FUZZ_INTDIR) $(BINDIR) $(XMLSEC_RELATIONSHIP_FUZZER_OBJS) $(XMLSEC_RELATIONSHIP_FUZZER_RES)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_IMP) $(SOLIBS) $(XMLSEC_RELATIONSHIP_FUZZER_OBJS) $(XMLSEC_RELATIONSHIP_FUZZER_RES)
+
+$(BINDIR)\xmlsec_dsig_verify_fuzzera.exe: xmlseca $(XMLSEC_OSS_FUZZ_INTDIR_A) $(BINDIR) $(XMLSEC_DSIG_VERIFY_FUZZER_OBJS_A) $(XMLSEC_DSIG_VERIFY_FUZZER_RES) $(BINDIR)\$(XMLSEC_OPENSSL_A)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_DSIG_VERIFY_FUZZER_OBJS_A) $(XMLSEC_DSIG_VERIFY_FUZZER_RES) $(XMLSEC_OPENSSL_A) $(XMLSEC_A) $(ALIBS) $(XMLSEC_OPENSSL_ALIBS)
+$(BINDIR)\xmlsec_dsig_verify_fuzzer.exe: xmlsec $(XMLSEC_OSS_FUZZ_INTDIR) $(BINDIR) $(XMLSEC_DSIG_VERIFY_FUZZER_OBJS) $(XMLSEC_DSIG_VERIFY_FUZZER_RES) $(BINDIR)\$(XMLSEC_OPENSSL_SO)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_IMP) $(XMLSEC_OPENSSL_IMP) $(SOLIBS) $(XMLSEC_OPENSSL_SOLIBS) $(XMLSEC_DSIG_VERIFY_FUZZER_OBJS) $(XMLSEC_DSIG_VERIFY_FUZZER_RES)
+
+$(BINDIR)\xmlsec_keyinfo_fuzzera.exe: xmlseca $(XMLSEC_OSS_FUZZ_INTDIR_A) $(BINDIR) $(XMLSEC_KEYINFO_FUZZER_OBJS_A) $(XMLSEC_KEYINFO_FUZZER_RES) $(BINDIR)\$(XMLSEC_OPENSSL_A)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_KEYINFO_FUZZER_OBJS_A) $(XMLSEC_KEYINFO_FUZZER_RES) $(XMLSEC_OPENSSL_A) $(XMLSEC_A) $(ALIBS) $(XMLSEC_OPENSSL_ALIBS)
+$(BINDIR)\xmlsec_keyinfo_fuzzer.exe: xmlsec $(XMLSEC_OSS_FUZZ_INTDIR) $(BINDIR) $(XMLSEC_KEYINFO_FUZZER_OBJS) $(XMLSEC_KEYINFO_FUZZER_RES) $(BINDIR)\$(XMLSEC_OPENSSL_SO)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_IMP) $(XMLSEC_OPENSSL_IMP) $(SOLIBS) $(XMLSEC_OPENSSL_SOLIBS) $(XMLSEC_KEYINFO_FUZZER_OBJS) $(XMLSEC_KEYINFO_FUZZER_RES)
+
+$(BINDIR)\xmlsec_keyload_fuzzera.exe: xmlseca $(XMLSEC_OSS_FUZZ_INTDIR_A) $(BINDIR) $(XMLSEC_KEYLOAD_FUZZER_OBJS_A) $(XMLSEC_KEYLOAD_FUZZER_RES) $(BINDIR)\$(XMLSEC_OPENSSL_A)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_KEYLOAD_FUZZER_OBJS_A) $(XMLSEC_KEYLOAD_FUZZER_RES) $(XMLSEC_OPENSSL_A) $(XMLSEC_A) $(ALIBS) $(XMLSEC_OPENSSL_ALIBS)
+$(BINDIR)\xmlsec_keyload_fuzzer.exe: xmlsec $(XMLSEC_OSS_FUZZ_INTDIR) $(BINDIR) $(XMLSEC_KEYLOAD_FUZZER_OBJS) $(XMLSEC_KEYLOAD_FUZZER_RES) $(BINDIR)\$(XMLSEC_OPENSSL_SO)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_IMP) $(XMLSEC_OPENSSL_IMP) $(SOLIBS) $(XMLSEC_OPENSSL_SOLIBS) $(XMLSEC_KEYLOAD_FUZZER_OBJS) $(XMLSEC_KEYLOAD_FUZZER_RES)
+
+$(BINDIR)\xmlsec_enc_fuzzera.exe: xmlseca $(XMLSEC_OSS_FUZZ_INTDIR_A) $(BINDIR) $(XMLSEC_ENC_FUZZER_OBJS_A) $(XMLSEC_ENC_FUZZER_RES) $(BINDIR)\$(XMLSEC_OPENSSL_A)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_ENC_FUZZER_OBJS_A) $(XMLSEC_ENC_FUZZER_RES) $(XMLSEC_OPENSSL_A) $(XMLSEC_A) $(ALIBS) $(XMLSEC_OPENSSL_ALIBS)
+$(BINDIR)\xmlsec_enc_fuzzer.exe: xmlsec $(XMLSEC_OSS_FUZZ_INTDIR) $(BINDIR) $(XMLSEC_ENC_FUZZER_OBJS) $(XMLSEC_ENC_FUZZER_RES) $(BINDIR)\$(XMLSEC_OPENSSL_SO)
+	$(LD) $(LDFLAGS) /OUT:$@ $(XMLSEC_IMP) $(XMLSEC_OPENSSL_IMP) $(SOLIBS) $(XMLSEC_OPENSSL_SOLIBS) $(XMLSEC_ENC_FUZZER_OBJS) $(XMLSEC_ENC_FUZZER_RES)
 

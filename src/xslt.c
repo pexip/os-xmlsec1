@@ -26,7 +26,6 @@
 #include <xmlsec/xmltree.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
-#include <xmlsec/keys.h>
 #include <xmlsec/parser.h>
 #include <xmlsec/errors.h>
 #include "xslt.h"
@@ -67,10 +66,10 @@ static int              xmlSecXsltPushBin                       (xmlSecTransform
 static int              xmlSecXsltExecute                       (xmlSecTransformPtr transform,
                                                                  int last,
                                                                  xmlSecTransformCtxPtr transformCtx);
-static int              xmlSecXslProcess                        (xmlSecXsltCtxPtr ctx,
+static int              xmlSecXsltProcess                       (xmlSecXsltCtxPtr ctx,
                                                                  xmlSecBufferPtr in,
                                                                  xmlSecBufferPtr out);
-static xmlDocPtr        xmlSecXsApplyStylesheet                 (xmlSecXsltCtxPtr ctx,
+static xmlDocPtr        xmlSecXsltApplyStylesheet               (xmlSecXsltCtxPtr ctx,
                                                                  xmlDocPtr doc);
 
 static xmlSecTransformKlass xmlSecXsltKlass = {
@@ -101,27 +100,50 @@ static xmlSecTransformKlass xmlSecXsltKlass = {
 };
 
 
-#define XMLSEC_XSLT_COPY_SEC_PREF(src, dst, pref) \
-    xsltSetSecurityPrefs((dst), (pref),  xsltGetSecurityPrefs((src), (pref)))
-
 static xsltSecurityPrefsPtr g_xslt_default_security_prefs = NULL;
 
-void xmlSecTransformXsltInitialize(void) {
-    xmlSecAssert(g_xslt_default_security_prefs == NULL);
+int xmlSecTransformXsltInitialize(void) {
+    xsltSecurityPrefsPtr sec;
 
-    g_xslt_default_security_prefs = xsltNewSecurityPrefs();
-    xmlSecAssert(g_xslt_default_security_prefs != NULL);
-    xsltSetSecurityPrefs(g_xslt_default_security_prefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
-    xsltSetSecurityPrefs(g_xslt_default_security_prefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
-    xsltSetSecurityPrefs(g_xslt_default_security_prefs,  XSLT_SECPREF_CREATE_DIRECTORY, xsltSecurityForbid);
-    xsltSetSecurityPrefs(g_xslt_default_security_prefs,  XSLT_SECPREF_READ_NETWORK,     xsltSecurityForbid);
-    xsltSetSecurityPrefs(g_xslt_default_security_prefs,  XSLT_SECPREF_WRITE_NETWORK,    xsltSecurityForbid);
+    xmlSecAssert2(g_xslt_default_security_prefs == NULL, -1);
+
+    sec = xsltNewSecurityPrefs();
+    if(sec == NULL) {
+        xmlSecXsltError("xsltNewSecurityPrefs", NULL);
+        return(-1);
+    }
+    if((xsltSetSecurityPrefs(sec, XSLT_SECPREF_READ_FILE, xsltSecurityForbid) < 0) ||
+       (xsltSetSecurityPrefs(sec, XSLT_SECPREF_WRITE_FILE, xsltSecurityForbid) < 0) ||
+       (xsltSetSecurityPrefs(sec, XSLT_SECPREF_CREATE_DIRECTORY, xsltSecurityForbid) < 0) ||
+       (xsltSetSecurityPrefs(sec, XSLT_SECPREF_READ_NETWORK, xsltSecurityForbid) < 0) ||
+       (xsltSetSecurityPrefs(sec, XSLT_SECPREF_WRITE_NETWORK, xsltSecurityForbid) < 0)
+    ) {
+        xmlSecXsltError("xsltSetSecurityPrefs", NULL);
+        xsltFreeSecurityPrefs(sec);
+        return(-1);
+    }
+
+    g_xslt_default_security_prefs = sec;
+    return(0);
 }
 
 void xmlSecTransformXsltShutdown(void) {
     if(g_xslt_default_security_prefs != NULL) {
         xsltFreeSecurityPrefs(g_xslt_default_security_prefs);
         g_xslt_default_security_prefs = NULL;
+    }
+}
+
+static void
+xmlSecXsltCopySecPref(xsltSecurityPrefsPtr src, xsltSecurityPrefsPtr dst, xsltSecurityOption pref) {
+    xsltSecurityCheck check;
+
+    check = xsltGetSecurityPrefs(src, pref);
+    if(check == NULL) {
+        return;
+    }
+    if(xsltSetSecurityPrefs(dst, pref, check) < 0) {
+        xmlSecXsltError("xsltSetSecurityPrefs", NULL);
     }
 }
 
@@ -137,11 +159,11 @@ xmlSecTransformXsltSetDefaultSecurityPrefs(xsltSecurityPrefsPtr sec) {
     xmlSecAssert(g_xslt_default_security_prefs != NULL);
 
     /* copy prefs */
-    XMLSEC_XSLT_COPY_SEC_PREF(sec, g_xslt_default_security_prefs, XSLT_SECPREF_READ_FILE);
-    XMLSEC_XSLT_COPY_SEC_PREF(sec, g_xslt_default_security_prefs, XSLT_SECPREF_WRITE_FILE);
-    XMLSEC_XSLT_COPY_SEC_PREF(sec, g_xslt_default_security_prefs, XSLT_SECPREF_CREATE_DIRECTORY);
-    XMLSEC_XSLT_COPY_SEC_PREF(sec, g_xslt_default_security_prefs, XSLT_SECPREF_READ_NETWORK);
-    XMLSEC_XSLT_COPY_SEC_PREF(sec, g_xslt_default_security_prefs, XSLT_SECPREF_WRITE_NETWORK);
+    xmlSecXsltCopySecPref(sec, g_xslt_default_security_prefs, XSLT_SECPREF_READ_FILE);
+    xmlSecXsltCopySecPref(sec, g_xslt_default_security_prefs, XSLT_SECPREF_WRITE_FILE);
+    xmlSecXsltCopySecPref(sec, g_xslt_default_security_prefs, XSLT_SECPREF_CREATE_DIRECTORY);
+    xmlSecXsltCopySecPref(sec, g_xslt_default_security_prefs, XSLT_SECPREF_READ_NETWORK);
+    xmlSecXsltCopySecPref(sec, g_xslt_default_security_prefs, XSLT_SECPREF_WRITE_NETWORK);
 }
 
 /**
@@ -160,8 +182,8 @@ xmlSecTransformXsltSetDefaultSecurityPrefs(xsltSecurityPrefsPtr sec) {
  *
  * This transform requires an octet stream as input. If the actual input is an
  * XPath node-set, then the signature application should attempt to convert it
- * to octets (apply Canonical XML]) as described in the Reference Processing
- * Model (section 4.3.3.2).]
+ * to octets (apply Canonical XML) as described in the Reference Processing
+ * Model (section 4.3.3.2).
  *
  * The output of this transform is an octet stream. The processing rules for
  * the XSL style sheet or transform element are stated in the XSLT specification
@@ -212,7 +234,7 @@ xmlSecXsltFinalize(xmlSecTransformPtr transform) {
     if(ctx->parserCtx != NULL) {
         if(ctx->parserCtx->myDoc != NULL) {
             xmlFreeDoc(ctx->parserCtx->myDoc);
-        ctx->parserCtx->myDoc = NULL;
+            ctx->parserCtx->myDoc = NULL;
         }
         xmlFreeParserCtxt(ctx->parserCtx);
     }
@@ -247,7 +269,10 @@ xmlSecXsltReadNode(xmlSecTransformPtr transform, xmlNodePtr node, xmlSecTransfor
     }
     cur = node->children;
     while(cur != NULL) {
-        xmlNodeDump(buffer, cur->doc, cur, 0, 0);
+        if(xmlNodeDump(buffer, cur->doc, cur, 0, 0) < 0) {
+            xmlSecXmlError("xmlNodeDump", xmlSecTransformGetName(transform));
+            goto done;
+        }
         cur = cur->next;
     }
 
@@ -255,17 +280,18 @@ xmlSecXsltReadNode(xmlSecTransformPtr transform, xmlNodePtr node, xmlSecTransfor
     buf = xmlBufferContent(buffer);
     bufLen = xmlBufferLength(buffer);
     XMLSEC_SAFE_CAST_INT_TO_SIZE(bufLen, bufSize, goto done, xmlSecTransformGetName(transform));
-    doc = xmlSecParseMemory(buf, bufSize, 1);
+    doc = xmlSecParseMemory(buf, bufSize, 0);
     if(doc == NULL) {
         xmlSecInternalError("xmlSecParseMemory",
                             xmlSecTransformGetName(transform));
         goto done;
     }
 
-    /* pre-process stylesheet */
+    /* pre-process stylesheet: the application is responsible for initializing LibXSLT
+     * including configuration of security preferences via xsltSetDefaultSecurityPrefs */
     ctx->xslt = xsltParseStylesheetDoc(doc);
     if(ctx->xslt == NULL) {
-        xmlSecXsltError("xsltParseStylesheetDoc", NULL, xmlSecTransformGetName(transform));
+        xmlSecXsltError("xsltParseStylesheetDoc", xmlSecTransformGetName(transform));
 
         goto done;
     }
@@ -311,9 +337,13 @@ xmlSecXsltPushBin(xmlSecTransformPtr transform, const xmlSecByte* data,
 
         transform->status = xmlSecTransformStatusWorking;
     } else if(transform->status == xmlSecTransformStatusFinished) {
+        if((data != NULL) && (dataSize > 0)) {
+            xmlSecInvalidTransformStatusError2(transform, "data pushed after transform finished");
+            return(-1);
+        }
         return(0);
     } else if(transform->status != xmlSecTransformStatusWorking) {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     xmlSecAssert2(transform->status == xmlSecTransformStatusWorking, -1);
@@ -345,13 +375,12 @@ xmlSecXsltPushBin(xmlSecTransformPtr transform, const xmlSecByte* data,
             return(-1);
         }
 
-        /* todo: check that document is well formed? */
         docIn = ctx->parserCtx->myDoc;
         ctx->parserCtx->myDoc = NULL;
 
-        docOut = xmlSecXsApplyStylesheet(ctx, docIn);
+        docOut = xmlSecXsltApplyStylesheet(ctx, docIn);
         if(docOut == NULL) {
-            xmlSecInternalError("xmlSecXsApplyStylesheet", xmlSecTransformGetName(transform));
+            xmlSecInternalError("xmlSecXsltApplyStylesheet", xmlSecTransformGetName(transform));
             xmlFreeDoc(docIn);
             return(-1);
         }
@@ -375,7 +404,7 @@ xmlSecXsltPushBin(xmlSecTransformPtr transform, const xmlSecByte* data,
 
         ret = xsltSaveResultTo(output, docOut, ctx->xslt);
         if(ret < 0) {
-            xmlSecXsltError("xsltParseStylesheetDoc", ctx->xslt, xmlSecTransformGetName(transform));
+            xmlSecXsltError("xsltSaveResultTo", xmlSecTransformGetName(transform));
             (void)xmlOutputBufferClose(output);
             xmlFreeDoc(docOut);
             return(-1);
@@ -422,12 +451,12 @@ xmlSecXsltExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPtr 
         /* just do nothing */
         xmlSecAssert2(outSize == 0, -1);
 
-    } else  if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
+    } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
         xmlSecAssert2(outSize == 0, -1);
 
-        ret = xmlSecXslProcess(ctx, in, out);
+        ret = xmlSecXsltProcess(ctx, in, out);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecXslProcess", xmlSecTransformGetName(transform));
+            xmlSecInternalError("xmlSecXsltProcess", xmlSecTransformGetName(transform));
             return(-1);
         }
 
@@ -443,15 +472,14 @@ xmlSecXsltExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPtr 
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(inSize == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     return(0);
 }
 
-/* TODO: create PopBin method instead */
 static int
-xmlSecXslProcess(xmlSecXsltCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) {
+xmlSecXsltProcess(xmlSecXsltCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) {
     xmlDocPtr docIn = NULL;
     xmlDocPtr docOut = NULL;
     xmlOutputBufferPtr output = NULL;
@@ -462,15 +490,20 @@ xmlSecXslProcess(xmlSecXsltCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) 
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(ctx != NULL, -1);
 
-    docIn = xmlSecParseMemory(xmlSecBufferGetData(in), xmlSecBufferGetSize(in), 1);
+    if(xmlSecBufferIsEmpty(in)) {
+        xmlSecInvalidDataError("empty input", NULL);
+        return(-1);
+    }
+
+    docIn = xmlSecParseMemory(xmlSecBufferGetData(in), xmlSecBufferGetSize(in), 0);
     if(docIn == NULL) {
         xmlSecInternalError("xmlSecParseMemory", NULL);
         goto done;
     }
 
-    docOut = xmlSecXsApplyStylesheet(ctx, docIn);
+    docOut = xmlSecXsltApplyStylesheet(ctx, docIn);
     if(docOut == NULL) {
-        xmlSecInternalError("xmlSecXsApplyStylesheet", NULL);
+        xmlSecInternalError("xmlSecXsltApplyStylesheet", NULL);
         goto done;
     }
 
@@ -482,7 +515,7 @@ xmlSecXslProcess(xmlSecXsltCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) 
 
     ret = xsltSaveResultTo(output, docOut, ctx->xslt);
     if(ret < 0) {
-        xmlSecXsltError("xsltSaveResultTo", ctx->xslt, NULL);
+        xmlSecXsltError("xsltSaveResultTo", NULL);
         goto done;
     }
 
@@ -510,7 +543,7 @@ done:
 
 
 static xmlDocPtr
-xmlSecXsApplyStylesheet(xmlSecXsltCtxPtr ctx, xmlDocPtr doc) {
+xmlSecXsltApplyStylesheet(xmlSecXsltCtxPtr ctx, xmlDocPtr doc) {
     xsltTransformContextPtr xsltCtx = NULL;
     xmlDocPtr res = NULL;
     int ret;
@@ -521,20 +554,24 @@ xmlSecXsApplyStylesheet(xmlSecXsltCtxPtr ctx, xmlDocPtr doc) {
 
     xsltCtx = xsltNewTransformContext(ctx->xslt, doc);
     if(xsltCtx == NULL) {
-        xmlSecXsltError("xsltNewTransformContext", ctx->xslt, NULL);
+        xmlSecXsltError("xsltNewTransformContext", NULL);
         goto done;
     }
 
-    /* set security prefs  */
+    /* set security prefs (fail closed: never run without a security policy) */
+    if(g_xslt_default_security_prefs == NULL) {
+        xmlSecInternalError("default security preferences are not initialized", NULL);
+        goto done;
+    }
     ret = xsltSetCtxtSecurityPrefs(g_xslt_default_security_prefs, xsltCtx);
     if(ret < 0) {
-        xmlSecXsltError("xsltSetCtxtSecurityPrefs", ctx->xslt, NULL);
+        xmlSecXsltError("xsltSetCtxtSecurityPrefs", NULL);
         goto done;
     }
 
     res = xsltApplyStylesheetUser(ctx->xslt, doc, NULL, NULL, NULL, xsltCtx);
     if(res == NULL) {
-        xmlSecXsltError("xsltApplyStylesheetUser", ctx->xslt, NULL);
+        xmlSecXsltError("xsltApplyStylesheetUser", NULL);
         goto done;
     }
 
@@ -542,8 +579,12 @@ done:
     if(xsltCtx != NULL) {
         xsltFreeTransformContext(xsltCtx);
     }
-    return res;
+    return(res);
 }
 
+#else /* XMLSEC_NO_XSLT */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_XSLT */

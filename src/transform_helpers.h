@@ -8,12 +8,12 @@
 /**
  * @brief Internal helper functions for transform implementations.
  */
-#ifndef __XMLSEC_TRANSFORMS_HELPERS_H__
-#define __XMLSEC_TRANSFORMS_HELPERS_H__
+#ifndef XMLSEC_TRANSFORM_HELPERS_H
+#define XMLSEC_TRANSFORM_HELPERS_H
 
 
 #ifndef XMLSEC_PRIVATE
-#error "transform_helpers.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "transform_helpers.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-crypto libraries"
 #endif /* XMLSEC_PRIVATE */
 
 #include <xmlsec/xmlsec.h>
@@ -21,14 +21,26 @@
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/transforms.h>
 
-#include "keysdata_helpers.h"
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
+
+
+/* Internal helper to clear transform references to the nodeset */
+void                        xmlSecTransformCtxClearNodeRefs     (xmlSecTransformCtxPtr ctx,
+                                                                 xmlSecNodeSetPtr nodes);
+
 
 /* Internal helpers used by key-agreement and KEM code: read / write key info inside transforms */
-XMLSEC_EXPORT xmlSecKeyPtr  xmlSecTransformReadKeyInfoNode       (xmlSecKeyDataType keyType,
+/**
+ * @brief Reads the key from a key info node.
+ * @return the pointer to the key (the caller must call xmlSecKeyDestroy) or NULL on failure.
+ */
+xmlSecKeyPtr                xmlSecTransformReadKeyInfoNode       (xmlSecKeyDataType keyType,
                                                                   xmlNodePtr node,
                                                                   xmlSecTransformPtr transform,
                                                                   xmlSecTransformCtxPtr transformCtx);
-XMLSEC_EXPORT int           xmlSecTransformWriteKeyInfoNode      (xmlSecKeyPtr key,
+int                         xmlSecTransformWriteKeyInfoNode      (xmlSecKeyPtr key,
                                                                   xmlNodePtr node,
                                                                   xmlSecTransformPtr transform,
                                                                   xmlSecTransformCtxPtr transformCtx);
@@ -37,7 +49,7 @@ XMLSEC_EXPORT int           xmlSecTransformWriteKeyInfoNode      (xmlSecKeyPtr k
 /******************************************************************************
  *
  * Key Agreement Method (KAM) Transform:
- * - The transform parameters (eg kdf transform) are stored in the
+ * - The transform parameters (e.g. kdf transform) are stored in the
  * xmlSecTransformKAM structure.
  * - Keys (originator and recipient) are stored in the xmlSecKeyDataKAM
  * structure which is attached to the derived-key object and passed around
@@ -48,13 +60,17 @@ XMLSEC_EXPORT int           xmlSecTransformWriteKeyInfoNode      (xmlSecKeyPtr k
  * @brief Key Agreement transform parameters.
  *
  * Contains the parsed key agreement parameters (excluding the originator / recipient
- * keys which are cached in the xmlSecKeyDataKAM structure). These are populated
- * during NodeRead and used during Execute and NodeWrite.
+ * keys which are cached in the xmlSecKeyDataKAM structure). The kdfKeyInfoCtx is
+ * initialized in xmlSecTransformKAMInitialize and the kdfTransform / memBufTransform
+ * are populated during xmlSecTransformKAMRead, then used during Execute and NodeWrite.
+ * Note that kdfTransform / memBufTransform are freed only in xmlSecTransformKAMFinalize,
+ * so the caller must call xmlSecTransformKAMFinalize on error (e.g. if
+ * xmlSecTransformKAMRead fails).
  */
 struct _xmlSecTransformKAM {
     xmlSecTransformPtr      kdfTransform;     /**< Key Derivation Function transform */
     xmlSecKeyInfoCtx        kdfKeyInfoCtx;    /**< Context for KDF key info */
-    xmlSecTransformPtr      memBufTransform;  /**< Memory buffer to collect KDF output */
+    xmlSecTransformPtr      memBufTransform;  /**< memBuf transform used to collect KDF output */
 };
 typedef struct _xmlSecTransformKAM                          xmlSecTransformKAM,
                                                             *xmlSecTransformKAMPtr;
@@ -83,7 +99,7 @@ XMLSEC_EXPORT int   xmlSecTransformKAMExecuteKdf            (xmlSecTransformKAMP
 #ifndef XMLSEC_NO_MLKEM
 /******************************************************************************
  *
- * Key Encapsulation Method (KEM) Transform: the tranform doesn't have any
+ * Key Encapsulation Method (KEM) Transform: the transform doesn't have any
  * additional parameters except the data in the xmlSecKeyDataKEM structure
  * (which is attached to the derived-key object and passed around
  * to avoid (potentially expensive) re-lookup of the keys).
@@ -97,7 +113,7 @@ XMLSEC_EXPORT int  xmlSecTransformKEMWrite                  (xmlNodePtr node,
                                                              xmlSecTransformPtr kemTransform,
                                                              xmlSecTransformCtxPtr transformCtx);
 
-#endif /* !defined(XMLSEC_NO_MLKEM) */
+#endif /* XMLSEC_NO_MLKEM */
 
 
 /* ConcatKDF */
@@ -129,18 +145,17 @@ XMLSEC_EXPORT int   xmlSecTransformConcatKdfParamsGetFixedInfo  (xmlSecTransform
 /* max HMAC output size in bytes */
 #define XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE       128U
 
-#define XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(bits)   (((bits) + 7) / 8)
 
 XMLSEC_EXPORT int xmlSecTransformHmacReadOutputBitsSize (xmlNodePtr node,
                                                          xmlSecSize defaultSize,
                                                          xmlSecSize* res);
-XMLSEC_EXPORT int xmlSecTransformHmacWriteOutput        (const xmlSecByte * hmac,
+XMLSEC_EXPORT int xmlSecTransformHmacWriteOutput        (const xmlSecByte *hmac,
                                                          xmlSecSize hmacSizeInBits,
                                                          xmlSecSize hmacMaxSizeInBytes,
                                                          xmlSecBufferPtr out);
 XMLSEC_EXPORT int xmlSecTransformHmacVerify             (const xmlSecByte* data,
                                                          xmlSecSize dataSize,
-                                                         const xmlSecByte * hmac,
+                                                         const xmlSecByte *hmac,
                                                          xmlSecSize hmacSizeInBits,
                                                          xmlSecSize hmacMaxSizeInBytes);
 
@@ -178,6 +193,27 @@ XMLSEC_EXPORT int xmlSecTransformEdDSAReadContextString(xmlNodePtr node,
 
 /* PBKDF2 */
 #ifndef XMLSEC_NO_PBKDF2
+
+/*
+ * The maximum number of PBKDF2 iterations accepted by
+ * xmlSecTransformPbkdf2ParamsRead(). Iteration counts above this
+ * limit are rejected to protect against CPU exhaustion (denial
+ * of service) when processing untrusted documents.
+ */
+#if !defined(XMLSEC_PBKDF2_MAX_ITERATIONS)
+#define XMLSEC_PBKDF2_MAX_ITERATIONS  ((xmlSecSize)1000000)
+#endif /* !defined(XMLSEC_PBKDF2_MAX_ITERATIONS) */
+
+/*
+ * The maximum derived key length (in bytes) accepted by
+ * xmlSecTransformPbkdf2ParamsRead(). Key lengths above this
+ * limit are rejected to protect against oversized derived-key
+ * buffer allocations (denial of service) when processing
+ * untrusted documents.
+ */
+#if !defined(XMLSEC_PBKDF2_MAX_KEY_LENGTH)
+#define XMLSEC_PBKDF2_MAX_KEY_LENGTH  ((xmlSecSize)4096)
+#endif /* !defined(XMLSEC_PBKDF2_MAX_KEY_LENGTH) */
 
 struct _xmlSecTransformPbkdf2Params {
     xmlSecBuffer salt;
@@ -249,6 +285,7 @@ XMLSEC_EXPORT int   xmlSecTransformChaCha20Poly1305ParamsWrite      (xmlNodePtr 
 
 /* RSA */
 #ifndef XMLSEC_NO_RSA
+#ifndef XMLSEC_NO_RSA_OAEP
 
 /* All OAEP params in one place */
 struct _xmlSecTransformRsaOaepParams {
@@ -264,6 +301,11 @@ XMLSEC_EXPORT void xmlSecTransformRsaOaepParamsFinalize     (xmlSecTransformRsaO
 XMLSEC_EXPORT int  xmlSecTransformRsaOaepParamsRead         (xmlSecTransformRsaOaepParamsPtr oaepParams,
                                                              xmlNodePtr node);
 
+#endif /* XMLSEC_NO_RSA_OAEP */
 #endif /* XMLSEC_NO_RSA */
 
-#endif /* __XMLSEC_TRANSFORMS_HELPERS_H__ */
+#ifdef __cplusplus
+}
+#endif /* __cplusplus */
+
+#endif /* XMLSEC_TRANSFORM_HELPERS_H */

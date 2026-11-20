@@ -23,7 +23,6 @@
 #include <xmlsec/keys.h>
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/base64.h>
-#include <xmlsec/keyinfo.h>
 #include <xmlsec/membuf.h>
 #include <xmlsec/strings.h>
 #include <xmlsec/errors.h>
@@ -83,6 +82,7 @@ xmlSecKeyDataBinaryValueInitialize(xmlSecKeyDataPtr data) {
                             xmlSecKeyDataGetName(data));
         return(-1);
     }
+    xmlSecBufferMakeSecure(buffer);
 
     return(0);
 }
@@ -131,7 +131,7 @@ xmlSecKeyDataBinaryValueFinalize(xmlSecKeyDataPtr data) {
     xmlSecAssert(xmlSecKeyDataIsValid(data));
     xmlSecAssert(xmlSecKeyDataCheckSize(data, xmlSecKeyDataBinarySize));
 
-    /* initialize buffer */
+    /* finalize buffer */
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
     xmlSecAssert(buffer != NULL);
 
@@ -149,22 +149,29 @@ xmlSecKeyDataBinaryValueFinalize(xmlSecKeyDataPtr data) {
  * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecKeyDataBinaryValueXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
-                                xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+xmlSecKeyDataBinaryValueXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key, xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx) {
     xmlChar* str = NULL;
     xmlSecKeyDataPtr data = NULL;
-    xmlSecKeyDataPtr existingData;
     xmlSecSize decodedSize;
     int ret;
     int res = -1;
 
     xmlSecAssert2(id != xmlSecKeyDataIdUnknown, -1);
     xmlSecAssert2(key != NULL, -1);
+    if(xmlSecKeyGetValue(key) != NULL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_KEY_DATA,
+            xmlSecKeyDataKlassGetName(id), "key already has a value");
+        goto done;
+    }
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
 
     str = xmlSecGetNodeContentAndTrim(node);
     if(str == NULL) {
+        xmlSecInternalError("xmlSecGetNodeContentAndTrim", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+    if(str[0] == '\0') {
         xmlSecInvalidNodeContentError(node, xmlSecKeyDataKlassGetName(id), "empty");
         goto done;
     }
@@ -173,51 +180,9 @@ xmlSecKeyDataBinaryValueXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
     decodedSize = 0;
     ret = xmlSecBase64DecodeInPlace(str, &decodedSize);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBase64Decode_ex", xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecBase64DecodeInPlace", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
-
-    /* check do we have a key already; the returned pointer is owned by the
-     * key, do not store it in `data` (which the `done:` cleanup destroys). */
-    existingData = xmlSecKeyGetValue(key);
-    if(existingData != NULL) {
-        xmlSecBufferPtr buffer;
-
-        if(!xmlSecKeyDataCheckId(existingData, id)) {
-            xmlSecOtherError2(XMLSEC_ERRORS_R_KEY_DATA_ALREADY_EXIST, xmlSecKeyDataGetName(existingData),
-                "id=%s", xmlSecErrorsSafeString(xmlSecKeyDataKlassGetName(id)));
-            goto done;
-        }
-
-        buffer = xmlSecKeyDataBinaryValueGetBuffer(existingData);
-        if(buffer != NULL) {
-            if(xmlSecBufferGetSize(buffer) != decodedSize) {
-                xmlSecOtherError3(XMLSEC_ERRORS_R_KEY_DATA_ALREADY_EXIST,
-                    xmlSecKeyDataGetName(existingData),
-                    "cur-data-size=" XMLSEC_SIZE_FMT "; new-data-size=" XMLSEC_SIZE_FMT,
-                    xmlSecBufferGetSize(buffer), decodedSize);
-                goto done;
-            }
-            ret = xmlSecMemEqual(xmlSecBufferGetData(buffer), (const xmlSecByte*)str, decodedSize);
-            if(ret < 0) {
-                xmlSecInternalError("xmlSecMemEqual", xmlSecKeyDataGetName(existingData));
-                goto done;
-            }
-            if(ret == 0) {
-                xmlSecOtherError(XMLSEC_ERRORS_R_KEY_DATA_ALREADY_EXIST,
-                    xmlSecKeyDataGetName(existingData),
-                    "key already has a different value");
-                goto done;
-            }
-
-            /* we already have exactly the same key */
-            res = 0;
-            goto done;
-        }
-
-        /* we have binary key value with empty buffer */
-    }
-
 
     data = xmlSecKeyDataCreate(id);
     if(data == NULL ) {
@@ -287,10 +252,20 @@ xmlSecKeyDataBinaryValueXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
     }
 
     value = xmlSecKeyGetValue(key);
+    if(value == NULL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_KEY_DATA,
+            xmlSecKeyDataKlassGetName(id), "key has no value");
+        return(-1);
+    }
     xmlSecAssert2(xmlSecKeyDataIsValid(value), -1);
 
     buffer = xmlSecKeyDataBinaryValueGetBuffer(value);
     xmlSecAssert2(buffer != NULL, -1);
+
+    if(xmlSecBufferGetSize(buffer) == 0) {
+        xmlSecInvalidZeroKeyDataSizeError(xmlSecKeyDataKlassGetName(id));
+        return(-1);
+    }
 
     str = xmlSecBase64Encode(xmlSecBufferGetData(buffer),
                              xmlSecBufferGetSize(buffer),
@@ -300,7 +275,16 @@ xmlSecKeyDataBinaryValueXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
                             xmlSecKeyDataKlassGetName(id));
         return(-1);
     }
+#if LIBXML_VERSION >= 21300
+    if(xmlNodeSetContent(node, str) < 0) {
+        xmlSecXmlError("xmlNodeSetContent", node);
+        xmlFree(str);
+        return(-1);
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
     xmlNodeSetContent(node, str);
+#endif /* LIBXML_VERSION >= 21300 */
     xmlFree(str);
     return(0);
 }
@@ -325,50 +309,10 @@ xmlSecKeyDataBinaryValueBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
 
     xmlSecAssert2(id != xmlSecKeyDataIdUnknown, -1);
     xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(xmlSecKeyGetValue(key) == NULL, -1);
     xmlSecAssert2(buf != NULL, -1);
     xmlSecAssert2(bufSize > 0, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
-
-    /* check do we have a key already */
-    data = xmlSecKeyGetValue(key);
-    if(data != NULL) {
-        xmlSecBufferPtr buffer;
-
-        if(!xmlSecKeyDataCheckId(data, id)) {
-            xmlSecOtherError2(XMLSEC_ERRORS_R_KEY_DATA_ALREADY_EXIST,
-                              xmlSecKeyDataGetName(data),
-                              "id=%s",
-                              xmlSecErrorsSafeString(xmlSecKeyDataKlassGetName(id)));
-            return(-1);
-        }
-
-        buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
-        if(buffer != NULL) {
-            if(xmlSecBufferGetSize(buffer) != bufSize) {
-                xmlSecOtherError3(XMLSEC_ERRORS_R_KEY_DATA_ALREADY_EXIST,
-                    xmlSecKeyDataGetName(data),
-                    "cur-data-size=" XMLSEC_SIZE_FMT "; new-data-size=" XMLSEC_SIZE_FMT,
-                    xmlSecBufferGetSize(buffer), bufSize);
-                return(-1);
-            }
-            ret = xmlSecMemEqual(xmlSecBufferGetData(buffer), buf, bufSize);
-            if(ret < 0) {
-                xmlSecInternalError("xmlSecMemEqual", xmlSecKeyDataGetName(data));
-                return(-1);
-            }
-            if(ret == 0) {
-                xmlSecOtherError(XMLSEC_ERRORS_R_KEY_DATA_ALREADY_EXIST,
-                    xmlSecKeyDataGetName(data),
-                    "key already has a different value");
-                return(-1);
-            }
-
-            /* we already have exactly the same key */
-            return(0);
-        }
-
-        /* we have binary key value with empty buffer */
-    }
 
     data = xmlSecKeyDataCreate(id);
     if(data == NULL ) {
@@ -433,12 +377,22 @@ xmlSecKeyDataBinaryValueBinWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
     }
 
     value = xmlSecKeyGetValue(key);
+    if(value == NULL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_KEY_DATA,
+            xmlSecKeyDataKlassGetName(id), "key has no value");
+        return(-1);
+    }
     xmlSecAssert2(xmlSecKeyDataIsValid(value), -1);
 
-    buffer = xmlSecKeyDataBinaryValueGetBuffer(key->value);
+    buffer = xmlSecKeyDataBinaryValueGetBuffer(value);
     xmlSecAssert2(buffer != NULL, -1);
 
     (*bufSize) = xmlSecBufferGetSize(buffer);
+    if((*bufSize) == 0) {
+        /* nothing to write; avoid xmlMalloc(0) which may return NULL */
+        (*buf) = NULL;
+        return(0);
+    }
     (*buf) = (xmlSecByte*) xmlMalloc((*bufSize));
     if((*buf) == NULL) {
         xmlSecMallocError((*bufSize),
@@ -461,7 +415,6 @@ xmlSecKeyDataBinaryValueDebugDump(xmlSecKeyDataPtr data, FILE* output) {
 
     xmlSecAssert(xmlSecKeyDataIsValid(data));
     xmlSecAssert(xmlSecKeyDataCheckSize(data, xmlSecKeyDataBinarySize));
-    xmlSecAssert(data->id->dataNodeName != NULL);
     xmlSecAssert(output != NULL);
 
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
@@ -469,7 +422,8 @@ xmlSecKeyDataBinaryValueDebugDump(xmlSecKeyDataPtr data, FILE* output) {
 
     /* print only size, everything else is sensitive */
     fprintf(output, "=== %s: size=" XMLSEC_SIZE_FMT "\n",
-        data->id->dataNodeName, xmlSecKeyDataGetSize(data));
+        (data->id->dataNodeName != NULL) ? xmlSecErrorsSafeString(data->id->dataNodeName) : xmlSecErrorsSafeString(data->id->name),
+        xmlSecKeyDataGetSize(data));
 }
 
 /**
@@ -484,7 +438,6 @@ xmlSecKeyDataBinaryValueDebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
 
     xmlSecAssert(xmlSecKeyDataIsValid(data));
     xmlSecAssert(xmlSecKeyDataCheckSize(data, xmlSecKeyDataBinarySize));
-    xmlSecAssert(data->id->dataNodeName != NULL);
     xmlSecAssert(output != NULL);
 
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
@@ -492,7 +445,8 @@ xmlSecKeyDataBinaryValueDebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
 
     /* print only size, everything else is sensitive */
     fprintf(output, "<%s size=\"" XMLSEC_SIZE_FMT "\" />\n",
-        data->id->dataNodeName, xmlSecKeyDataGetSize(data));
+        (data->id->dataNodeName != NULL) ? xmlSecErrorsSafeString(data->id->dataNodeName) : xmlSecErrorsSafeString(data->id->name),
+        xmlSecKeyDataGetSize(data));
 }
 
 /**
@@ -504,6 +458,7 @@ xmlSecKeyDataBinaryValueDebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
 xmlSecSize
 xmlSecKeyDataBinaryValueGetSize(xmlSecKeyDataPtr data) {
     xmlSecBufferPtr buffer;
+    xmlSecSize size;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), 0);
     xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecKeyDataBinarySize), 0);
@@ -511,8 +466,14 @@ xmlSecKeyDataBinaryValueGetSize(xmlSecKeyDataPtr data) {
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
     xmlSecAssert2(buffer != NULL, 0);
 
+    size = xmlSecBufferGetSize(buffer);
+    if(size > (XMLSEC_SIZE_MAX / 8)) {
+        xmlSecInvalidSizeError("size", size, (XMLSEC_SIZE_MAX / 8), NULL);
+        return(0);
+    }
+
     /* return size in bits */
-    return(8 * xmlSecBufferGetSize(buffer));
+    return(8 * size);
 }
 
 /**
@@ -658,7 +619,7 @@ done:
  * @param base64LineSize the base64 max line size.
  * @param addLineBreaks the flag indicating if we need to add line breaks around base64 output.
  * @param writeFunc the pointer to the function that converts
- *                      xmlSecKeyData to  xmlSecKeyValueEc.
+ *                      xmlSecKeyData to xmlSecKeyValueEc.
  *
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -678,7 +639,7 @@ xmlSecKeyDataEcXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
     xmlSecAssert2(writeFunc != NULL, -1);
-    xmlSecAssert2(base64LineSize > 0, -1);
+    xmlSecAssert2((base64LineSize == 0) || (base64LineSize > 1), -1); /* see xmlSecBase64IsValidColumns */
 
     if(((xmlSecKeyDataTypePublic | xmlSecKeyDataTypePrivate) & keyInfoCtx->keyReq.keyType) == 0) {
         /* we can have only private key or public key */
@@ -777,7 +738,7 @@ xmlSecKeyValueEcFinalize(xmlSecKeyValueEcPtr data) {
  *     conversion without point compression is REQUIRED.
  *  2/ Base64 encode the octet string resulting from the conversion in Step 1.
  */
-#define XMLSEC_ECKEYVALYU_ECPOINT_MAGIC_BYTE        0x04
+#define XMLSEC_ECKEYVALUE_ECPOINT_MAGIC_BYTE        0x04
 
 int
 xmlSecKeyDataEcPublicKeySplitComponents (xmlSecKeyValueEcPtr ecValue) {
@@ -791,17 +752,17 @@ xmlSecKeyDataEcPublicKeySplitComponents (xmlSecKeyValueEcPtr ecValue) {
     data = xmlSecBufferGetData(&(ecValue->pubkey));
     size = xmlSecBufferGetSize(&(ecValue->pubkey));
     if((data == NULL) || (size <= 1) || ((size % 2) != 1)) {
-        xmlSecInvalidSizeDataError("PublicKey", size, "ECPoint data should have an odd size > 1 ", NULL);
+        xmlSecInvalidSizeDataError("PublicKey", size, "ECPoint data should have an odd size > 1", NULL);
         return(-1);
     }
-    if(data[0] != XMLSEC_ECKEYVALYU_ECPOINT_MAGIC_BYTE) {
-        xmlSecInvalidDataError("PublicKey must start from a magic number", NULL);
+    if(data[0] != XMLSEC_ECKEYVALUE_ECPOINT_MAGIC_BYTE) {
+        xmlSecInvalidDataError("PublicKey must start with a magic number", NULL);
         return(-1);
     }
     ++data;
     size = (size - 1) / 2;
 
-    /* set pub_y */
+    /* set pub_x */
     ret = xmlSecBufferSetData(&(ecValue->pub_x), data, size);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData(pub_x)", NULL,
@@ -841,10 +802,14 @@ xmlSecKeyDataEcPublicKeyCombineComponents (xmlSecKeyValueEcPtr ecValue) {
 
     /* max of the two sizes (prepend 0s if needed) */
     sizeKey = (sizeX >= sizeY) ? sizeX : sizeY;
+    if(sizeKey > ((XMLSEC_SIZE_MAX - 1) / 2)) {
+        xmlSecInvalidSizeError("sizeKey", sizeKey, ((XMLSEC_SIZE_MAX - 1) / 2), NULL);
+        return(-1);
+    }
     size = 1 + 2 * sizeKey; /* <magic byte> || x || y */
     ret = xmlSecBufferSetSize(&(ecValue->pubkey), size);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize(pubkeyy)", NULL,
+        xmlSecInternalError2("xmlSecBufferSetSize(pubkey)", NULL,
             "size=" XMLSEC_SIZE_FMT, size);
         return(-1);
     }
@@ -853,7 +818,7 @@ xmlSecKeyDataEcPublicKeyCombineComponents (xmlSecKeyValueEcPtr ecValue) {
 
     /*  <magic byte> || x || y,  prepend 0s if needed */
     memset(data, 0, size);
-    data[0] = XMLSEC_ECKEYVALYU_ECPOINT_MAGIC_BYTE;
+    data[0] = XMLSEC_ECKEYVALUE_ECPOINT_MAGIC_BYTE;
     memcpy(data + 1 + sizeKey - sizeX, dataX, sizeX);
     memcpy(data + 1 + sizeKey + sizeKey - sizeY, dataY, sizeY);
 
@@ -909,7 +874,7 @@ xmlSecKeyValueEcXmlRead(xmlSecKeyValueEcPtr data, xmlNodePtr node) {
         return(-1);
     }
     data->curve = xmlGetProp(cur, xmlSecAttrURI);
-    if(data->curve == NULL) {
+    if((data->curve == NULL) || (data->curve[0] == '\0')) {
         xmlSecInvalidNodeAttributeError(cur, xmlSecAttrURI, NULL, "empty");
         return(-1);
     }
@@ -948,6 +913,42 @@ xmlSecKeyValueEcXmlRead(xmlSecKeyValueEcPtr data, xmlNodePtr node) {
     return(0);
 }
 
+static xmlChar *
+xmlSecKeyValueEcAddOidPrefix(const xmlChar * curve) {
+    int curveLen, oidPrefixLen, totalLen;
+    xmlSecSize size;
+    xmlChar * res;
+    int ret;
+
+    xmlSecAssert2(curve != NULL, NULL);
+
+    oidPrefixLen = xmlStrlen(XMLSEC_KEYVALUE_EC_OID_PREFIX);
+    curveLen = xmlStrlen(curve);
+    if(curveLen > (INT_MAX - oidPrefixLen - 1)) {
+        xmlSecInternalError("curve name too long", NULL);
+        return(NULL);
+    }
+
+    totalLen = oidPrefixLen + curveLen + 1;
+    XMLSEC_SAFE_CAST_INT_TO_SIZE(totalLen, size, return(NULL), NULL);
+
+    res = (xmlChar *)xmlMalloc(size);
+    if(res == NULL) {
+        xmlSecMallocError(size, NULL);
+        return(NULL);
+    }
+
+    ret = xmlStrPrintf(res, totalLen, "%s%s", XMLSEC_KEYVALUE_EC_OID_PREFIX, curve);
+    if(ret < 0) {
+        xmlSecXmlError("xmlStrPrintf", NULL);
+        xmlFree(res);
+        return(NULL);
+    }
+
+    /* success */
+    return(res);
+}
+
 static int
 xmlSecKeyValueEcXmlWrite(xmlSecKeyValueEcPtr data, xmlNodePtr node,  int base64LineSize, int addLineBreaks) {
     xmlNodePtr cur;
@@ -965,29 +966,32 @@ xmlSecKeyValueEcXmlWrite(xmlSecKeyValueEcPtr data, xmlNodePtr node,  int base64L
     }
     /* add the oid prefix if needed */
     if((xmlStrncmp(data->curve, XMLSEC_KEYVALUE_EC_OID_PREFIX, xmlStrlen(XMLSEC_KEYVALUE_EC_OID_PREFIX)) != 0)) {
-        xmlSecSize size;
         xmlChar * curve;
-        int len;
 
-        len = xmlStrlen(XMLSEC_KEYVALUE_EC_OID_PREFIX) + xmlStrlen(data->curve) + 1;
-        XMLSEC_SAFE_CAST_INT_TO_SIZE(len, size, return(-1), NULL);
-
-        curve = (xmlChar *)xmlMalloc(size);
+        curve = xmlSecKeyValueEcAddOidPrefix(data->curve);
         if(curve == NULL) {
-            xmlSecMallocError(size, NULL);
+            xmlSecInternalError("xmlSecKeyValueEcAddOidPrefix", NULL);
+            xmlUnlinkNode(cur);
+            xmlFreeNode(cur);
             return(-1);
         }
 
-        ret = xmlStrPrintf(curve, len, "%s%s", XMLSEC_KEYVALUE_EC_OID_PREFIX, data->curve);
-        if(ret < 0) {
-            xmlSecXmlError("xmlStrPrintf", NULL);
+        if(xmlSetProp(cur, xmlSecAttrURI, curve) == NULL) {
+            xmlSecXmlError2("xmlSetProp", NULL, "name=%s", xmlSecErrorsSafeString(xmlSecAttrURI));
+            xmlUnlinkNode(cur);
+            xmlFreeNode(cur);
             xmlFree(curve);
             return(-1);
         }
-        xmlSetProp(cur, xmlSecAttrURI, curve);
+
         xmlFree(curve);
     } else {
-        xmlSetProp(cur, xmlSecAttrURI, data->curve);
+        if(xmlSetProp(cur, xmlSecAttrURI, data->curve) == NULL) {
+            xmlSecXmlError2("xmlSetProp", NULL, "name=%s", xmlSecErrorsSafeString(xmlSecAttrURI));
+            xmlUnlinkNode(cur);
+            xmlFreeNode(cur);
+            return(-1);
+        }
     }
 
     /* second node is PublicKey node */
@@ -997,18 +1001,42 @@ xmlSecKeyValueEcXmlWrite(xmlSecKeyValueEcPtr data, xmlNodePtr node,  int base64L
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     } else {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     ret = xmlSecBufferBase64NodeContentWrite(&(data->pubkey), cur, base64LineSize);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(q)", NULL);
+        xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(pubkey)", NULL);
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     /* done */
@@ -1027,7 +1055,7 @@ xmlSecKeyValueEcXmlWrite(xmlSecKeyValueEcPtr data, xmlNodePtr node,  int base64L
  *          <sequence minOccurs="0">
  *              <element name="P" type="ds:CryptoBinary"/>
  *              <element name="Q" type="ds:CryptoBinary"/>
- *              <element name="Generator"type="ds:CryptoBinary"/>
+ *              <element name="Generator" type="ds:CryptoBinary"/>
  *          </sequence>
  *          <element name="Public" type="ds:CryptoBinary"/>
  *          <sequence minOccurs="0">
@@ -1137,7 +1165,7 @@ done:
  * @param base64LineSize the base64 max line size.
  * @param addLineBreaks the flag indicating if we need to add line breaks around base64 output.
  * @param writeFunc the pointer to the function that converts
- *                      xmlSecKeyData to  xmlSecKeyValueDh.
+ *                      xmlSecKeyData to xmlSecKeyValueDh.
  *
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -1158,7 +1186,7 @@ xmlSecKeyDataDhXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
     xmlSecAssert2(writeFunc != NULL, -1);
-    xmlSecAssert2(base64LineSize > 0, -1);
+    xmlSecAssert2((base64LineSize == 0) || (base64LineSize > 1), -1); /* see xmlSecBase64IsValidColumns */
 
     if(((xmlSecKeyDataTypePublic | xmlSecKeyDataTypePrivate) & keyInfoCtx->keyReq.keyType) == 0) {
         /* we can have only private key or public key */
@@ -1361,9 +1389,25 @@ xmlSecKeyValueDhXmlWrite(xmlSecKeyValueDhPtr data, xmlNodePtr node, int base64Li
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         } else {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
         }
         ret = xmlSecBufferBase64NodeContentWrite(&(data->p), cur, base64LineSize);
         if(ret < 0) {
@@ -1371,7 +1415,15 @@ xmlSecKeyValueDhXmlWrite(xmlSecKeyValueDhPtr data, xmlNodePtr node, int base64Li
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeAddContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
             xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         }
     }
 
@@ -1383,9 +1435,25 @@ xmlSecKeyValueDhXmlWrite(xmlSecKeyValueDhPtr data, xmlNodePtr node, int base64Li
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         } else {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
         }
         ret = xmlSecBufferBase64NodeContentWrite(&(data->q), cur, base64LineSize);
         if(ret < 0) {
@@ -1393,7 +1461,15 @@ xmlSecKeyValueDhXmlWrite(xmlSecKeyValueDhPtr data, xmlNodePtr node, int base64Li
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeAddContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
             xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         }
     }
 
@@ -1405,59 +1481,131 @@ xmlSecKeyValueDhXmlWrite(xmlSecKeyValueDhPtr data, xmlNodePtr node, int base64Li
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         } else {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
         }
         ret = xmlSecBufferBase64NodeContentWrite(&(data->generator), cur, base64LineSize);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(g)", NULL);
+            xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(generator)", NULL);
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeAddContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
             xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         }
     }
 
     /* next is required Public node. */
     cur = xmlSecAddChild(node, xmlSecNodeDHPublic, xmlSecEncNs);
     if(cur == NULL) {
-        xmlSecInternalError("xmlSecAddChild(xmlSecNodeDHPublic)", NULL);
+        xmlSecInternalError("xmlSecAddChild(NodeDHPublic)", NULL);
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     } else {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
     }
     ret = xmlSecBufferBase64NodeContentWrite(&(data->public), cur, base64LineSize);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(g)", NULL);
+        xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(public)", NULL);
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     /* next is optional seed node. */
     if(xmlSecBufferGetSize(&(data->seed)) > 0) {
         cur = xmlSecAddChild(node, xmlSecNodeDHSeed, xmlSecEncNs);
         if(cur == NULL) {
-            xmlSecInternalError("xmlSecAddChild(xmlSecNodeDHSeed)", NULL);
+            xmlSecInternalError("xmlSecAddChild(NodeDHSeed)", NULL);
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         } else {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
         }
         ret = xmlSecBufferBase64NodeContentWrite(&(data->seed), cur, base64LineSize);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(g)", NULL);
+            xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(seed)", NULL);
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeAddContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
             xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         }
     }
 
@@ -1465,21 +1613,45 @@ xmlSecKeyValueDhXmlWrite(xmlSecKeyValueDhPtr data, xmlNodePtr node, int base64Li
     if(xmlSecBufferGetSize(&(data->pgenCounter)) > 0) {
         cur = xmlSecAddChild(node, xmlSecNodeDHPgenCounter, xmlSecEncNs);
         if(cur == NULL) {
-            xmlSecInternalError("xmlSecAddChild(xmlSecNodeDHPgenCounter)", NULL);
+            xmlSecInternalError("xmlSecAddChild(NodeDHPgenCounter)", NULL);
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         } else {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
         }
         ret = xmlSecBufferBase64NodeContentWrite(&(data->pgenCounter), cur, base64LineSize);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(g)", NULL);
+            xmlSecInternalError("xmlSecBufferBase64NodeContentWrite(pgenCounter)", NULL);
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeAddContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
             xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         }
     }
 
@@ -1594,7 +1766,7 @@ done:
  * @param base64LineSize the base64 max line size.
  * @param addLineBreaks the flag indicating if we need to add line breaks around base64 output.
  * @param writeFunc the pointer to the function that converts
- *                      xmlSecKeyData to  xmlSecKeyValueDsa.
+ *                      xmlSecKeyData to xmlSecKeyValueDsa.
  *
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -1615,7 +1787,7 @@ xmlSecKeyDataDsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
     xmlSecAssert2(writeFunc != NULL, -1);
-    xmlSecAssert2(base64LineSize > 0, -1);
+    xmlSecAssert2((base64LineSize == 0) || (base64LineSize > 1), -1); /* see xmlSecBase64IsValidColumns */
 
     if(((xmlSecKeyDataTypePublic | xmlSecKeyDataTypePrivate) & keyInfoCtx->keyReq.keyType) == 0) {
         /* we can have only private key or public key */
@@ -1697,6 +1869,8 @@ xmlSecKeyValueDsaInitialize(xmlSecKeyValueDsaPtr data) {
         xmlSecKeyValueDsaFinalize(data);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(data->x));
+
     ret = xmlSecBufferInitialize(&(data->y), XMLSEC_KEY_DATA_DSA_INIT_BUF_SIZE);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferInitialize(y)", NULL);
@@ -1765,9 +1939,11 @@ xmlSecKeyValueDsaXmlRead(xmlSecKeyValueDsaPtr data, xmlNodePtr node) {
     }
     cur = xmlSecGetNextElementNode(cur->next);
 
+    /* DSA X node is proprietary extension by XMLSec library and uses xmlSecNs namespace.
+    * DEPRECATED and will be removed in the future. */
     if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeDSAX, xmlSecNs))) {
         /* next is X node. It is REQUIRED for private key but
-         * we are not sure exactly what do we read */
+         * we are not sure exactly what we are reading */
         ret = xmlSecBufferBase64NodeContentRead(&(data->x), cur);
         if(ret < 0) {
             xmlSecInternalError("xmlSecBufferBase64NodeContentRead(x)", NULL);
@@ -1795,18 +1971,19 @@ xmlSecKeyValueDsaXmlRead(xmlSecKeyValueDsaPtr data, xmlNodePtr node) {
     }
     cur = xmlSecGetNextElementNode(cur->next);
 
+    /* the J, Seed and PgenCounter parameters are not used for key verification and are skipped */
     if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeDSAJ, xmlSecDSigNs))) {
-        xmlSecNotImplementedError("DSA key value J parameter is not supported");
+        /* intentionally ignored */
         cur = xmlSecGetNextElementNode(cur->next);
     }
 
     if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeDSASeed, xmlSecDSigNs))) {
-        xmlSecNotImplementedError("DSA key value seed parameter is not supported");
+        /* intentionally ignored */
         cur = xmlSecGetNextElementNode(cur->next);
     }
 
     if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeDSAPgenCounter, xmlSecDSigNs))) {
-        xmlSecNotImplementedError("DSA key value pgencounter parameter is not supported");
+        /* intentionally ignored */
         cur = xmlSecGetNextElementNode(cur->next);
     }
 
@@ -1835,9 +2012,25 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     } else {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
     }
     ret = xmlSecBufferBase64NodeContentWrite(&(data->p), cur, base64LineSize);
     if(ret < 0) {
@@ -1845,7 +2038,15 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     /* next is Q node. */
@@ -1855,9 +2056,25 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     } else {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
     }
     ret = xmlSecBufferBase64NodeContentWrite(&(data->q), cur, base64LineSize);
     if(ret < 0) {
@@ -1865,7 +2082,15 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     /* next is G node. */
@@ -1875,9 +2100,25 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     } else {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
     }
     ret = xmlSecBufferBase64NodeContentWrite(&(data->g), cur, base64LineSize);
     if(ret < 0) {
@@ -1885,10 +2126,20 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
-    /* next is X node: write it ONLY for private keys and ONLY if it is requested */
+    /* next is X node: write it ONLY for private keys and ONLY if it is requested.
+     * DSA X node is proprietary extension by XMLSec library and uses xmlSecNs namespace.
+     * DEPRECATED and will be removed in the future. */
     if((writePrivateKey != 0) && (xmlSecBufferGetSize(&(data->x)) > 0)) {
         cur = xmlSecAddChild(node, xmlSecNodeDSAX, xmlSecNs);
         if(cur == NULL) {
@@ -1896,9 +2147,25 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         } else {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
         }
         ret = xmlSecBufferBase64NodeContentWrite(&(data->x), cur, base64LineSize);
         if(ret < 0) {
@@ -1906,7 +2173,15 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeAddContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
             xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         }
     }
 
@@ -1917,9 +2192,25 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     } else {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
     }
     ret = xmlSecBufferBase64NodeContentWrite(&(data->y), cur, base64LineSize);
     if(ret < 0) {
@@ -1927,7 +2218,15 @@ xmlSecKeyValueDsaXmlWrite(xmlSecKeyValueDsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     return(0);
@@ -2040,7 +2339,7 @@ done:
  * @param base64LineSize the base64 max line size.
  * @param addLineBreaks the flag indicating if we need to add line breaks around base64 output.
  * @param writeFunc the pointer to the function that converts
- *                      xmlSecKeyData to  xmlSecKeyValueRsa.
+ *                      xmlSecKeyData to xmlSecKeyValueRsa.
  *
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -2061,7 +2360,7 @@ xmlSecKeyDataRsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
     xmlSecAssert2(writeFunc != NULL, -1);
-    xmlSecAssert2(base64LineSize > 0, -1);
+    xmlSecAssert2((base64LineSize == 0) || (base64LineSize > 1), -1); /* see xmlSecBase64IsValidColumns */
 
     if(((xmlSecKeyDataTypePublic | xmlSecKeyDataTypePrivate) & keyInfoCtx->keyReq.keyType) == 0) {
         /* we can only write private key or public key */
@@ -2125,18 +2424,22 @@ xmlSecKeyValueRsaInitialize(xmlSecKeyValueRsaPtr data) {
         xmlSecKeyValueRsaFinalize(data);
         return(-1);
     }
+
     ret = xmlSecBufferInitialize(&(data->publicExponent), XMLSEC_KEY_DATA_RSA_INIT_BUF_SIZE);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferInitialize(q)", NULL);
+        xmlSecInternalError("xmlSecBufferInitialize(publicExponent)", NULL);
         xmlSecKeyValueRsaFinalize(data);
         return(-1);
     }
+
     ret = xmlSecBufferInitialize(&(data->privateExponent), XMLSEC_KEY_DATA_RSA_INIT_BUF_SIZE);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferInitialize(g)", NULL);
+        xmlSecInternalError("xmlSecBufferInitialize(privateExponent)", NULL);
         xmlSecKeyValueRsaFinalize(data);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(data->privateExponent));
+
     return(0);
 }
 
@@ -2160,36 +2463,38 @@ xmlSecKeyValueRsaXmlRead(xmlSecKeyValueRsaPtr data, xmlNodePtr node) {
 
     cur = xmlSecGetNextElementNode(node->children);
 
-    /* first is REQUIRED  Modulus node. */
+    /* first is REQUIRED Modulus node. */
     if((cur == NULL) || (!xmlSecCheckNodeName(cur,  xmlSecNodeRSAModulus, xmlSecDSigNs))) {
-        xmlSecInvalidNodeError(cur, xmlSecNodeDSAP, NULL);
+        xmlSecInvalidNodeError(cur, xmlSecNodeRSAModulus, NULL);
         return(-1);
     }
     ret = xmlSecBufferBase64NodeContentRead(&(data->modulus), cur);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferBase64NodeContentRead(p)", NULL);
+        xmlSecInternalError("xmlSecBufferBase64NodeContentRead(modulus)", NULL);
         return(-1);
     }
     cur = xmlSecGetNextElementNode(cur->next);
 
     /* next is REQUIRED Exponent node. */
     if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeRSAExponent, xmlSecDSigNs))) {
-        xmlSecInvalidNodeError(cur, xmlSecNodeDSAQ, NULL);
+        xmlSecInvalidNodeError(cur, xmlSecNodeRSAExponent, NULL);
         return(-1);
     }
     ret = xmlSecBufferBase64NodeContentRead(&(data->publicExponent), cur);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferBase64NodeContentRead(q)", NULL);
+        xmlSecInternalError("xmlSecBufferBase64NodeContentRead(exponent)", NULL);
         return(-1);
     }
     cur = xmlSecGetNextElementNode(cur->next);
 
     /* next is PrivateExponent node. It is REQUIRED for private key but
-    * we are not sure exactly what are we reading */
+     * we are not sure exactly what we are reading.
+     * PrivateExponent node is proprietary extension by XMLSec library and uses xmlSecNs namespace.
+     * DEPRECATED and will be removed in the future. */
     if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeRSAPrivateExponent, xmlSecNs))) {
         ret = xmlSecBufferBase64NodeContentRead(&(data->privateExponent), cur);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecBufferBase64NodeContentRead(x)", NULL);
+            xmlSecInternalError("xmlSecBufferBase64NodeContentRead(privateExponent)", NULL);
             return(-1);
         }
         cur = xmlSecGetNextElementNode(cur->next);
@@ -2227,9 +2532,25 @@ xmlSecKeyValueRsaXmlWrite(xmlSecKeyValueRsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     } else {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
     }
     ret = xmlSecBufferBase64NodeContentWrite(&(data->modulus), cur, base64LineSize);
     if(ret < 0) {
@@ -2237,7 +2558,15 @@ xmlSecKeyValueRsaXmlWrite(xmlSecKeyValueRsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     /* next is Exponent node. */
@@ -2247,9 +2576,25 @@ xmlSecKeyValueRsaXmlWrite(xmlSecKeyValueRsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     } else {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
         xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
     }
     ret = xmlSecBufferBase64NodeContentWrite(&(data->publicExponent), cur, base64LineSize);
     if(ret < 0) {
@@ -2257,10 +2602,20 @@ xmlSecKeyValueRsaXmlWrite(xmlSecKeyValueRsaPtr data, xmlNodePtr node,
         return(-1);
     }
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", cur);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
-    /* next is PrivateExponent node: write it ONLY for private keys and ONLY if it is requested */
+    /* next is PrivateExponent node: write it ONLY for private keys and ONLY if it is requested
+     * PrivateExponent node is proprietary extension by XMLSec library and uses xmlSecNs namespace.
+     * DEPRECATED and will be removed in the future. */
     if((writePrivateKey != 0) && (xmlSecBufferGetSize(&(data->privateExponent)) > 0)) {
         cur = xmlSecAddChild(node, xmlSecNodeRSAPrivateExponent, xmlSecNs);
         if(cur == NULL) {
@@ -2268,9 +2623,25 @@ xmlSecKeyValueRsaXmlWrite(xmlSecKeyValueRsaPtr data, xmlNodePtr node,
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         } else {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeSetContent(cur, xmlSecStringEmpty) < 0) {
+                xmlSecXmlError("xmlNodeSetContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
             xmlNodeSetContent(cur, xmlSecStringEmpty);
+#endif /* LIBXML_VERSION >= 21300 */
         }
         ret = xmlSecBufferBase64NodeContentWrite(&(data->privateExponent), cur, base64LineSize);
         if(ret < 0) {
@@ -2278,7 +2649,15 @@ xmlSecKeyValueRsaXmlWrite(xmlSecKeyValueRsaPtr data, xmlNodePtr node,
             return(-1);
         }
         if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+            if(xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed()) < 0) {
+                xmlSecXmlError("xmlNodeAddContent", cur);
+                return(-1);
+            }
+#else /* LIBXML_VERSION >= 21300 */
+            /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
             xmlNodeAddContent(cur, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
         }
     }
 
@@ -2314,7 +2693,7 @@ static xmlSecKeyDataKlass xmlSecKeyDataKAMKlass = {
     NULL,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecKeyDataKAMInitialize,    /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecKeyDataKAMInitialize,    /* xmlSecKeyDataInitMethod initialize; */
     xmlSecKeyDataKAMDuplicate,     /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecKeyDataKAMFinalize,      /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                               /* xmlSecKeyDataGenerateMethod generate; */
@@ -2448,7 +2827,7 @@ static xmlSecKeyDataKlass xmlSecKeyDataKEMKlass = {
     NULL,                                   /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecKeyDataKEMInitialize,             /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecKeyDataKEMInitialize,             /* xmlSecKeyDataInitMethod initialize; */
     xmlSecKeyDataKEMDuplicate,              /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecKeyDataKEMFinalize,               /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                   /* xmlSecKeyDataGenerateMethod generate; */
@@ -2482,13 +2861,16 @@ xmlSecKeyDataKEMInitialize(xmlSecKeyDataPtr data) {
     xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecKeyDataKEMSize), -1);
 
     kemData = (xmlSecKeyDataKEM*)data;
-    /* recipientKey is already NULL since xmlSecKeyDataCreate zeroes memory */
+    /* encapsulationKey is already NULL since xmlSecKeyDataCreate zeroes memory */
 
     ret = xmlSecBufferInitialize(&(kemData->ciphertext), XMLSEC_KEY_DATA_KEM_CIPHER_VALUE_INIT_BUF_SIZE);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferInitialize(ciphertext)", xmlSecKeyDataGetName(data));
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(kemData->ciphertext));
+
+    /* done */
     return(0);
 }
 
@@ -2597,5 +2979,5 @@ xmlSecKeyDataKEMSetCiphertext(xmlSecKeyDataPtr data, const xmlSecByte* buf, xmlS
     return(xmlSecBufferSetData(&(((xmlSecKeyDataKEM*)data)->ciphertext), buf, bufSize));
 }
 
-#endif /* XMLSEC_NO_MLKEM */
+#endif /* !defined(XMLSEC_NO_MLKEM) */
 

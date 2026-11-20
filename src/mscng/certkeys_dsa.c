@@ -33,19 +33,40 @@
 static void
 xmlSecMSCngReverseBlob(CRYPT_UINT_BLOB* blob, DWORD* pSize) {
     xmlSecAssert(blob != NULL);
-    xmlSecAssert(blob->pbData != NULL);
     xmlSecAssert(pSize != NULL);
 
     *pSize = blob->cbData;
     if(*pSize == 0) {
         return;
     }
+    xmlSecAssert(blob->pbData != NULL);
     xmlSecMSCngReverseBytes(blob->pbData, *pSize);
     while(*pSize > 1 && blob->pbData[0] == 0) {
         blob->pbData++;
         (*pSize)--;
     }
     blob->cbData = *pSize;
+}
+
+/* Strips leading zero bytes from a big-endian value without copying it.
+ * Returns a pointer to the first non-zero byte and sets *outSize to the
+ * remaining length; if all bytes are zero, returns a pointer to the last
+ * byte with (*outSize) = 1. */
+static const xmlSecByte*
+xmlSecMSCngDsaStripLeadingZeros(const xmlSecByte* data, xmlSecSize size, xmlSecSize* outSize) {
+    xmlSecAssert2(data != NULL, NULL);
+    xmlSecAssert2(outSize != NULL, NULL);
+
+    if(size == 0) {
+        (*outSize) = 0;
+        return(data);
+    }
+    while((size > 1) && (data[0] == 0)) {
+        data++;
+        size--;
+    }
+    (*outSize) = size;
+    return(data);
 }
 
 /* Import a DSA public key from a certificate using BCryptImportKeyPair.
@@ -76,6 +97,8 @@ xmlSecMSCngKeyDataCertGetDsaPubkey(PCERT_PUBLIC_KEY_INFO spki, BCRYPT_KEY_HANDLE
     xmlSecAssert2(spki->Algorithm.Parameters.cbData != 0, -1);
     xmlSecAssert2(spki->Algorithm.Parameters.pbData != NULL, -1);
 
+    (*key) = NULL;
+
     /* Decode DSS parameters (p, q, g) from AlgorithmIdentifier.Parameters */
     if(!CryptDecodeObjectEx(
             X509_ASN_ENCODING,
@@ -89,6 +112,9 @@ xmlSecMSCngKeyDataCertGetDsaPubkey(PCERT_PUBLIC_KEY_INFO spki, BCRYPT_KEY_HANDLE
         xmlSecMSCngLastError("CryptDecodeObjectEx(X509_DSS_PARAMETERS)", NULL);
         goto done;
     }
+
+    xmlSecAssert2(spki->PublicKey.cbData != 0, -1);
+    xmlSecAssert2(spki->PublicKey.pbData != NULL, -1);
 
     /* Decode the DSA public key value (y) from SubjectPublicKeyInfo.PublicKey */
     if(!CryptDecodeObjectEx(
@@ -122,19 +148,25 @@ xmlSecMSCngKeyDataCertGetDsaPubkey(PCERT_PUBLIC_KEY_INFO spki, BCRYPT_KEY_HANDLE
         xmlSecInvalidSizeMoreThanError("DSA Q size", (xmlSecSize)qSize, (xmlSecSize)XMLSEC_MSCNG_DSA_V2_Q_SIZE, NULL);
         goto done;
     }
-    if((gSize > pSize) || (ySize > pSize)) {
-        xmlSecInvalidDataError("invalid DSA key parameters (g/y longer than p)", NULL);
+    /* CNG DSA blobs only support 160-bit (20-byte, SHA1) and 256-bit (32-byte,
+     * SHA256) group sizes; anything in between would produce an invalid blob. */
+    if((qSize > XMLSEC_MSCNG_DSA_MAX_Q_SIZE) && (qSize < XMLSEC_MSCNG_DSA_V2_Q_SIZE)) {
+        xmlSecInvalidSizeDataError("DSA Q size", (xmlSecSize)qSize, "20 or 32 bytes", NULL);
+        goto done;
+    }
+    if((qSize > pSize) || (gSize > pSize) || (ySize > pSize)) {
+        xmlSecInvalidDataError("invalid DSA key parameters (q/g/y longer than p)", NULL);
         goto done;
     }
 
     qBlobSize = (qSize <= XMLSEC_MSCNG_DSA_MAX_Q_SIZE) ? XMLSEC_MSCNG_DSA_MAX_Q_SIZE : qSize;
-    if((pSize <= 128) && (qBlobSize == XMLSEC_MSCNG_DSA_MAX_Q_SIZE)) {
+    if((pSize <= XMLSEC_MSCNG_DSA_V1_MAX_P_SIZE) && (qBlobSize != XMLSEC_MSCNG_DSA_MAX_Q_SIZE)) {
+        xmlSecInvalidDataError("DSA key with p <= 1024 bits and q > 20 bytes is not supported", NULL);
+        goto done;
+    }
+    if((pSize <= XMLSEC_MSCNG_DSA_V1_MAX_P_SIZE) && (qBlobSize == XMLSEC_MSCNG_DSA_MAX_Q_SIZE)) {
         /* V1: BCRYPT_DSA_KEY_BLOB for keys up to 1024-bit (128 bytes)
          * layout: header + p[cbKey] + g[cbKey] + y[cbKey] */
-        if(pSize > XMLSEC_MSCNG_DSA_MAX_P_SIZE) {
-            xmlSecInvalidSizeMoreThanError("DSA P size", (xmlSecSize)pSize, (xmlSecSize)XMLSEC_MSCNG_DSA_MAX_P_SIZE, NULL);
-            goto done;
-        }
         blobSize = (DWORD)sizeof(BCRYPT_DSA_KEY_BLOB) + pSize * 3U;
         blobData = (BYTE*)LocalAlloc(LMEM_ZEROINIT, blobSize);
         if(blobData == NULL) {
@@ -160,12 +192,8 @@ xmlSecMSCngKeyDataCertGetDsaPubkey(PCERT_PUBLIC_KEY_INFO spki, BCRYPT_KEY_HANDLE
         memcpy(blobData + offset + (pSize - ySize), pYBlob->pbData, ySize);
     } else {
 #if XMLSEC_MSCNG_HAVE_DSA_V2
-        /* V2: BCRYPT_DSA_KEY_BLOB_V2 for keys > 1024-bit (2048/3072-bit)
-         * layout: header + seed[cbGroupSize] + q[cbGroupSize] + p[cbKey] + g[cbKey] + y[cbKey] */
-        if(qBlobSize > XMLSEC_MSCNG_DSA_V2_Q_SIZE) {
-            xmlSecInvalidSizeMoreThanError("DSA Q size", (xmlSecSize)qBlobSize, (xmlSecSize)XMLSEC_MSCNG_DSA_MAX_Q_SIZE, NULL);
-            goto done;
-        }
+        /* V2: BCRYPT_DSA_KEY_BLOB_V2 for keys > 1024-bit (up to 4096-bit)
+         * layout: header + seed[cbSeedLength] + q[cbGroupSize] + p[cbKey] + g[cbKey] + y[cbKey] */
         if(pSize > XMLSEC_MSCNG_DSA_MAX_P_SIZE) {
             xmlSecInvalidSizeMoreThanError("DSA P size", (xmlSecSize)pSize, (xmlSecSize)XMLSEC_MSCNG_DSA_MAX_P_SIZE, NULL);
             goto done;
@@ -179,7 +207,8 @@ xmlSecMSCngKeyDataCertGetDsaPubkey(PCERT_PUBLIC_KEY_INFO spki, BCRYPT_KEY_HANDLE
         dsakey2 = (BCRYPT_DSA_KEY_BLOB_V2*)blobData;
         dsakey2->dwMagic = BCRYPT_DSA_PUBLIC_MAGIC_V2;
         dsakey2->cbKey = pSize;
-        dsakey2->hashAlgorithm = DSA_HASH_ALGORITHM_SHA256;
+        /* XML Digital Signature (https://www.w3.org/TR/xmldsig-core1/#sec-DSA) doesn't support DSAwithSHA224 */
+        dsakey2->hashAlgorithm = (qBlobSize == XMLSEC_MSCNG_DSA_V2_Q_SIZE) ? DSA_HASH_ALGORITHM_SHA256 : DSA_HASH_ALGORITHM_SHA1;
         dsakey2->standardVersion = DSA_FIPS186_3;
         dsakey2->cbSeedLength = qBlobSize;
         dsakey2->cbGroupSize = qBlobSize;
@@ -200,10 +229,10 @@ xmlSecMSCngKeyDataCertGetDsaPubkey(PCERT_PUBLIC_KEY_INFO spki, BCRYPT_KEY_HANDLE
         offset += pSize;
         /* y: right-align */
         memcpy(blobData + offset + (pSize - ySize), pYBlob->pbData, ySize);
-    #else /* XMLSEC_MSCNG_HAVE_DSA_V2 */
-        xmlSecNotImplementedError("DSA keys with q > 20 bytes require newer Windows SDK bcrypt definitions");
+#else /* XMLSEC_MSCNG_HAVE_DSA_V2 */
+        xmlSecNotImplementedError("DSA keys with p > 1024 bits require newer Windows SDK bcrypt definitions");
         goto done;
-    #endif /* XMLSEC_MSCNG_HAVE_DSA_V2 */
+#endif /* XMLSEC_MSCNG_HAVE_DSA_V2 */
     }
 
     /* Open DSA algorithm provider and import the key blob */
@@ -272,8 +301,13 @@ xmlSecMSCngDsaBuildSubjectPublicKeyInfoDer(BCRYPT_KEY_HANDLE hKey, LPVOID* ppDer
 
     /* Export DSA public key to BCrypt blob */
     status = BCryptExportKey(hKey, NULL, BCRYPT_DSA_PUBLIC_BLOB, NULL, 0, &blobLen, 0);
-    if((status != STATUS_SUCCESS) || (blobLen < sizeof(BCRYPT_DSA_KEY_BLOB))) {
+    if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptExportKey(size)", NULL, status);
+        goto done;
+    }
+    if(blobLen < sizeof(BCRYPT_DSA_KEY_BLOB)) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_RESULT, NULL,
+            "DSA public key blob size too small: blobLen=%lu", (unsigned long)blobLen);
         goto done;
     }
     blobData = (BYTE*)LocalAlloc(LMEM_ZEROINIT, blobLen);
@@ -291,6 +325,10 @@ xmlSecMSCngDsaBuildSubjectPublicKeyInfoDer(BCRYPT_KEY_HANDLE hKey, LPVOID* ppDer
     hdr = (BCRYPT_DSA_KEY_BLOB*)blobData;
     if(hdr->dwMagic == BCRYPT_DSA_PUBLIC_MAGIC) {
         /* V1: header + p[cbKey] + g[cbKey] + y[cbKey], q fixed 20 bytes in header */
+        if((hdr->cbKey > XMLSEC_MSCNG_DSA_MAX_CBKEY_SIZE) || (blobLen < (sizeof(BCRYPT_DSA_KEY_BLOB) + 3 * hdr->cbKey))) {
+            xmlSecOtherError3(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "DSA V1 blob size mismatch: blobLen=%lu; keyLen=%lu", blobLen, hdr->cbKey);
+            goto done;
+        }
         BYTE* d = blobData + sizeof(BCRYPT_DSA_KEY_BLOB);
         pBE = d;       pSize = hdr->cbKey; d += pSize;
         qBE = hdr->q;  qSize = sizeof(hdr->q);
@@ -299,8 +337,23 @@ xmlSecMSCngDsaBuildSubjectPublicKeyInfoDer(BCRYPT_KEY_HANDLE hKey, LPVOID* ppDer
     }
 #if XMLSEC_MSCNG_HAVE_DSA_V2
     else if(hdr->dwMagic == BCRYPT_DSA_PUBLIC_MAGIC_V2) {
-        /* V2: header + seed[cbSeedLength] + q[cbGroupSize] + p[cbKey] + g[cbKey] + y[cbKey] */
+        /* V2: header + seed[cbSeedLength] + q[cbGroupSize] + p[cbKey] + g[cbKey] + y[cbKey].
+         * The blob was produced by BCryptExportKey above (size query followed by an export
+         * into a buffer of exactly the reported size), so the header fields are consistent
+         * with blobLen; independently bound every header field against blobLen anyway so a
+         * provider inconsistency cannot cause OOB reads, and compute the size sum in size_t
+         * so no DWORD wrap is possible. */
         BCRYPT_DSA_KEY_BLOB_V2* h2 = (BCRYPT_DSA_KEY_BLOB_V2*)blobData;
+        size_t needed = (size_t)sizeof(BCRYPT_DSA_KEY_BLOB_V2)
+                        + (size_t)h2->cbSeedLength
+                        + (size_t)h2->cbGroupSize
+                        + 3 * (size_t)h2->cbKey;
+        if((h2->cbKey > XMLSEC_MSCNG_DSA_MAX_CBKEY_SIZE) ||
+           (h2->cbSeedLength > blobLen) || (h2->cbGroupSize > blobLen) ||
+           (needed > blobLen)) {
+            xmlSecOtherError3(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "DSA V2 blob size mismatch: blobLen=%lu; keyLen=%lu", blobLen, h2->cbKey);
+            goto done;
+        }
         BYTE* d = blobData + sizeof(BCRYPT_DSA_KEY_BLOB_V2);
         d    += h2->cbSeedLength;               /* skip seed placeholder */
         qBE = d;  qSize = h2->cbGroupSize; d += qSize;
@@ -310,8 +363,8 @@ xmlSecMSCngDsaBuildSubjectPublicKeyInfoDer(BCRYPT_KEY_HANDLE hKey, LPVOID* ppDer
     }
 #endif /* XMLSEC_MSCNG_HAVE_DSA_V2 */
     else {
-        xmlSecNotImplementedError2("Unexpected DSA blob magic: 0x%08lX",
-            (unsigned long)hdr->dwMagic);
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "Unexpected DSA blob magic: 0x%08lX", (unsigned long)hdr->dwMagic);
         goto done;
     }
 
@@ -384,13 +437,12 @@ xmlSecMSCngIsDsaBcryptKey(BCRYPT_KEY_HANDLE hKey) {
 
     xmlSecAssert2(hKey != 0, -1);
 
-    ntstatus = BCryptGetProperty(hKey, BCRYPT_ALGORITHM_NAME, (PUCHAR)algName, sizeof(algName) - sizeof(WCHAR), &algNameLen, 0);
+    ntstatus = BCryptGetProperty(hKey, BCRYPT_ALGORITHM_NAME, (PUCHAR)algName, sizeof(algName), &algNameLen, 0);
     if(ntstatus != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptGetProperty", NULL, ntstatus);
         return(-1);
-
     }
-    return ((wcsncmp(algName, BCRYPT_DSA_ALGORITHM, wcslen(BCRYPT_DSA_ALGORITHM)) == 0) ? 1 : 0);
+    return (((wcslen(algName) == wcslen(BCRYPT_DSA_ALGORITHM)) && (wcsncmp(algName, BCRYPT_DSA_ALGORITHM, wcslen(BCRYPT_DSA_ALGORITHM)) == 0)) ? 1 : 0);
 }
 
 xmlSecKeyDataPtr
@@ -400,6 +452,7 @@ xmlSecMSCngKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     xmlSecBuffer blob;
     int blobInitialized = 0;
     xmlSecByte* blobData;
+    const xmlSecByte* pData, *qData, *gData, *yData;
     xmlSecSize pSize, qSize, gSize, ySize, qBlobSize;
     xmlSecSize offset, blobSize;
     DWORD dwBlobSize;
@@ -416,7 +469,7 @@ xmlSecMSCngKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     xmlSecAssert2(xmlSecBufferGetData(&(dsaValue->g)) != NULL, NULL);
     xmlSecAssert2(xmlSecBufferGetData(&(dsaValue->y)) != NULL, NULL);
 
-    /* dont reverse blobs as both the XML and CNG works with big-endian */
+    /* don't reverse blobs as both the XML and CNG work with big-endian */
     pSize = xmlSecBufferGetSize(&(dsaValue->p));
     qSize = xmlSecBufferGetSize(&(dsaValue->q));
     gSize = xmlSecBufferGetSize(&(dsaValue->g));
@@ -426,9 +479,16 @@ xmlSecMSCngKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     xmlSecAssert2(gSize > 0, NULL);
     xmlSecAssert2(ySize > 0, NULL);
 
+    /* The XML values may be non-minimal big-endian encodings; strip leading
+     * zero bytes so the sizes reflect the actual values. */
+    pData = xmlSecMSCngDsaStripLeadingZeros(xmlSecBufferGetData(&(dsaValue->p)), pSize, &pSize);
+    qData = xmlSecMSCngDsaStripLeadingZeros(xmlSecBufferGetData(&(dsaValue->q)), qSize, &qSize);
+    gData = xmlSecMSCngDsaStripLeadingZeros(xmlSecBufferGetData(&(dsaValue->g)), gSize, &gSize);
+    yData = xmlSecMSCngDsaStripLeadingZeros(xmlSecBufferGetData(&(dsaValue->y)), ySize, &ySize);
+
     /* turn the read data into a public key blob.
-     * We support both V1 (BCRYPT_DSA_KEY_BLOB, q up to 20 bytes, keys up to 1024-bit)
-     * and V2 (BCRYPT_DSA_KEY_BLOB_V2, q up to 32 bytes, keys up to 3072-bit).
+      * We support both V1 (BCRYPT_DSA_KEY_BLOB, q up to 20 bytes, keys up to 1024-bit)
+      * and V2 (BCRYPT_DSA_KEY_BLOB_V2, q up to 32 bytes, keys up to 4096-bit).
      * Both use BCRYPT_DSA_ALGORITHM and BCRYPT_DSA_PUBLIC_BLOB; the magic field
      * distinguishes them.
      */
@@ -436,24 +496,39 @@ xmlSecMSCngKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
         xmlSecInvalidSizeMoreThanError("DSA Q size", (xmlSecSize)qSize, (xmlSecSize)XMLSEC_MSCNG_DSA_V2_Q_SIZE, NULL);
         goto done;
     }
+    /* CNG DSA blobs only support 160-bit (20-byte, SHA1) and 256-bit (32-byte,
+     * SHA256) group sizes; anything in between would produce an invalid blob. */
+    if((qSize > XMLSEC_MSCNG_DSA_MAX_Q_SIZE) && (qSize < XMLSEC_MSCNG_DSA_V2_Q_SIZE)) {
+        xmlSecInvalidSizeDataError("DSA Q size", (xmlSecSize)qSize, "20 or 32 bytes", NULL);
+        goto done;
+    }
+    if(pSize > XMLSEC_MSCNG_DSA_MAX_P_SIZE) {
+        xmlSecInvalidSizeMoreThanError("DSA P size", (xmlSecSize)pSize, (xmlSecSize)XMLSEC_MSCNG_DSA_MAX_P_SIZE, NULL);
+        goto done;
+    }
+    xmlSecAssert2(qSize <= pSize, NULL);
     xmlSecAssert2(gSize <= pSize, NULL);
     xmlSecAssert2(ySize <= pSize, NULL);
 
     qBlobSize = (qSize <= XMLSEC_MSCNG_DSA_MAX_Q_SIZE) ? XMLSEC_MSCNG_DSA_MAX_Q_SIZE : qSize;
+    if((pSize <= XMLSEC_MSCNG_DSA_V1_MAX_P_SIZE) && (qBlobSize != XMLSEC_MSCNG_DSA_MAX_Q_SIZE)) {
+        xmlSecInvalidDataError("DSA key with p <= 1024 bits and q > 20 bytes is not supported", NULL);
+        goto done;
+    }
 
-    if(qBlobSize == XMLSEC_MSCNG_DSA_MAX_Q_SIZE) {
+    if((pSize <= XMLSEC_MSCNG_DSA_V1_MAX_P_SIZE) && (qBlobSize == XMLSEC_MSCNG_DSA_MAX_Q_SIZE)) {
         /* V1: BCRYPT_DSA_KEY_BLOB for keys up to 1024-bit (q up to 20 bytes),
          * layout: header + p[cbKey] + g[cbKey] + y[cbKey] */
         offset = sizeof(BCRYPT_DSA_KEY_BLOB);
         blobSize = offset + pSize * 3;
     } else {
 #if XMLSEC_MSCNG_HAVE_DSA_V2
-        /* V2: BCRYPT_DSA_KEY_BLOB_V2 for larger keys (2048/3072-bit),
+        /* V2: BCRYPT_DSA_KEY_BLOB_V2 for larger keys (up to 4096-bit),
          * layout: header + seed[cbSeedLength] + q[cbGroupSize] + p[cbKey] + g[cbKey] + y[cbKey] */
         offset = sizeof(BCRYPT_DSA_KEY_BLOB_V2);
         blobSize = offset + qBlobSize + qBlobSize + pSize * 3; /* seed + q + p + g + y */
 #else /* XMLSEC_MSCNG_HAVE_DSA_V2 */
-        xmlSecNotImplementedError("DSA keys with q > 20 bytes require newer Windows SDK bcrypt definitions");
+        xmlSecNotImplementedError("DSA keys with p > 1024 bits require newer Windows SDK bcrypt definitions");
         goto done;
 #endif /* XMLSEC_MSCNG_HAVE_DSA_V2 */
     }
@@ -475,7 +550,7 @@ xmlSecMSCngKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     memset(xmlSecBufferGetData(&blob), 0, blobSize); /* ensure all gaps are zero-padded */
 
     blobData = xmlSecBufferGetData(&blob);
-    if(qBlobSize == XMLSEC_MSCNG_DSA_MAX_Q_SIZE) {
+    if((pSize <= XMLSEC_MSCNG_DSA_V1_MAX_P_SIZE) && (qBlobSize == XMLSEC_MSCNG_DSA_MAX_Q_SIZE)) {
         /* V1: BCRYPT_DSA_KEY_BLOB */
         dsakey = (BCRYPT_DSA_KEY_BLOB*)blobData;
         dsakey->dwMagic = BCRYPT_DSA_PUBLIC_MAGIC;
@@ -485,29 +560,30 @@ xmlSecMSCngKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
 
         /* q (in header, fixed 20 bytes) */
         xmlSecAssert2(sizeof(dsakey->q) == XMLSEC_MSCNG_DSA_MAX_Q_SIZE, NULL);
-        memcpy(dsakey->q + (XMLSEC_MSCNG_DSA_MAX_Q_SIZE - qSize), xmlSecBufferGetData(&(dsaValue->q)), qSize);
+        memcpy(dsakey->q + (XMLSEC_MSCNG_DSA_MAX_Q_SIZE - qSize), qData, qSize);
 
         /*  p  */
-        memcpy(blobData + offset, xmlSecBufferGetData(&(dsaValue->p)), pSize);
+        memcpy(blobData + offset, pData, pSize);
         offset += pSize;
 
         /*  g  */
-        memcpy(blobData + offset, xmlSecBufferGetData(&(dsaValue->g)), gSize);
+        memcpy(blobData + offset + (pSize - gSize), gData, gSize);
         offset += pSize; /* gSize <= pSize */
 
         /*  y  */
-        memcpy(blobData + offset, xmlSecBufferGetData(&(dsaValue->y)), ySize);
+        memcpy(blobData + offset + (pSize - ySize), yData, ySize);
         offset += pSize; /* ySize <= pSize */
     } else {
 #if XMLSEC_MSCNG_HAVE_DSA_V2
-        /* V2: BCRYPT_DSA_KEY_BLOB_V2 for 2048/3072-bit keys */
+        /* V2: BCRYPT_DSA_KEY_BLOB_V2 for keys > 1024-bit (up to 4096-bit) */
         DWORD dwQLen;
         BCRYPT_DSA_KEY_BLOB_V2* dsakey2;
 
         dsakey2 = (BCRYPT_DSA_KEY_BLOB_V2*)blobData;
         dsakey2->dwMagic = BCRYPT_DSA_PUBLIC_MAGIC_V2;
         XMLSEC_SAFE_CAST_SIZE_TO_UINT(pSize, dsakey2->cbKey, goto done, NULL);
-        dsakey2->hashAlgorithm = DSA_HASH_ALGORITHM_SHA256;
+        /* XML Digital Signature (https://www.w3.org/TR/xmldsig-core1/#sec-DSA) doesn't support DSAwithSHA224 */
+        dsakey2->hashAlgorithm = (qBlobSize == XMLSEC_MSCNG_DSA_V2_Q_SIZE) ? DSA_HASH_ALGORITHM_SHA256 : DSA_HASH_ALGORITHM_SHA1;
         dsakey2->standardVersion = DSA_FIPS186_3;
         XMLSEC_SAFE_CAST_SIZE_TO_UINT(qBlobSize, dwQLen, goto done, NULL);
         dsakey2->cbSeedLength = dwQLen;
@@ -518,24 +594,24 @@ xmlSecMSCngKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
         memset(blobData + offset, 0xFF, qBlobSize);
         offset += qBlobSize;
 
-        /*  q (fixed 32-byte field, right-aligned)  */
-        memcpy(blobData + offset + (qBlobSize - qSize), xmlSecBufferGetData(&(dsaValue->q)), qSize);
+        /*  q (qBlobSize-byte field, right-aligned)  */
+        memcpy(blobData + offset + (qBlobSize - qSize), qData, qSize);
         offset += qBlobSize;
 
         /*  p  */
-        memcpy(blobData + offset, xmlSecBufferGetData(&(dsaValue->p)), pSize);
+        memcpy(blobData + offset, pData, pSize);
         offset += pSize;
 
         /*  g  */
-        memcpy(blobData + offset, xmlSecBufferGetData(&(dsaValue->g)), gSize);
+        memcpy(blobData + offset + (pSize - gSize), gData, gSize);
         offset += pSize; /* gSize <= pSize */
 
         /*  y  */
-        memcpy(blobData + offset, xmlSecBufferGetData(&(dsaValue->y)), ySize);
+        memcpy(blobData + offset + (pSize - ySize), yData, ySize);
         offset += pSize; /* ySize <= pSize */
 #else /* XMLSEC_MSCNG_HAVE_DSA_V2 */
-    xmlSecNotImplementedError("DSA keys with q > 20 bytes require newer Windows SDK bcrypt definitions");
-    goto done;
+        xmlSecNotImplementedError("DSA keys with p > 1024 bits require newer Windows SDK bcrypt definitions");
+        goto done;
 #endif /* XMLSEC_MSCNG_HAVE_DSA_V2 */
     }
 
@@ -598,20 +674,22 @@ done:
 }
 
 int
-xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey,  xmlSecKeyValueDsaPtr dsaValue) {
+xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey, xmlSecKeyValueDsaPtr dsaValue) {
     NTSTATUS status;
     xmlSecBuffer buf;
     int bufInitialized = 0;
     xmlSecByte* bufData;
     DWORD bufLen = 0;
     BCRYPT_DSA_KEY_BLOB* dsakey;
+    const xmlSecByte* stripped;
+    xmlSecSize strippedSize;
     int ret;
     int res = -1;
 
     xmlSecAssert2(pubkey != NULL, -1);
     xmlSecAssert2(dsaValue != NULL, -1);
 
-    /* turn ctx->pubkey into dsakey */
+    /* turn pubkey into dsakey */
     status = BCryptExportKey(pubkey,
         NULL,
         BCRYPT_DSA_PUBLIC_BLOB,
@@ -619,8 +697,13 @@ xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey,  xmlSecKeyValueDsaPtr
         0,
         &bufLen,
         0);
-    if ((status != STATUS_SUCCESS) || (bufLen <= 0)) {
+    if (status != STATUS_SUCCESS) {
         xmlSecMSCngNtError2("BCryptExportKey", NULL, status, "bufLen=%lu", bufLen);
+        goto done;
+    }
+    if (bufLen == 0) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_RESULT, NULL,
+            "DSA public key blob size is zero: bufLen=%lu", (unsigned long)bufLen);
         goto done;
     }
 
@@ -641,14 +724,19 @@ xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey,  xmlSecKeyValueDsaPtr
         bufLen,
         &bufLen,
         0);
-    if ((status != STATUS_SUCCESS) || (bufLen <= 0)) {
+    if (status != STATUS_SUCCESS) {
         xmlSecMSCngNtError2("BCryptExportKey", NULL, status, "bufLen=%lu", bufLen);
+        goto done;
+    }
+    if (bufLen == 0) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_RESULT, NULL,
+            "DSA public key blob size is zero: bufLen=%lu", (unsigned long)bufLen);
         goto done;
     }
 
     /* check minimum blob size and detect V1 vs V2 by magic */
     if (bufLen < sizeof(BCRYPT_DSA_KEY_BLOB)) {
-        xmlSecMSCngNtError2("BCRYPT_DSA_KEY_BLOB", NULL, STATUS_SUCCESS, "dwBlobLen=%lu", bufLen);
+        xmlSecInvalidSizeLessThanError("BCryptExportKey(V1) blob size", (xmlSecSize)bufLen, (xmlSecSize)sizeof(BCRYPT_DSA_KEY_BLOB), NULL);
         goto done;
     }
     dsakey = (BCRYPT_DSA_KEY_BLOB*)bufData;
@@ -656,13 +744,14 @@ xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey,  xmlSecKeyValueDsaPtr
     if(dsakey->dwMagic == BCRYPT_DSA_PUBLIC_MAGIC) {
         /* V1: BCRYPT_DSA_KEY_BLOB + p[cbKey] + g[cbKey] + y[cbKey], q in header */
         if((dsakey->cbKey > XMLSEC_MSCNG_DSA_MAX_CBKEY_SIZE) || (bufLen < (sizeof(BCRYPT_DSA_KEY_BLOB) + 3 * dsakey->cbKey))) {
-            xmlSecMSCngNtError3("BCryptExportKey(V1)", NULL, STATUS_SUCCESS, "dwBlobLen: %lu; keyLen: %lu", bufLen, dsakey->cbKey);
+            xmlSecOtherError3(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "DSA V1 blob size mismatch: bufLen=%lu; keyLen=%lu", bufLen, dsakey->cbKey);
             goto done;
         }
         bufData += sizeof(BCRYPT_DSA_KEY_BLOB);
 
         /* p */
-        ret = xmlSecBufferSetData(&(dsaValue->p), bufData, dsakey->cbKey);
+        stripped = xmlSecMSCngDsaStripLeadingZeros(bufData, dsakey->cbKey, &strippedSize);
+        ret = xmlSecBufferSetData(&(dsaValue->p), stripped, strippedSize);
         if (ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetData(p)", NULL, "keyLen=%lu", dsakey->cbKey);
             goto done;
@@ -670,26 +759,26 @@ xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey,  xmlSecKeyValueDsaPtr
         bufData += dsakey->cbKey;
 
         /* q (in header, fixed 20 bytes) */
-        xmlSecAssert2(sizeof(dsakey->q) <= XMLSEC_MSCNG_DSA_MAX_Q_SIZE, -1);
-        ret = xmlSecBufferSetData(&(dsaValue->q), (xmlSecByte*)dsakey->q, sizeof(dsakey->q));
+        xmlSecAssert2(sizeof(dsakey->q) == XMLSEC_MSCNG_DSA_MAX_Q_SIZE, -1);
+        stripped = xmlSecMSCngDsaStripLeadingZeros((const xmlSecByte*)dsakey->q, sizeof(dsakey->q), &strippedSize);
+        ret = xmlSecBufferSetData(&(dsaValue->q), stripped, strippedSize);
         if (ret < 0) {
-            xmlSecInternalError2("xmlSecBufferSetData(q)", NULL, "keyLen=%lu", dsakey->cbKey);
+            xmlSecInternalError2("xmlSecBufferSetData(q)", NULL, "qLen=%lu", (unsigned long)sizeof(dsakey->q));
             goto done;
         }
 
         /* g */
-        ret = xmlSecBufferSetData(&(dsaValue->g), bufData, dsakey->cbKey);
+        stripped = xmlSecMSCngDsaStripLeadingZeros(bufData, dsakey->cbKey, &strippedSize);
+        ret = xmlSecBufferSetData(&(dsaValue->g), stripped, strippedSize);
         if (ret < 0) {
-            xmlSecInternalError2("xmlSecBufferSetData(g)", NULL,"keyLen=%lu", dsakey->cbKey);
+            xmlSecInternalError2("xmlSecBufferSetData(g)", NULL, "keyLen=%lu", dsakey->cbKey);
             goto done;
         }
         bufData += dsakey->cbKey;
 
-        /* X is REQUIRED for private key but MSCng does not support it,
-         * so we just ignore it */
-
         /* y */
-        ret = xmlSecBufferSetData(&(dsaValue->y), bufData, dsakey->cbKey);
+        stripped = xmlSecMSCngDsaStripLeadingZeros(bufData, dsakey->cbKey, &strippedSize);
+        ret = xmlSecBufferSetData(&(dsaValue->y), stripped, strippedSize);
         if (ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetData(y)", NULL, "keyLen=%lu", dsakey->cbKey);
             goto done;
@@ -697,22 +786,31 @@ xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey,  xmlSecKeyValueDsaPtr
     }
 #if XMLSEC_MSCNG_HAVE_DSA_V2
     else if(dsakey->dwMagic == BCRYPT_DSA_PUBLIC_MAGIC_V2) {
-        /* V2: BCRYPT_DSA_KEY_BLOB_V2 + seed[cbSeedLength] + q[cbGroupSize] + p[cbKey] + g[cbKey] + y[cbKey] */
+        /* V2: BCRYPT_DSA_KEY_BLOB_V2 + seed[cbSeedLength] + q[cbGroupSize] + p[cbKey] + g[cbKey] + y[cbKey].
+         * The blob was produced by BCryptExportKey above (size query followed by an export
+         * into a buffer of exactly the reported size), so the header fields are consistent
+         * with bufLen; independently bound every header field against bufLen anyway so a
+         * provider inconsistency cannot cause OOB reads, and compute the size sum in size_t
+         * so no DWORD wrap is possible. */
         BCRYPT_DSA_KEY_BLOB_V2* dsakey2v;
         xmlSecByte* v2Data;
-        if (bufLen < sizeof(BCRYPT_DSA_KEY_BLOB_V2)) {
-            xmlSecMSCngNtError2("BCRYPT_DSA_KEY_BLOB_V2", NULL, STATUS_SUCCESS, "dwBlobLen=%lu", bufLen);
-            goto done;
-        }
+        size_t v2Needed;
         dsakey2v = (BCRYPT_DSA_KEY_BLOB_V2*)bufData;
-        if (bufLen < (sizeof(BCRYPT_DSA_KEY_BLOB_V2) + dsakey2v->cbSeedLength + dsakey2v->cbGroupSize + 3 * dsakey2v->cbKey)) {
-            xmlSecMSCngNtError3("BCryptExportKey(V2)", NULL, STATUS_SUCCESS, "dwBlobLen: %lu; keyLen: %lu", bufLen, dsakey2v->cbKey);
+        v2Needed = (size_t)sizeof(BCRYPT_DSA_KEY_BLOB_V2)
+                   + (size_t)dsakey2v->cbSeedLength
+                   + (size_t)dsakey2v->cbGroupSize
+                   + 3 * (size_t)dsakey2v->cbKey;
+        if((dsakey2v->cbKey > XMLSEC_MSCNG_DSA_MAX_CBKEY_SIZE) ||
+           (dsakey2v->cbSeedLength > bufLen) || (dsakey2v->cbGroupSize > bufLen) ||
+           (v2Needed > bufLen)) {
+            xmlSecOtherError3(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "DSA V2 blob size mismatch: bufLen=%lu; keyLen=%lu", bufLen, dsakey2v->cbKey);
             goto done;
         }
         v2Data = bufData + sizeof(BCRYPT_DSA_KEY_BLOB_V2);
 
         /* q (after seed) */
-        ret = xmlSecBufferSetData(&(dsaValue->q), v2Data + dsakey2v->cbSeedLength, dsakey2v->cbGroupSize);
+        stripped = xmlSecMSCngDsaStripLeadingZeros(v2Data + dsakey2v->cbSeedLength, dsakey2v->cbGroupSize, &strippedSize);
+        ret = xmlSecBufferSetData(&(dsaValue->q), stripped, strippedSize);
         if (ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetData(q)", NULL, "qLen=%lu", dsakey2v->cbGroupSize);
             goto done;
@@ -720,7 +818,8 @@ xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey,  xmlSecKeyValueDsaPtr
         v2Data += dsakey2v->cbSeedLength + dsakey2v->cbGroupSize;
 
         /* p */
-        ret = xmlSecBufferSetData(&(dsaValue->p), v2Data, dsakey2v->cbKey);
+        stripped = xmlSecMSCngDsaStripLeadingZeros(v2Data, dsakey2v->cbKey, &strippedSize);
+        ret = xmlSecBufferSetData(&(dsaValue->p), stripped, strippedSize);
         if (ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetData(p)", NULL, "keyLen=%lu", dsakey2v->cbKey);
             goto done;
@@ -728,18 +827,17 @@ xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey,  xmlSecKeyValueDsaPtr
         v2Data += dsakey2v->cbKey;
 
         /* g */
-        ret = xmlSecBufferSetData(&(dsaValue->g), v2Data, dsakey2v->cbKey);
+        stripped = xmlSecMSCngDsaStripLeadingZeros(v2Data, dsakey2v->cbKey, &strippedSize);
+        ret = xmlSecBufferSetData(&(dsaValue->g), stripped, strippedSize);
         if (ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetData(g)", NULL, "keyLen=%lu", dsakey2v->cbKey);
             goto done;
         }
         v2Data += dsakey2v->cbKey;
 
-        /* X is REQUIRED for private key but MSCng does not support it,
-         * so we just ignore it */
-
         /* y */
-        ret = xmlSecBufferSetData(&(dsaValue->y), v2Data, dsakey2v->cbKey);
+        stripped = xmlSecMSCngDsaStripLeadingZeros(v2Data, dsakey2v->cbKey, &strippedSize);
+        ret = xmlSecBufferSetData(&(dsaValue->y), stripped, strippedSize);
         if (ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetData(y)", NULL, "keyLen=%lu", dsakey2v->cbKey);
             goto done;
@@ -747,11 +845,12 @@ xmlSecMSCngKeyDataDsaPubkeyWrite(BCRYPT_KEY_HANDLE pubkey,  xmlSecKeyValueDsaPtr
     }
 #endif /* XMLSEC_MSCNG_HAVE_DSA_V2 */
     else {
-        xmlSecNotImplementedError2("Unexpected DSA blob magic: 0x%08lX", (unsigned long)dsakey->dwMagic);
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL,
+            "Unexpected DSA blob magic: 0x%08lX", (unsigned long)dsakey->dwMagic);
         goto done;
     }
 
-    /* dont reverse blobs as both the XML and CNG works with big-endian */
+    /* don't reverse blobs as both the XML and CNG work with big-endian */
 
     /* success */
     res = 0;
@@ -762,5 +861,10 @@ done:
     }
     return(res);
 }
+
+#else /* XMLSEC_NO_DSA */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_DSA */
