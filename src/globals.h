@@ -1,16 +1,16 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Internal header only used during the compilation,
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief Internal header defining the compile-time marker macros IN_XMLSEC and XMLSEC_PRIVATE and including the error-reporting helper macros.
  */
 
-#ifndef __XMLSEC_GLOBALS_H__
-#define __XMLSEC_GLOBALS_H__
+#ifndef XMLSEC_CORE_GLOBALS_H
+#define XMLSEC_CORE_GLOBALS_H
 
 /**
  * Use autoconf defines if present.
@@ -19,10 +19,15 @@
 #include "config.h"
 #endif /* HAVE_CONFIG_H */
 
+#ifndef IN_XMLSEC
 #define IN_XMLSEC
+#endif /* IN_XMLSEC */
+
+#ifndef XMLSEC_PRIVATE
 #define XMLSEC_PRIVATE
+#endif /* XMLSEC_PRIVATE */
 
 /* Include common error helper macros. */
 #include "errors_helpers.h"
 
-#endif /* __XMLSEC_GLOBALS_H__ */
+#endif /* XMLSEC_CORE_GLOBALS_H */

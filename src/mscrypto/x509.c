@@ -1,20 +1,15 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:x509
- * @Short_description: X509 certificates implementation for Microsoft Crypto API.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_mscrypto_x509
+ * @brief X509 certificates implementation for Microsoft Crypto API.
  */
-
 #include "globals.h"
 
 #ifndef XMLSEC_NO_X509
@@ -26,9 +21,6 @@
 #include <errno.h>
 #include <time.h>
 
-#include <windows.h>
-#include <wincrypt.h>
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/base64.h>
 #include <xmlsec/keys.h>
@@ -37,6 +29,7 @@
 #include <xmlsec/x509.h>
 #include <xmlsec/bn.h>
 #include <xmlsec/errors.h>
+#include <xmlsec/private.h>
 #include <xmlsec/xmltree.h>
 
 #include <xmlsec/mscrypto/crypto.h>
@@ -45,20 +38,20 @@
 #include "private.h"
 
 #include "../cast_helpers.h"
-#include "../keysdata_helpers.h"
+#include "../x509_helpers.h"
 
-/*************************************************************************
+/******************************************************************************
  *
  * X509 utility functions
  *
- ************************************************************************/
+  *****************************************************************************/
 static int              xmlSecMSCryptoKeyDataX509VerifyAndExtractKey(xmlSecKeyDataPtr data,
                                                                 xmlSecKeyPtr key,
                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
 
 static PCCERT_CONTEXT   xmlSecMSCryptoX509CertDerRead           (const xmlSecByte* buf,
                                                                  xmlSecSize size);
-static PCCRL_CONTEXT    xmlSecMSCryptoX509CrlDerRead            (xmlSecByte* buf,
+static PCCRL_CONTEXT    xmlSecMSCryptoX509CrlDerRead            (const xmlSecByte* buf,
                                                                  xmlSecSize size);
 static xmlChar*         xmlSecMSCryptoX509NameWrite(PCERT_NAME_BLOB nm);
 static xmlChar*         xmlSecMSCryptoASN1IntegerWrite          (PCRYPT_INTEGER_BLOB num);
@@ -72,27 +65,24 @@ static int              xmlSecMSCryptoX509CertGetTime           (FILETIME t,
                                                                  time_t* res);
 
 
-/*************************************************************************
+/******************************************************************************
  *
  * Internal MSCrypto X509 data CTX
  *
- ************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecMSCryptoX509DataCtx       xmlSecMSCryptoX509DataCtx,
                                                 *xmlSecMSCryptoX509DataCtxPtr;
 
 struct _xmlSecMSCryptoX509DataCtx {
     PCCERT_CONTEXT  keyCert;
-
     HCERTSTORE hMemStore;
-    unsigned int numCerts;
-    unsigned int numCrls;
 };
 
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:X509Data> processing (http://www.w3.org/TR/xmldsig-core/#sec-X509Data)
+ * &lt;dsig:X509Data/&gt; processing (http://www.w3.org/TR/xmldsig-core/#sec-X509Data)
  *
- *************************************************************************/
+  *****************************************************************************/
 XMLSEC_KEY_DATA_DECLARE(MSCryptoX509Data, xmlSecMSCryptoX509DataCtx)
 #define xmlSecMSCryptoX509DataSize XMLSEC_KEY_DATA_SIZE(MSCryptoX509Data)
 
@@ -108,27 +98,18 @@ static int              xmlSecMSCryptoKeyDataX509XmlWrite       (xmlSecKeyDataId
                                                                  xmlSecKeyPtr key,
                                                                  xmlNodePtr node,
                                                                  xmlSecKeyInfoCtxPtr keyInfoCtx);
-static xmlSecKeyDataType xmlSecMSCryptoKeyDataX509GetType       (xmlSecKeyDataPtr data);
-static const xmlChar* xmlSecMSCryptoKeyDataX509GetIdentifier    (xmlSecKeyDataPtr data);
 
 static void             xmlSecMSCryptoKeyDataX509DebugDump      (xmlSecKeyDataPtr data,
                                                                  FILE* output);
 static void             xmlSecMSCryptoKeyDataX509DebugXmlDump   (xmlSecKeyDataPtr data,
                                                                  FILE* output);
 
-typedef struct _xmlSecMSCryptoKeyDataX509Context {
-    xmlSecSize crtPos;
-    xmlSecSize crtSize;
-    xmlSecSize crlPos;
-    xmlSecSize crlSize;
-} xmlSecMSCryptoKeyDataX509Context;
-
 static int              xmlSecMSCryptoKeyDataX509Read          (xmlSecKeyDataPtr data,
-                                                                xmlSecKeyValueX509Ptr x509Value,
+                                                                xmlSecKeyX509DataValuePtr x509Value,
                                                                 xmlSecKeysMngrPtr keysMngr,
                                                                 unsigned int flags);
 static int              xmlSecMSCryptoKeyDataX509Write         (xmlSecKeyDataPtr data,
-                                                                xmlSecKeyValueX509Ptr x509Value,
+                                                                xmlSecKeyX509DataValuePtr x509Value,
                                                                 int content,
                                                                 void* context);
 
@@ -138,22 +119,22 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataX509Klass = {
 
     /* data */
     xmlSecNameX509Data,
-    xmlSecKeyDataUsageKeyInfoNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyInfoNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
                                                 /* xmlSecKeyDataUsage usage; */
     xmlSecHrefX509Data,                         /* const xmlChar* href; */
     xmlSecNodeX509Data,                         /* const xmlChar* dataNodeName; */
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecMSCryptoKeyDataX509Initialize,        /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecMSCryptoKeyDataX509Initialize,        /* xmlSecKeyDataInitMethod initialize; */
     xmlSecMSCryptoKeyDataX509Duplicate,         /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecMSCryptoKeyDataX509Finalize,          /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
 
     /* get info */
-    xmlSecMSCryptoKeyDataX509GetType,           /* xmlSecKeyDataGetTypeMethod getType; */
+    NULL,                                       /* xmlSecKeyDataGetTypeMethod getType; */
     NULL,                                       /* xmlSecKeyDataGetSizeMethod getSize; */
-    xmlSecMSCryptoKeyDataX509GetIdentifier,     /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     xmlSecMSCryptoKeyDataX509XmlRead,           /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -171,11 +152,9 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataX509Klass = {
 };
 
 /**
- * xmlSecMSCryptoKeyDataX509GetKlass:
- *
- * The MSCrypto X509 key data klass (http://www.w3.org/TR/xmldsig-core/#sec-X509Data).
- *
- * Returns: the X509 data klass.
+ * @brief The MSCrypto X509 key data klass.
+ * @details The MSCrypto X509 key data klass (http://www.w3.org/TR/xmldsig-core/#sec-X509Data).
+ * @return the X509 data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCryptoKeyDataX509GetKlass(void) {
@@ -183,13 +162,13 @@ xmlSecMSCryptoKeyDataX509GetKlass(void) {
 }
 
 /**
- * xmlSecMSCryptoKeyDataX509GetKeyCert:
- * @data:               the pointer to X509 key data.
+ * @brief Gets the certificate from which the key was extracted.
+ * @param data the pointer to X509 key data.
  *
- * Gets the certificate from which the key was extracted.
  *
- * Returns: the key's certificate or NULL if key data was not used for key
- * extraction or an error occurs.
+ * @return the key's certificate or NULL if key data was not used for key
+ * extraction or an error occurs. : the returned PCCERT_CONTEXT is owned by
+ * the key data and must NOT be CertFreeCertificateContext()-ed by the caller.
  */
 PCCERT_CONTEXT
 xmlSecMSCryptoKeyDataX509GetKeyCert(xmlSecKeyDataPtr data) {
@@ -204,13 +183,10 @@ xmlSecMSCryptoKeyDataX509GetKeyCert(xmlSecKeyDataPtr data) {
 }
 
 /**
- * xmlSecMSCryptoKeyDataX509AdoptKeyCert:
- * @data:               the pointer to X509 key data.
- * @cert:               the pointer to MSCRYPTO X509 certificate.
- *
- * Sets the key's certificate in @data.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Sets the key's certificate in @p data.
+ * @param data the pointer to X509 key data.
+ * @param cert the pointer to MSCRYPTO X509 certificate.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecMSCryptoKeyDataX509AdoptKeyCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT cert) {
@@ -221,24 +197,25 @@ xmlSecMSCryptoKeyDataX509AdoptKeyCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT cert
 
     ctx = xmlSecMSCryptoX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->keyCert == NULL, -1);
 
-    if(ctx->keyCert != NULL) {
-        CertFreeCertificateContext(ctx->keyCert);
-        ctx->keyCert = 0;
+    /* CertAddCertificateContextToStore creates a new copy of the certificate context
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certaddcertificatecontexttostore */
+    if (!CertAddCertificateContextToStore(ctx->hMemStore, cert, CERT_STORE_ADD_USE_EXISTING,  NULL)) {
+        xmlSecMSCryptoError("CertAddCertificateContextToStore", NULL);
+        return(-1);
     }
-    ctx->keyCert = cert;
 
+    /* cert is now owned by data */
+    ctx->keyCert = cert;
     return(0);
 }
 
 /**
- * xmlSecMSCryptoKeyDataX509AdoptCert:
- * @data:               the pointer to X509 key data.
- * @cert:               the pointer to MSCRYPTO X509 certificate.
- *
- * Adds certificate to the X509 key data.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Adds certificate to the X509 key data.
+ * @param data the pointer to X509 key data.
+ * @param cert the pointer to MSCRYPTO X509 certificate.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecMSCryptoKeyDataX509AdoptCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT cert) {
@@ -251,26 +228,35 @@ xmlSecMSCryptoKeyDataX509AdoptCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT cert) {
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->hMemStore != 0, -1);
 
-    if (!CertAddCertificateContextToStore(ctx->hMemStore, cert, CERT_STORE_ADD_ALWAYS, NULL)) {
-        xmlSecMSCryptoError("CertAddCertificateContextToStore",
-                            xmlSecKeyDataGetName(data));
+
+    /* pkcs12 files sometimes have key cert twice: as the key cert and as the cert in the chain */
+    if ((ctx->keyCert != NULL) && (cert->pCertInfo != NULL) && (ctx->keyCert->pCertInfo != NULL) &&
+        (CertCompareCertificate(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, cert->pCertInfo, ctx->keyCert->pCertInfo) == TRUE)) {
+        /* the pointer-equal cert is already owned by ctx->keyCert caller expects data to own the cert on success. */
+        CertFreeCertificateContext(cert);
+        return(0);
+    }
+
+    /* CertAddCertificateContextToStore creates a new copy of the certificate context
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certaddcertificatecontexttostore */
+    if (!CertAddCertificateContextToStore(ctx->hMemStore, cert, CERT_STORE_ADD_USE_EXISTING, NULL)) {
+        xmlSecMSCryptoError("CertAddCertificateContextToStore", xmlSecKeyDataGetName(data));
         return(-1);
     }
-    CertFreeCertificateContext(cert);
-    ctx->numCerts++;
 
+    /* caller expects data to own the cert on success. */
+    CertFreeCertificateContext(cert);
     return(0);
 }
 
 /**
- * xmlSecMSCryptoKeyDataX509GetCert:
- * @data:               the pointer to X509 key data.
- * @pos:                the desired certificate position.
+ * @brief Deprecated. Gets a certificate from X509 key data.
+ * @param data the pointer to X509 key data.
+ * @param pos the desired certificate position.
  *
- * Gets a certificate from X509 key data.
  *
- * Returns: the pointer to certificate or NULL if @pos is larger than the
- * number of certificates in @data or an error occurs.
+ * @return the pointer to certificate or NULL if @p pos is larger than the
+ * number of certificates in @p data or an error occurs.
  */
 PCCERT_CONTEXT
 xmlSecMSCryptoKeyDataX509GetCert(xmlSecKeyDataPtr data, xmlSecSize pos) {
@@ -282,45 +268,51 @@ xmlSecMSCryptoKeyDataX509GetCert(xmlSecKeyDataPtr data, xmlSecSize pos) {
     ctx = xmlSecMSCryptoX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, NULL);
     xmlSecAssert2(ctx->hMemStore != 0, NULL);
-    xmlSecAssert2(ctx->numCerts > pos, NULL);
 
+    /* CertEnumCertificatesInStore automatically frees the previous certificate context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore) */
     pCert = CertEnumCertificatesInStore(ctx->hMemStore, pCert);
     while ((pCert != NULL) && (pos > 0)) {
-      pCert = CertEnumCertificatesInStore(ctx->hMemStore, pCert);
-      pos--;
+        pCert = CertEnumCertificatesInStore(ctx->hMemStore, pCert);
+        pos--;
     }
 
     return(pCert);
 }
 
 /**
- * xmlSecMSCryptoKeyDataX509GetCertsSize:
- * @data:               the pointer to X509 key data.
- *
- * Gets the number of certificates in @data.
- *
- * Returns: te number of certificates in @data.
+ * @brief Deprecated. Gets the number of certificates in @p data.
+ * @param data the pointer to X509 key data.
+ * @return the number of certificates in @p data.
  */
 xmlSecSize
 xmlSecMSCryptoKeyDataX509GetCertsSize(xmlSecKeyDataPtr data) {
     xmlSecMSCryptoX509DataCtxPtr ctx;
+    PCCERT_CONTEXT pCert = NULL;
+    xmlSecSize size = 0;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataX509Id), 0);
 
     ctx = xmlSecMSCryptoX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, 0);
+    xmlSecAssert2(ctx->hMemStore != 0, 0);
+ 
+    /* CertEnumCertificatesInStore automatically frees the previous certificate context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore) */
+    pCert = CertEnumCertificatesInStore(ctx->hMemStore, pCert);
+    while ((pCert != NULL)) {
+        size++;
+        pCert = CertEnumCertificatesInStore(ctx->hMemStore, pCert);
+    }
 
-    return(ctx->numCerts);
+    return(size);
 }
 
 /**
- * xmlSecMSCryptoKeyDataX509AdoptCrl:
- * @data:               the pointer to X509 key data.
- * @crl:                the pointer to MSCrypto X509 CRL.
- *
- * Adds CRL to the X509 key data.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Adds CRL to the X509 key data.
+ * @param data the pointer to X509 key data.
+ * @param crl the pointer to MSCrypto X509 CRL.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecMSCryptoKeyDataX509AdoptCrl(xmlSecKeyDataPtr data, PCCRL_CONTEXT crl) {
@@ -333,25 +325,26 @@ xmlSecMSCryptoKeyDataX509AdoptCrl(xmlSecKeyDataPtr data, PCCRL_CONTEXT crl) {
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->hMemStore != 0, -1);
 
-    if (!CertAddCRLContextToStore(ctx->hMemStore, crl, CERT_STORE_ADD_ALWAYS, NULL)) {
-        xmlSecMSCryptoError("CertAddCRLContextToStore",
-                            xmlSecKeyDataGetName(data));
+    /* CertAddCRLContextToStore creates a new copy of the certificate context
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certaddcrlcontexttostore */     
+    if (!CertAddCRLContextToStore(ctx->hMemStore, crl, CERT_STORE_ADD_USE_EXISTING, NULL)) {
+        xmlSecMSCryptoError("CertAddCRLContextToStore", xmlSecKeyDataGetName(data));
         return(-1);
     }
-    ctx->numCrls++;
 
+    /* caller expects data to own the crl on success. */
+    CertFreeCRLContext(crl);
     return(0);
 }
 
 /**
- * xmlSecMSCryptoKeyDataX509GetCrl:
- * @data:               the pointer to X509 key data.
- * @pos:                the desired CRL position.
+ * @brief Deprecated. Gets a CRL from X509 key data.
+ * @param data the pointer to X509 key data.
+ * @param pos the desired CRL position.
  *
- * Gets a CRL from X509 key data.
  *
- * Returns: the pointer to CRL or NULL if @pos is larger than the
- * number of CRLs in @data or an error occurs.
+ * @return the pointer to CRL or NULL if @p pos is larger than the
+ * number of CRLs in @p data or an error occurs.
  */
 PCCRL_CONTEXT
 xmlSecMSCryptoKeyDataX509GetCrl(xmlSecKeyDataPtr data, xmlSecSize pos) {
@@ -362,35 +355,38 @@ xmlSecMSCryptoKeyDataX509GetCrl(xmlSecKeyDataPtr data, xmlSecSize pos) {
     ctx = xmlSecMSCryptoX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, NULL);
     xmlSecAssert2(ctx->hMemStore != 0, NULL);
-    xmlSecAssert2(ctx->numCrls > pos, NULL);
 
+    /* CertEnumCRLsInStore automatically frees the previous CRL context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcrlsinstore) */
     pCRL = CertEnumCRLsInStore(ctx->hMemStore, pCRL);
     while ((pCRL != NULL) && (pos > 0)) {
-      pCRL = CertEnumCRLsInStore(ctx->hMemStore, pCRL);
-      pos--;
+        pCRL = CertEnumCRLsInStore(ctx->hMemStore, pCRL);
+        pos--;
     }
-
     return(pCRL);
 }
 
 /**
- * xmlSecMSCryptoKeyDataX509GetCrlsSize:
- * @data:               the pointer to X509 key data.
- *
- * Gets the number of CRLs in @data.
- *
- * Returns: te number of CRLs in @data.
+ * @brief Deprecated. Gets the number of CRLs in @p data.
+ * @param data the pointer to X509 key data.
+ * @return the number of CRLs in @p data.
  */
 xmlSecSize
 xmlSecMSCryptoKeyDataX509GetCrlsSize(xmlSecKeyDataPtr data) {
     xmlSecMSCryptoX509DataCtxPtr ctx;
-
+    PCCRL_CONTEXT pCRL = NULL;
+    xmlSecSize size = 0;
+    
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataX509Id), 0);
 
     ctx = xmlSecMSCryptoX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, 0);
-
-    return(ctx->numCrls);
+    xmlSecAssert2(ctx->hMemStore != 0, 0);
+    
+    while ((pCRL = CertEnumCRLsInStore(ctx->hMemStore, pCRL)) != NULL) {
+        size++;
+    }
+    return(size);
 }
 
 static int
@@ -420,88 +416,75 @@ xmlSecMSCryptoKeyDataX509Initialize(xmlSecKeyDataPtr data) {
 
 static int
 xmlSecMSCryptoKeyDataX509Duplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
-    PCCERT_CONTEXT certSrc, certDst;
-    PCCRL_CONTEXT crlSrc, crlDst;
-    xmlSecSize size, pos;
+    xmlSecMSCryptoX509DataCtxPtr srcCtx;
+    xmlSecMSCryptoX509DataCtxPtr dstCtx;
+    PCCERT_CONTEXT srcCert = NULL;
+    PCCERT_CONTEXT dstCert = NULL;
+    PCCRL_CONTEXT srcCrl = NULL;
+    PCCRL_CONTEXT dstCrl = NULL;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(dst, xmlSecMSCryptoKeyDataX509Id), -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(src, xmlSecMSCryptoKeyDataX509Id), -1);
 
-    /* copy certsList */
-    size = xmlSecMSCryptoKeyDataX509GetCertsSize(src);
-    for(pos = 0; pos < size; ++pos) {
-        /* TBD: function below does linear scan, eliminate loop within
-        * loop
-        */
-        certSrc = xmlSecMSCryptoKeyDataX509GetCert(src, pos);
-        if(certSrc == NULL) {
-            xmlSecInternalError2("xmlSecMSCryptoKeyDataX509GetCert",
-                                 xmlSecKeyDataGetName(src),
-                                 "pos=" XMLSEC_SIZE_FMT, pos);
+    srcCtx = xmlSecMSCryptoX509DataGetCtx(src);
+    xmlSecAssert2(srcCtx != NULL, -1);
+    dstCtx = xmlSecMSCryptoX509DataGetCtx(dst);
+    xmlSecAssert2(dstCtx != NULL, -1);
+
+    /* duplicate the certificate store: CertEnumCertificatesInStore automatically frees the previous certificate context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore)
+     */
+    while((srcCert = CertEnumCertificatesInStore(srcCtx->hMemStore, srcCert)) != NULL) {
+        dstCert = CertDuplicateCertificateContext(srcCert);
+        if(dstCert == NULL) {
+            xmlSecMSCryptoError("CertDuplicateCertificateContext", NULL);
+            CertFreeCertificateContext(srcCert);
             return(-1);
         }
 
-        certDst = CertDuplicateCertificateContext(certSrc);
-        if(certDst == NULL) {
-            xmlSecMSCryptoError("CertDuplicateCertificateContext",
-                                xmlSecKeyDataGetName(dst));
-            return(-1);
+        /* ensure to handle keyCert */
+        if ((srcCtx->keyCert != NULL) && (srcCtx->keyCert->pCertInfo != NULL) && (srcCert->pCertInfo != NULL) && (CertCompareCertificate(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, srcCert->pCertInfo, srcCtx->keyCert->pCertInfo) == TRUE)) {
+            ret = xmlSecMSCryptoKeyDataX509AdoptKeyCert(dst, dstCert);
+            if (ret < 0) {
+                xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptKeyCert", NULL);
+                CertFreeCertificateContext(srcCert);
+                CertFreeCertificateContext(dstCert);
+                return(-1);
+            }
+        } else {
+            ret = xmlSecMSCryptoKeyDataX509AdoptCert(dst, dstCert);
+            if (ret < 0) {
+                xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptCert", NULL);
+                CertFreeCertificateContext(srcCert);
+                CertFreeCertificateContext(dstCert);
+                return(-1);
+            }
         }
-
-        ret = xmlSecMSCryptoKeyDataX509AdoptCert(dst, certDst);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptCert",
-                                xmlSecKeyDataGetName(dst));
-            CertFreeCertificateContext(certDst);
-            return(-1);
-        }
+        dstCert = NULL; /* owned by dst now */
     }
 
-    /* copy crls */
-    size = xmlSecMSCryptoKeyDataX509GetCrlsSize(src);
-    for(pos = 0; pos < size; ++pos) {
-        crlSrc = xmlSecMSCryptoKeyDataX509GetCrl(src, pos);
-        if(crlSrc == NULL) {
-            xmlSecInternalError2("xmlSecMSCryptoKeyDataX509GetCrl",
-                                 xmlSecKeyDataGetName(src),
-                                 "pos=" XMLSEC_SIZE_FMT, pos);
+    /* duplicate the CRLs: CertEnumCRLsInStore automatically frees the previous CRL context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcrlsinstore) */
+    while((srcCrl = CertEnumCRLsInStore(srcCtx->hMemStore, srcCrl)) != NULL) {
+        dstCrl = CertDuplicateCRLContext(srcCrl);
+        if(dstCrl == NULL) {
+            xmlSecMSCryptoError("CertDuplicateCRLContext", NULL);   
+            CertFreeCRLContext(srcCrl);
             return(-1);
         }
 
-        crlDst = CertDuplicateCRLContext(crlSrc);
-        if(crlDst == NULL) {
-            xmlSecMSCryptoError("CertDuplicateCRLContext",
-                                xmlSecKeyDataGetName(dst));
+        ret = xmlSecMSCryptoKeyDataX509AdoptCrl(dst, dstCrl);
+        if (ret < 0) {
+            xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptCrl", NULL);
+            CertFreeCRLContext(srcCrl);
+            CertFreeCRLContext(dstCrl);
             return(-1);
         }
-
-        ret = xmlSecMSCryptoKeyDataX509AdoptCrl(dst, crlDst);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptCrl",
-                                xmlSecKeyDataGetName(dst));
-            CertFreeCRLContext(crlDst);
-            return(-1);
-        }
+        dstCrl = NULL; /* owned by dst now */
     }
 
-    /* copy key cert if exist */
-    certSrc = xmlSecMSCryptoKeyDataX509GetKeyCert(src);
-    if(certSrc != NULL) {
-        certDst = CertDuplicateCertificateContext(certSrc);
-        if(certDst == NULL) {
-            xmlSecMSCryptoError("CertDuplicateCertificateContext",
-                                xmlSecKeyDataGetName(dst));
-            return(-1);
-        }
-        ret = xmlSecMSCryptoKeyDataX509AdoptKeyCert(dst, certDst);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptKeyCert",
-                                xmlSecKeyDataGetName(dst));
-            CertFreeCertificateContext(certDst);
-            return(-1);
-        }
-    }
+    /* Done */
     return(0);
 }
 
@@ -520,9 +503,9 @@ xmlSecMSCryptoKeyDataX509Finalize(xmlSecKeyDataPtr data) {
     }
 
     if (ctx->hMemStore != 0) {
-        if (!CertCloseStore(ctx->hMemStore, CERT_CLOSE_STORE_FORCE_FLAG)) {
+        if (!CertCloseStore(ctx->hMemStore, XMLSEC_CLOSE_STORE_FLAG)) {
             xmlSecInternalError("CertCloseStore", NULL);
-            return;
+            /* ignore error */
         }
     }
 
@@ -538,35 +521,93 @@ xmlSecMSCryptoKeyDataX509XmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
     xmlSecAssert2(id == xmlSecMSCryptoKeyDataX509Id, -1);
     xmlSecAssert2(key != NULL, -1);
 
-    data = xmlSecKeyEnsureData(key, id);
+    data = xmlSecKeyDataCreate(xmlSecMSCryptoKeyDataX509Id);
     if (data == NULL) {
-        xmlSecInternalError("xmlSecKeyEnsureData",
-            xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecKeyDataCreate(xmlSecMSCryptoKeyDataX509Id)", xmlSecKeyDataKlassGetName(id));
         return(-1);
     }
 
-    ret = xmlSecKeyDataX509XmlRead(data, node, keyInfoCtx,
-        xmlSecMSCryptoKeyDataX509Read);
+    ret = xmlSecKeyDataX509XmlRead(key, data, node, keyInfoCtx, xmlSecMSCryptoKeyDataX509Read);
     if (ret < 0) {
-        xmlSecInternalError("xmlSecKeyDataX509XmlRead",
-            xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecKeyDataX509XmlRead", xmlSecKeyDataKlassGetName(id));
+        xmlSecKeyDataDestroy(data);
         return(-1);
     }
 
+    /* did we find the key already? */
+    if (xmlSecKeyGetValue(key) != NULL) {
+        xmlSecKeyDataDestroy(data);
+        return(0);
+    }
+
+    /* if not, then try to extract the key from certificates */
     ret = xmlSecMSCryptoKeyDataX509VerifyAndExtractKey(data, key, keyInfoCtx);
     if (ret < 0) {
-        xmlSecInternalError("xmlSecMSCryptoKeyDataX509VerifyAndExtractKey",
-            xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecMSCryptoKeyDataX509VerifyAndExtractKey", xmlSecKeyDataKlassGetName(id));
+        xmlSecKeyDataDestroy(data);
         return(-1);
     }
+
+    if (xmlSecKeyGetValue(key) != NULL) {
+        ret = xmlSecKeyAdoptData(key, data);
+        if (ret < 0) {
+            xmlSecInternalError("xmlSecKeyAdoptData", xmlSecKeyDataKlassGetName(id));
+            xmlSecKeyDataDestroy(data);
+            return(-1);
+        }
+        data = NULL; /* owned by key now */
+    } else {
+        xmlSecKeyDataDestroy(data);
+    }
+
+    /* success */
     return(0);
+}
+
+
+
+typedef struct _xmlSecMSCryptoKeyDataX509WriteContext {
+    HCERTSTORE store;
+    PCCERT_CONTEXT crt;
+    PCCRL_CONTEXT crl;
+    int doneCrts;
+    int doneCrls;
+} xmlSecMSCryptoKeyDataX509WriteContext;
+
+static int
+xmlSecMSCryptoKeyDataX509WriteContextInitialize(xmlSecMSCryptoKeyDataX509WriteContext* ctx, HCERTSTORE store) {
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(store != NULL, -1);
+
+    memset(ctx, 0, sizeof(xmlSecMSCryptoKeyDataX509WriteContext));
+    ctx->store = store;
+
+    return(0);
+}
+
+static void
+xmlSecMSCryptoKeyDataX509WriteContextFinalize(xmlSecMSCryptoKeyDataX509WriteContext* ctx) {
+    xmlSecAssert(ctx != NULL);
+
+    if(ctx->crt != NULL) {
+        CertFreeCertificateContext(ctx->crt);
+        ctx->crt = NULL;
+    }
+    if(ctx->crl != NULL) {
+        CertFreeCRLContext(ctx->crl);
+        ctx->crl = NULL;
+    }
+    ctx->store = 0;
+    ctx->doneCrts = 0;
+    ctx->doneCrls = 0;
 }
 
 static int
 xmlSecMSCryptoKeyDataX509XmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
                                 xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    xmlSecMSCryptoKeyDataX509WriteContext context;
+    xmlSecMSCryptoX509DataCtxPtr x509DataCtx;
     xmlSecKeyDataPtr data;
-    xmlSecMSCryptoKeyDataX509Context context;
     int ret;
 
     xmlSecAssert2(id == xmlSecMSCryptoKeyDataX509Id, -1);
@@ -579,110 +620,90 @@ xmlSecMSCryptoKeyDataX509XmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
         return(0);
     }
 
-    /* setup context */
-    context.crtPos = context.crlPos = 0;
-    context.crtSize = xmlSecMSCryptoKeyDataX509GetCertsSize(data);
-    context.crlSize = xmlSecMSCryptoKeyDataX509GetCrlsSize(data);
+    x509DataCtx = xmlSecMSCryptoX509DataGetCtx(data);
+    xmlSecAssert2(x509DataCtx != NULL, -1);
+
+    ret = xmlSecMSCryptoKeyDataX509WriteContextInitialize(&context, x509DataCtx->hMemStore);
+    if (ret < 0) {
+        xmlSecInternalError("xmlSecMSCryptoKeyDataX509WriteContextInitialize", xmlSecKeyDataKlassGetName(id));
+        return(-1);
+    }
 
     ret = xmlSecKeyDataX509XmlWrite(data, node, keyInfoCtx,
         xmlSecBase64GetDefaultLineSize(), 1, /* add line breaks */
         xmlSecMSCryptoKeyDataX509Write, &context);
     if (ret < 0) {
-        xmlSecInternalError3("xmlSecKeyDataX509XmlWrite",
-            xmlSecKeyDataKlassGetName(id),
-            "crtSize=" XMLSEC_SIZE_FMT "; crlSize=" XMLSEC_SIZE_FMT,
-            context.crtSize, context.crlSize);
+        xmlSecInternalError("xmlSecKeyDataX509XmlWrite", xmlSecKeyDataKlassGetName(id));
+        xmlSecMSCryptoKeyDataX509WriteContextFinalize(&context);
         return(-1);
     }
 
     /* success */
+    xmlSecMSCryptoKeyDataX509WriteContextFinalize(&context);
     return(0);
-}
-
-static xmlSecKeyDataType
-xmlSecMSCryptoKeyDataX509GetType(xmlSecKeyDataPtr data) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataX509Id), xmlSecKeyDataTypeUnknown);
-
-    /* TODO: return verified/not verified status */
-    return(xmlSecKeyDataTypeUnknown);
-}
-
-static const xmlChar*
-xmlSecMSCryptoKeyDataX509GetIdentifier(xmlSecKeyDataPtr data) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataX509Id), NULL);
-
-    /* TODO */
-    return(NULL);
 }
 
 static void
 xmlSecMSCryptoKeyDataX509DebugDump(xmlSecKeyDataPtr data, FILE* output) {
-    PCCERT_CONTEXT cert;
-    xmlSecSize size, pos;
+    xmlSecMSCryptoX509DataCtxPtr ctx;
+    PCCERT_CONTEXT cert = NULL;
 
     xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataX509Id));
     xmlSecAssert(output != NULL);
 
+    ctx = xmlSecMSCryptoX509DataGetCtx(data);
+    xmlSecAssert(ctx != NULL);    
+
     fprintf(output, "=== X509 Data:\n");
-    cert = xmlSecMSCryptoKeyDataX509GetKeyCert(data);
-    if(cert != NULL) {
-        fprintf(output, "==== Key Certificate:\n");
-        xmlSecMSCryptoX509CertDebugDump(cert, output);
-    }
-
-    size = xmlSecMSCryptoKeyDataX509GetCertsSize(data);
-    for(pos = 0; pos < size; ++pos) {
-        cert = xmlSecMSCryptoKeyDataX509GetCert(data, pos);
-        if(cert == NULL) {
-            xmlSecInternalError2("xmlSecMSCryptoKeyDataX509GetCert",
-                                 xmlSecKeyDataGetName(data),
-                                 "pos=" XMLSEC_SIZE_FMT, pos);
-            return;
+    /* CertEnumCertificatesInStore automatically frees the previous certificate context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore) */
+    while((cert = CertEnumCertificatesInStore(ctx->hMemStore, cert)) != NULL) {
+        if((ctx->keyCert != NULL) && (cert->pCertInfo != NULL) && (ctx->keyCert->pCertInfo != NULL) &&
+            (CertCompareCertificate(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                cert->pCertInfo, ctx->keyCert->pCertInfo) == TRUE)) {
+            fprintf(output, "==== Key Certificate:\n");
+        } else {
+            fprintf(output, "==== Certificate:\n");
         }
-        fprintf(output, "==== Certificate:\n");
         xmlSecMSCryptoX509CertDebugDump(cert, output);
     }
-
     /* we don't print out crls */
 }
 
 static void
 xmlSecMSCryptoKeyDataX509DebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
-    PCCERT_CONTEXT cert;
-    xmlSecSize size, pos;
+    xmlSecMSCryptoX509DataCtxPtr ctx;
+    PCCERT_CONTEXT cert = NULL;
 
     xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataX509Id));
     xmlSecAssert(output != NULL);
 
+    ctx = xmlSecMSCryptoX509DataGetCtx(data);
+    xmlSecAssert(ctx != NULL);    
+
     fprintf(output, "<X509Data>\n");
-    cert = xmlSecMSCryptoKeyDataX509GetKeyCert(data);
-    if(cert != NULL) {
-        fprintf(output, "<KeyCertificate>\n");
-        xmlSecMSCryptoX509CertDebugXmlDump(cert, output);
-        fprintf(output, "</KeyCertificate>\n");
-    }
-
-    size = xmlSecMSCryptoKeyDataX509GetCertsSize(data);
-    for(pos = 0; pos < size; ++pos) {
-        cert = xmlSecMSCryptoKeyDataX509GetCert(data, pos);
-        if(cert == NULL) {
-            xmlSecInternalError2("xmlSecMSCryptoKeyDataX509GetCert",
-                                 xmlSecKeyDataGetName(data),
-                                 "pos=" XMLSEC_SIZE_FMT, pos);
-            return;
+    /* CertEnumCertificatesInStore automatically frees the previous certificate context (see
+     * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore) */
+    while((cert = CertEnumCertificatesInStore(ctx->hMemStore, cert)) != NULL) {
+        if((ctx->keyCert != NULL) && (cert->pCertInfo != NULL) && (ctx->keyCert->pCertInfo != NULL) &&
+            (CertCompareCertificate(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                cert->pCertInfo, ctx->keyCert->pCertInfo) == TRUE)) {
+            fprintf(output, "<KeyCertificate>\n");
+            xmlSecMSCryptoX509CertDebugXmlDump(cert, output);
+            fprintf(output, "</KeyCertificate>\n");
+        } else {
+            fprintf(output, "<Certificate>\n");
+            xmlSecMSCryptoX509CertDebugXmlDump(cert, output);
+            fprintf(output, "</Certificate>\n");
         }
-        fprintf(output, "<Certificate>\n");
-        xmlSecMSCryptoX509CertDebugXmlDump(cert, output);
-        fprintf(output, "</Certificate>\n");
     }
-
     /* we don't print out crls */
     fprintf(output, "</X509Data>\n");
 }
 
-
+/* xmlSecKeyDataX509Read: 0 on success and a negative value otherwise */
 static int
-xmlSecMSCryptoKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyValueX509Ptr x509Value,
+xmlSecMSCryptoKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x509Value,
     xmlSecKeysMngrPtr keysMngr, unsigned int flags) {
     xmlSecKeyDataStorePtr x509Store;
     int stopOnUnknownCert = 0;
@@ -719,7 +740,7 @@ xmlSecMSCryptoKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyValueX509Ptr x509V
         crl = xmlSecMSCryptoX509CrlDerRead(xmlSecBufferGetData(&(x509Value->crl)),
             xmlSecBufferGetSize(&(x509Value->crl)));
         if (crl == NULL) {
-            xmlSecInternalError("xmlSecMSCryptoX509CertDerRead", xmlSecKeyDataGetName(data));
+            xmlSecInternalError("xmlSecMSCryptoX509CrlDerRead", xmlSecKeyDataGetName(data));
             goto done;
         }
     }
@@ -788,10 +809,61 @@ done:
 }
 
 
+#define XMLSEC_MSCNG_SHA1_DIGEST_SIZE 20
+#define XMLSEC_MSCNG_SHA256_DIGEST_SIZE 32
+
 static int
-xmlSecMSCryptoKeyDataX509Write(xmlSecKeyDataPtr data, xmlSecKeyValueX509Ptr x509Value,
-    int content, void* context) {
-    xmlSecMSCryptoKeyDataX509Context* ctx;
+xmlSecMSCryptoX509DigestWrite(PCCERT_CONTEXT cert, const xmlChar* algorithm, xmlSecBufferPtr buf) {
+    DWORD certHashPropId;
+    DWORD digestSize;
+    xmlSecByte md[XMLSEC_MSCNG_SHA256_DIGEST_SIZE];
+    DWORD mdLen = sizeof(md);
+    BOOL status;
+    int ret;
+
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(buf != NULL, -1);
+
+    /* SHA1 and SHA256 algorithms are currently supported */
+    if (xmlStrcmp(algorithm, xmlSecHrefSha1) == 0) {
+        certHashPropId = CERT_SHA1_HASH_PROP_ID;
+        digestSize = XMLSEC_MSCNG_SHA1_DIGEST_SIZE;
+    } else if (xmlStrcmp(algorithm, xmlSecHrefSha256) == 0) {
+        certHashPropId = CERT_SHA256_HASH_PROP_ID;
+        digestSize = XMLSEC_MSCNG_SHA256_DIGEST_SIZE;
+    } else {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
+            "href=%s", xmlSecErrorsSafeString(algorithm));
+        return(-1);
+    }
+
+    status = CertGetCertificateContextProperty(cert, certHashPropId, md, &mdLen);
+    if ((!status) || (mdLen != digestSize)) {
+        xmlSecMSCryptoError("CertGetCertificateContextProperty", NULL);
+        return(-1);
+    }
+
+    ret = xmlSecBufferSetData(buf, md, mdLen);
+    if (ret < 0) {
+        xmlSecInternalError("xmlSecBufferSetData", NULL);
+        return(-1);
+    }
+
+    /* success */
+    return(0);
+}
+
+/* xmlSecKeyDataX509Write: returns 1 on success, 0 if no more certs/crls are available,
+ * or a negative value if an error occurs.
+ */
+static int
+xmlSecMSCryptoKeyDataX509Write(
+    xmlSecKeyDataPtr data,
+    xmlSecKeyX509DataValuePtr x509Value,
+    int content,
+    void* context
+) {
+    xmlSecMSCryptoKeyDataX509WriteContext* ctx;
     int ret;
 
     xmlSecAssert2(data != NULL, -1);
@@ -799,108 +871,109 @@ xmlSecMSCryptoKeyDataX509Write(xmlSecKeyDataPtr data, xmlSecKeyValueX509Ptr x509
     xmlSecAssert2(x509Value != NULL, -1);
     xmlSecAssert2(context != NULL, -1);
 
-    ctx = (xmlSecMSCryptoKeyDataX509Context*)context;
-    if (ctx->crtPos < ctx->crtSize) {
-        /* write cert */
-        PCCERT_CONTEXT cert = xmlSecMSCryptoKeyDataX509GetCert(data, ctx->crtPos);
-        if (cert == NULL) {
-            xmlSecInternalError2("xmlSecMSCryptoKeyDataX509GetCert",
-                xmlSecKeyDataGetName(data),
-                "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
-            return(-1);
-        }
-        if ((content & XMLSEC_X509DATA_CERTIFICATE_NODE) != 0) {
-            xmlSecAssert2(cert->pbCertEncoded != NULL, -1);
-            xmlSecAssert2(cert->cbCertEncoded > 0, -1);
+    ctx = (xmlSecMSCryptoKeyDataX509WriteContext*)context;
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->store != NULL, -1);
 
-            ret = xmlSecBufferSetData(&(x509Value->cert), cert->pbCertEncoded, cert->cbCertEncoded);
-            if (ret < 0) {
-                xmlSecInternalError3("xmlSecBufferSetData",
-                    xmlSecKeyDataGetName(data),
-                    "pos=" XMLSEC_SIZE_FMT "; certSize=%lu",
-                    ctx->crtPos, cert->cbCertEncoded);
-                return(-1);
-            }
-        }
-        if ((content & XMLSEC_X509DATA_SKI_NODE) != 0) {
-            ret = xmlSecMSCryptoX509SKIWrite(cert, &(x509Value->ski));
-            if (ret < 0) {
-                xmlSecInternalError2("xmlSecMSCryptoX509SKIWrite",
-                    xmlSecKeyDataGetName(data),
-                    "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
-                return(-1);
-            }
-        }
-        if ((content & XMLSEC_X509DATA_SUBJECTNAME_NODE) != 0) {
-            xmlSecAssert2(x509Value->subject == NULL, -1);
-            xmlSecAssert2(cert->pCertInfo != NULL, -1);
+    /* try to get and write the next cert if available */
+    if (ctx->doneCrts == 0) {
+        /* CertEnumCertificatesInStore automatically frees the previous certificate context (see
+         * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore) */
+        ctx->crt = CertEnumCertificatesInStore(ctx->store, ctx->crt);
+        if (ctx->crt != NULL) {
+            if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_CERTIFICATE_NODE)) {
+                xmlSecAssert2(ctx->crt->pbCertEncoded != NULL, -1);
+                xmlSecAssert2(ctx->crt->cbCertEncoded > 0, -1);
 
-            x509Value->subject = xmlSecMSCryptoX509NameWrite(& (cert->pCertInfo->Subject));
-            if (x509Value->subject == NULL) {
-                xmlSecInternalError2("xmlSecMSCryptoX509NameWrite(subject)",
-                    xmlSecKeyDataGetName(data),
-                    "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
-                return(-1);
+                ret = xmlSecBufferSetData(&(x509Value->cert), ctx->crt->pbCertEncoded, ctx->crt->cbCertEncoded);
+                if (ret < 0) {
+                    xmlSecInternalError("xmlSecBufferSetData", xmlSecKeyDataGetName(data));
+                    return(-1);
+                }
             }
-        }
-        if ((content & XMLSEC_X509DATA_ISSUERSERIAL_NODE) != 0) {
-            xmlSecAssert2(x509Value->issuerName == NULL, -1);
-            xmlSecAssert2(x509Value->issuerSerial == NULL, -1);
-            xmlSecAssert2(cert->pCertInfo != NULL, -1);
+            if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_SKI_NODE)) {
+                ret = xmlSecMSCryptoX509SKIWrite(ctx->crt, &(x509Value->ski));
+                if (ret < 0) {
+                    xmlSecInternalError("xmlSecMSCryptoX509SKIWrite", xmlSecKeyDataGetName(data));
+                    return(-1);
+                }
+            }
+            if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_SUBJECTNAME_NODE)) {
+                xmlSecAssert2(x509Value->subject == NULL, -1);
+                xmlSecAssert2(ctx->crt->pCertInfo != NULL, -1);
 
-            x509Value->issuerName = xmlSecMSCryptoX509NameWrite(&(cert->pCertInfo->Issuer));
-            if (x509Value->issuerName == NULL) {
-                xmlSecInternalError2("xmlSecMSCryptoX509NameWrite(issuer name)",
-                    xmlSecKeyDataGetName(data),
-                    "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
-                return(-1);
+                x509Value->subject = xmlSecMSCryptoX509NameWrite(&(ctx->crt->pCertInfo->Subject));
+                if (x509Value->subject == NULL) {
+                    xmlSecInternalError("xmlSecMSCryptoX509NameWrite(subject)", xmlSecKeyDataGetName(data));
+                    return(-1);
+                }
             }
-            x509Value->issuerSerial = xmlSecMSCryptoASN1IntegerWrite(&(cert->pCertInfo->SerialNumber));
-            if (x509Value->issuerSerial == NULL) {
-                xmlSecInternalError2("xmlSecMSCryptoASN1IntegerWrite(issuer serial))",
-                    xmlSecKeyDataGetName(data),
-                    "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
-                return(-1);
-            }
-        }
-        ++ctx->crtPos;
-    }
-    else if (ctx->crlPos < ctx->crlSize) {
-        /* write crl */
-        PCCRL_CONTEXT crl = xmlSecMSCryptoKeyDataX509GetCrl(data, ctx->crlPos);
-        if (crl == NULL) {
-            xmlSecInternalError2("xmlSecMSCryptoKeyDataX509GetCrl",
-                xmlSecKeyDataGetName(data),
-                "pos=" XMLSEC_SIZE_FMT, ctx->crlPos);
-            return(-1);
-        }
+            if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_ISSUERSERIAL_NODE)) {
+                xmlSecAssert2(x509Value->issuerName == NULL, -1);
+                xmlSecAssert2(x509Value->issuerSerial == NULL, -1);
+                xmlSecAssert2(ctx->crt->pCertInfo != NULL, -1);
 
-        if ((content & XMLSEC_X509DATA_CRL_NODE) != 0) {
-            ret = xmlSecBufferSetData(&(x509Value->crl), crl->pbCrlEncoded, crl->cbCrlEncoded);
-            if (ret < 0) {
-                xmlSecInternalError3("xmlSecBufferSetData",
-                    xmlSecKeyDataGetName(data),
-                    "pos=" XMLSEC_SIZE_FMT "; crlSize=%lu",
-                    ctx->crlPos, crl->cbCrlEncoded);
-                return(-1);
+                x509Value->issuerName = xmlSecMSCryptoX509NameWrite(&(ctx->crt->pCertInfo->Issuer));
+                if (x509Value->issuerName == NULL) {
+                    xmlSecInternalError("xmlSecMSCryptoX509NameWrite(issuer name)", xmlSecKeyDataGetName(data));
+                    return(-1);
+                }
+                x509Value->issuerSerial = xmlSecMSCryptoASN1IntegerWrite(&(ctx->crt->pCertInfo->SerialNumber));
+                if (x509Value->issuerSerial == NULL) {
+                    xmlSecInternalError("xmlSecMSCryptoASN1IntegerWrite(issuer serial)", xmlSecKeyDataGetName(data));
+                    return(-1);
+                }
             }
+            if( (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_DIGEST_NODE)) && (x509Value->digestAlgorithm != NULL)) {
+                ret = xmlSecMSCryptoX509DigestWrite(ctx->crt, x509Value->digestAlgorithm, &(x509Value->digest));
+                if (ret < 0) {
+                    xmlSecInternalError("xmlSecMSCryptoX509DigestWrite", xmlSecKeyDataGetName(data));
+                    return(-1);
+                }
+            }
+            /* done */
+            return(1);
+        } else {
+            ctx->doneCrts = 1;
         }
-        ++ctx->crlPos;
-    }
-    else {
-        /* no more certs or crls */
-        return(1);
     }
 
-    /* success */
+    /* try to get and write the next crl if available */
+    if (ctx->doneCrls == 0) {
+        /* CertEnumCRLsInStore automatically frees the previous CRL context (see
+         * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcrlsinstore) */
+        ctx->crl = CertEnumCRLsInStore(ctx->store, ctx->crl);
+        if (ctx->crl != NULL) {
+            if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_CRL_NODE)) {
+                xmlSecAssert2(ctx->crl->pbCrlEncoded != NULL, -1);
+                xmlSecAssert2(ctx->crl->cbCrlEncoded > 0, -1);
+
+                ret = xmlSecBufferSetData(&(x509Value->crl), ctx->crl->pbCrlEncoded, ctx->crl->cbCrlEncoded);
+                if (ret < 0) {
+                    xmlSecInternalError("xmlSecBufferSetData", xmlSecKeyDataGetName(data));
+                    return(-1);
+                }
+            }
+            /* done */
+            return(1);
+        } else {
+            ctx->doneCrls = 1;
+        }
+    }
+
+    /* no more certs or crls */
+    xmlSecAssert2(ctx->doneCrts != 0, -1);
+    xmlSecAssert2(ctx->doneCrls != 0, -1);
     return(0);
 }
 
 static int
 xmlSecMSCryptoKeyDataX509VerifyAndExtractKey(xmlSecKeyDataPtr data, xmlSecKeyPtr key,
-                                             xmlSecKeyInfoCtxPtr keyInfoCtx) {
+                                              xmlSecKeyInfoCtxPtr keyInfoCtx) {
     xmlSecMSCryptoX509DataCtxPtr ctx;
     xmlSecKeyDataStorePtr x509Store;
+    time_t origNotValidBefore;
+    time_t origNotValidAfter;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataX509Id), -1);
@@ -925,71 +998,84 @@ xmlSecMSCryptoKeyDataX509VerifyAndExtractKey(xmlSecKeyDataPtr data, xmlSecKeyPtr
         cert = xmlSecMSCryptoX509StoreVerify(x509Store, ctx->hMemStore, keyInfoCtx);
         if(cert != NULL) {
             xmlSecKeyDataPtr keyValue = NULL;
-        PCCERT_CONTEXT pCert = NULL;
+            PCCERT_CONTEXT pCert = NULL;
 
             ctx->keyCert = CertDuplicateCertificateContext(cert);
             if(ctx->keyCert == NULL) {
-                    xmlSecMSCryptoError("CertDuplicateCertificateContext",
-                                        xmlSecKeyDataGetName(data));
-                    return(-1);
+                xmlSecMSCryptoError("CertDuplicateCertificateContext",
+                                    xmlSecKeyDataGetName(data));
+                CertFreeCertificateContext(cert);
+                return(-1);
+            }
+            CertFreeCertificateContext(cert);
+
+            /* search key according to KeyReq */
+            pCert = CertDuplicateCertificateContext(ctx->keyCert);
+            if(pCert == NULL) {
+                xmlSecMSCryptoError("CertDuplicateCertificateContext",
+                                    xmlSecKeyDataGetName(data));
+                return(-1);
             }
 
-                /* search key according to KeyReq */
-                pCert = CertDuplicateCertificateContext( ctx->keyCert ) ;
-                if( pCert == NULL ) {
-                    xmlSecMSCryptoError("CertDuplicateCertificateContext",
+            if((keyInfoCtx->keyReq.keyType & xmlSecKeyDataTypePrivate) == xmlSecKeyDataTypePrivate) {
+                keyValue = xmlSecMSCryptoCertAdopt(pCert, xmlSecKeyDataTypePrivate);
+                if(keyValue == NULL) {
+                    xmlSecInternalError("xmlSecMSCryptoCertAdopt",
                                         xmlSecKeyDataGetName(data));
+                    CertFreeCertificateContext(pCert);
                     return(-1);
                 }
-
-                if( ( keyInfoCtx->keyReq.keyType & xmlSecKeyDataTypePrivate ) == xmlSecKeyDataTypePrivate ) {
-                        keyValue = xmlSecMSCryptoCertAdopt( pCert, xmlSecKeyDataTypePrivate ) ;
-                        if(keyValue == NULL) {
-                                xmlSecInternalError("xmlSecMSCryptoCertAdopt",
-                                                    xmlSecKeyDataGetName(data));
-                                CertFreeCertificateContext( pCert ) ;
-                                return(-1);
-                        }
-                        pCert = NULL ;
-                } else if( ( keyInfoCtx->keyReq.keyType & xmlSecKeyDataTypePublic ) == xmlSecKeyDataTypePublic ) {
-                        keyValue = xmlSecMSCryptoCertAdopt( pCert, xmlSecKeyDataTypePublic ) ;
-                        if(keyValue == NULL) {
-                                xmlSecInternalError("xmlSecMSCryptoCertAdopt",
-                                                    xmlSecKeyDataGetName(data));
-                                CertFreeCertificateContext( pCert ) ;
-                                return(-1);
-                        }
-                        pCert = NULL ;
+                pCert = NULL;
+            } else {
+                keyValue = xmlSecMSCryptoCertAdopt(pCert, xmlSecKeyDataTypePublic);
+                if(keyValue == NULL) {
+                    xmlSecInternalError("xmlSecMSCryptoCertAdopt",
+                                        xmlSecKeyDataGetName(data));
+                    CertFreeCertificateContext(pCert);
+                    return(-1);
                 }
+                pCert = NULL;
+            }
 
             /* verify that the key matches our expectations */
             if(xmlSecKeyReqMatchKeyValue(&(keyInfoCtx->keyReq), keyValue) != 1) {
-                    xmlSecInternalError("xmlSecKeyReqMatchKeyValue",
-                                        xmlSecKeyDataGetName(data));
-                    xmlSecKeyDataDestroy(keyValue);
-                    return(-1);
+                xmlSecInternalError("xmlSecKeyReqMatchKeyValue",
+                                    xmlSecKeyDataGetName(data));
+                xmlSecKeyDataDestroy(keyValue);
+                return(-1);
             }
 
             ret = xmlSecKeySetValue(key, keyValue);
             if(ret < 0) {
-                    xmlSecInternalError("xmlSecKeySetValue",
-                                        xmlSecKeyDataGetName(data));
-                    xmlSecKeyDataDestroy(keyValue);
-                    return(-1);
+                xmlSecInternalError("xmlSecKeySetValue",
+                                    xmlSecKeyDataGetName(data));
+                xmlSecKeyDataDestroy(keyValue);
+                return(-1);
             }
+
+            if (ctx->keyCert->pCertInfo == NULL) {
+                xmlSecInternalError("ctx->keyCert->pCertInfo is NULL",
+                                    xmlSecKeyDataGetName(data));
+                return(-1);
+            }
+
+            /* copy the cert validity period into the key; save the previous
+             * values so they can be restored if the conversion fails */
+            origNotValidBefore = key->notValidBefore;
+            origNotValidAfter = key->notValidAfter;
 
             ret = xmlSecMSCryptoX509CertGetTime(ctx->keyCert->pCertInfo->NotBefore, &(key->notValidBefore));
             if(ret < 0) {
-                    xmlSecInternalError("xmlSecMSCryptoX509CertGetTime(notValidBefore)",
-                                        xmlSecKeyDataGetName(data));
-                    return(-1);
+                xmlSecInternalError("xmlSecMSCryptoX509CertGetTime(notValidBefore)",
+                                    xmlSecKeyDataGetName(data));
+                goto restore;
             }
 
             ret = xmlSecMSCryptoX509CertGetTime(ctx->keyCert->pCertInfo->NotAfter, &(key->notValidAfter));
             if(ret < 0) {
-                    xmlSecInternalError("xmlSecMSCryptoX509CertGetTime(notValidAfter)",
-                                        xmlSecKeyDataGetName(data));
-                    return(-1);
+                xmlSecInternalError("xmlSecMSCryptoX509CertGetTime(notValidAfter)",
+                                    xmlSecKeyDataGetName(data));
+                goto restore;
             }
         } else if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_STOP_ON_INVALID_CERT) != 0) {
             xmlSecOtherError(XMLSEC_ERRORS_R_CERT_NOT_FOUND,
@@ -998,6 +1084,10 @@ xmlSecMSCryptoKeyDataX509VerifyAndExtractKey(xmlSecKeyDataPtr data, xmlSecKeyPtr
         }
     }
     return(0);
+restore:
+    key->notValidBefore = origNotValidBefore;
+    key->notValidAfter = origNotValidAfter;
+    return(-1);
 }
 
 static int
@@ -1009,12 +1099,10 @@ xmlSecMSCryptoX509CertGetTime(FILETIME t, time_t* res) {
     result = t.dwHighDateTime;
     result = (result) << 32;
     result |= t.dwLowDateTime;
-    result /= 10000;    /* Convert from 100 nano-sec periods to seconds. */
-#if defined(__MINGW32__)
-    result -= 11644473600000LL;  /* Convert from Windows epoch to Unix epoch */
-#else
-    result -= 11644473600000;  /* Convert from Windows epoch to Unix epoch */
-#endif
+    /* 100 nanoseconds -> seconds */
+    result /= 10000000;
+    /* 1601-01-01 epoch -> 1970-01-01 epoch */
+    result -= 11644473600LL;
 
     (*res) = (time_t)result;
 
@@ -1040,7 +1128,7 @@ xmlSecMSCryptoX509CertDerRead(const xmlSecByte* buf, xmlSecSize size) {
 }
 
 static PCCRL_CONTEXT
-xmlSecMSCryptoX509CrlDerRead(xmlSecByte* buf, xmlSecSize size) {
+xmlSecMSCryptoX509CrlDerRead(const xmlSecByte* buf, xmlSecSize size) {
     PCCRL_CONTEXT crl = NULL;
     DWORD dwSize;
 
@@ -1063,7 +1151,7 @@ xmlSecMSCryptoX509NameWrite(PCERT_NAME_BLOB nm) {
     xmlChar *res = NULL;
     DWORD csz;
 
-
+    xmlSecAssert2(nm != NULL, NULL);
     xmlSecAssert2(nm->pbData != NULL, NULL);
     xmlSecAssert2(nm->cbData > 0, NULL);
 
@@ -1142,18 +1230,18 @@ xmlSecMSCryptoASN1IntegerWrite(PCRYPT_INTEGER_BLOB num) {
 static int
 xmlSecMSCryptoX509SKIWrite(PCCERT_CONTEXT cert, xmlSecBufferPtr buf) {
     PCERT_EXTENSION pCertExt;
-    DWORD dwSize;
+    DWORD dwSize = 0;
     BOOL rv;
     int ret;
 
     xmlSecAssert2(cert != NULL, -1);
     xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2(cert->pCertInfo != NULL, -1);
 
-    /* First check if the SKI extension actually exists, otherwise we get a SHA1 hash of the cert */
+    /* First check if the SKI extension actually exists, otherwise we get the SHA-1 hash of the public key */
     pCertExt = CertFindExtension(szOID_SUBJECT_KEY_IDENTIFIER, cert->pCertInfo->cExtension, cert->pCertInfo->rgExtension);
     if (pCertExt == NULL) {
-        xmlSecMSCryptoError("CertFindExtension", NULL);
-        return (0);
+        return(0);
     }
 
     rv = CertGetCertificateContextProperty(cert, CERT_KEY_IDENTIFIER_PROP_ID, NULL, &dwSize);
@@ -1191,6 +1279,7 @@ xmlSecMSCryptoX509CertDebugDump(PCCERT_CONTEXT cert, FILE* output) {
     xmlChar * issuer = NULL;
 
     xmlSecAssert(cert != NULL);
+    xmlSecAssert(cert->pCertInfo != NULL);
     xmlSecAssert(output != NULL);
 
     fprintf(output, "=== X509 Certificate\n");
@@ -1211,13 +1300,14 @@ xmlSecMSCryptoX509CertDebugDump(PCCERT_CONTEXT cert, FILE* output) {
     }
     fprintf(output, "==== Issuer Name: %s\n", issuer);
 
-    /* serial number */
+    /* serial number (CRYPT_INTEGER_BLOB is little-endian; print in big-endian X.509 order) */
     sn = &(cert->pCertInfo->SerialNumber);
-    for (i = 0; i < sn->cbData; i++) {
-        if (i != sn->cbData - 1) {
-            fprintf(output, "%02x:", sn->pbData[i]);
+    fprintf(output, "==== Serial Number: ");
+    for (i = sn->cbData; i > 0; i--) {
+        if (i != 1) {
+            fprintf(output, "%02x:", sn->pbData[i - 1]);
         } else {
-            fprintf(output, "%02x", sn->pbData[i]);
+            fprintf(output, "%02x", sn->pbData[i - 1]);
         }
     }
     fprintf(output, "\n");
@@ -1230,12 +1320,12 @@ done:
 
 static void
 xmlSecMSCryptoX509CertDebugXmlDump(PCCERT_CONTEXT cert, FILE* output) {
-    PCRYPT_INTEGER_BLOB sn;
-    unsigned int i;
     xmlChar * subject = NULL;
     xmlChar * issuer = NULL;
+    xmlChar * serial = NULL;
 
     xmlSecAssert(cert != NULL);
+    xmlSecAssert(cert->pCertInfo != NULL);
     xmlSecAssert(output != NULL);
 
     /* subject */
@@ -1258,30 +1348,29 @@ xmlSecMSCryptoX509CertDebugXmlDump(PCCERT_CONTEXT cert, FILE* output) {
     xmlSecPrintXmlString(output, BAD_CAST issuer);
     fprintf(output, "</IssuerName>\n");
 
-    /* serial */
-    fprintf(output, "<SerialNumber>");
-    sn = &(cert->pCertInfo->SerialNumber);
-    for (i = 0; i < sn->cbData; i++) {
-        if (i != sn->cbData - 1) {
-            fprintf(output, "%02x:", sn->pbData[i]);
-        } else {
-            fprintf(output, "%02x", sn->pbData[i]);
-        }
+    /* serial number (decimal, same format as the XML writer) */
+    serial = xmlSecMSCryptoASN1IntegerWrite(&(cert->pCertInfo->SerialNumber));
+    if(serial == NULL) {
+        xmlSecInternalError("xmlSecMSCryptoASN1IntegerWrite(serial)", NULL);
+        goto done;
     }
+    fprintf(output, "<SerialNumber>");
+    xmlSecPrintXmlString(output, BAD_CAST serial);
     fprintf(output, "</SerialNumber>\n");
 
 done:
     xmlFree(subject);
     xmlFree(issuer);
+    xmlFree(serial);
 }
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * Raw X509 Certificate processing
  *
  *
- *************************************************************************/
+  *****************************************************************************/
 static int              xmlSecMSCryptoKeyDataRawX509CertBinRead (xmlSecKeyDataId id,
                                                                  xmlSecKeyPtr key,
                                                                  const xmlSecByte* buf,
@@ -1301,7 +1390,7 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataRawX509CertKlass = {
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    NULL,                                       /* xmlSecKeyDataInitializeMethod initialize; */
+    NULL,                                       /* xmlSecKeyDataInitMethod initialize; */
     NULL,                                       /* xmlSecKeyDataDuplicateMethod duplicate; */
     NULL,                                       /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
@@ -1309,7 +1398,7 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataRawX509CertKlass = {
     /* get info */
     NULL,                                       /* xmlSecKeyDataGetTypeMethod getType; */
     NULL,                                       /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                                       /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     NULL,                                       /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -1327,11 +1416,8 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataRawX509CertKlass = {
 };
 
 /**
- * xmlSecMSCryptoKeyDataRawX509CertGetKlass:
- *
- * The raw X509 certificates key data klass.
- *
- * Returns: raw X509 certificates key data klass.
+ * @brief The raw X509 certificates key data klass.
+ * @return raw X509 certificates key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCryptoKeyDataRawX509CertGetKlass(void) {
@@ -1382,5 +1468,10 @@ xmlSecMSCryptoKeyDataRawX509CertBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
     }
     return(0);
 }
+
+#else /* XMLSEC_NO_X509 */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_X509 */

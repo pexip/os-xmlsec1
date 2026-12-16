@@ -1,20 +1,14 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:kw_des
- * @Short_description: DES Key Transport transforms implementation for GCrypt.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_gcrypt_crypto
+ * @brief DES Key Transport transforms implementation for GCrypt.
  */
-
-
 #ifndef XMLSEC_NO_DES
 #include "globals.h"
 
@@ -33,14 +27,14 @@
 
 #include <xmlsec/gcrypt/crypto.h>
 
-#include "../kw_aes_des.h"
+#include "../kw_helpers.h"
 #include "../cast_helpers.h"
 
-/*********************************************************************
+/******************************************************************************
  *
  * DES KW implementation
  *
- *********************************************************************/
+  *****************************************************************************/
 static int       xmlSecGCryptKWDes3GenerateRandom               (xmlSecTransformPtr transform,
                                                                  xmlSecByte * out,
                                                                  xmlSecSize outSize,
@@ -92,21 +86,21 @@ static int      xmlSecGCryptKWDes3Encrypt                       (const xmlSecByt
                                                                  int enc);
 
 
-/*********************************************************************
+/******************************************************************************
  *
  * Triple DES Key Wrap transform context
  *
- ********************************************************************/
+  *****************************************************************************/
 typedef xmlSecTransformKWDes3Ctx xmlSecGCryptKWDes3Ctx,
                                 *xmlSecGCryptKWDes3CtxPtr;
 
 /******************************************************************************
  *
- * Tripple DES KW transforms
+ * Triple DES KW transforms
  *
  * xmlSecTransform + xmlSecGCryptKWDes3Ctx
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(GCryptKWDes3, xmlSecGCryptKWDes3Ctx)
 #define xmlSecGCryptKWDes3Size XMLSEC_TRANSFORM_SIZE(GCryptKWDes3)
 
@@ -134,7 +128,7 @@ static xmlSecTransformKlass xmlSecGCryptKWDes3Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecGCryptKWDes3SetKeyReq,                /* xmlSecTransformSetKeyMethod setKeyReq; */
     xmlSecGCryptKWDes3SetKey,                   /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -147,11 +141,8 @@ static xmlSecTransformKlass xmlSecGCryptKWDes3Klass = {
 };
 
 /**
- * xmlSecGCryptTransformKWDes3GetKlass:
- *
- * The Triple DES key wrapper transform klass.
- *
- * Returns: Triple DES key wrapper transform klass.
+ * @brief The Triple DES key wrapper transform klass.
+ * @return Triple DES key wrapper transform klass.
  */
 xmlSecTransformId
 xmlSecGCryptTransformKWDes3GetKlass(void) {
@@ -233,13 +224,13 @@ xmlSecGCryptKWDes3SetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 
 static int
 xmlSecGCryptKWDes3Execute(xmlSecTransformPtr transform, int last,
-                          xmlSecTransformCtxPtr transformCtx ATTRIBUTE_UNUSED) {
+                          xmlSecTransformCtxPtr transformCtx XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecGCryptKWDes3CtxPtr ctx;
     int ret;
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGCryptTransformKWDes3Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGCryptKWDes3Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGCryptKWDes3GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -252,17 +243,16 @@ xmlSecGCryptKWDes3Execute(xmlSecTransformPtr transform, int last,
     return(0);
 }
 
-/*********************************************************************
+/******************************************************************************
  *
  * DES KW implementation
  *
- *********************************************************************/
+  *****************************************************************************/
 static int
 xmlSecGCryptKWDes3Sha1(xmlSecTransformPtr transform,
                        const xmlSecByte * in, xmlSecSize inSize,
                        xmlSecByte * out, xmlSecSize outSize,
                        xmlSecSize * outWritten) {
-    xmlSecGCryptKWDes3CtxPtr ctx;
     gcry_md_hd_t digestCtx;
     xmlSecByte* outBuf;
     unsigned int outBufSize;
@@ -275,9 +265,6 @@ xmlSecGCryptKWDes3Sha1(xmlSecTransformPtr transform,
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize > 0, -1);
     xmlSecAssert2(outWritten != NULL, -1);
-
-    ctx = xmlSecGCryptKWDes3GetCtx(transform);
-    xmlSecAssert2(ctx != NULL, -1);
 
     outBufSize = gcry_md_get_algo_dlen(GCRY_MD_SHA1);
     xmlSecAssert2(outSize >= outBufSize, -1);
@@ -299,7 +286,7 @@ xmlSecGCryptKWDes3Sha1(xmlSecTransformPtr transform,
 
     outBuf = gcry_md_read(digestCtx, GCRY_MD_SHA1);
     if(outBuf == NULL) {
-        xmlSecGCryptError("gcry_md_read", (gcry_error_t)GPG_ERR_NO_ERROR, NULL);
+        xmlSecInternalError("gcry_md_read", NULL);
         gcry_md_close(digestCtx);
         return(-1);
     }
@@ -313,10 +300,10 @@ xmlSecGCryptKWDes3Sha1(xmlSecTransformPtr transform,
 }
 
 static int
-xmlSecGCryptKWDes3GenerateRandom(xmlSecTransformPtr transform ATTRIBUTE_UNUSED,
+xmlSecGCryptKWDes3GenerateRandom(xmlSecTransformPtr transform XMLSEC_ATTRIBUTE_UNUSED,
                                  xmlSecByte * out, xmlSecSize outSize,
                                  xmlSecSize * outWritten) {
-    UNREFERENCED_PARAMETER(transform);
+    XMLSEC_UNREFERENCED(transform);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize > 0, -1);
     xmlSecAssert2(outWritten != NULL, -1);
@@ -413,9 +400,10 @@ xmlSecGCryptKWDes3Encrypt(const xmlSecByte *key, xmlSecSize keySize,
     gcry_error_t err;
 
     xmlSecAssert2(key != NULL, -1);
-    xmlSecAssert2(keySize >= key_len, -1);
+    xmlSecAssert2(keySize > 0, -1);
+    xmlSecAssert2(keySize == key_len, -1);
     xmlSecAssert2(iv != NULL, -1);
-    xmlSecAssert2(ivSize >= block_len, -1);
+    xmlSecAssert2(ivSize == block_len, -1);
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(inSize > 0, -1);
     xmlSecAssert2(out != NULL, -1);
@@ -466,6 +454,9 @@ xmlSecGCryptKWDes3Encrypt(const xmlSecByte *key, xmlSecSize keySize,
     return(0);
 }
 
+#else /* XMLSEC_NO_DES */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_DES */
-

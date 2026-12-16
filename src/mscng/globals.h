@@ -1,15 +1,16 @@
-/*
- * XML Security Library
+/**
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * globals.h: internal header only used during the compilation
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
-#ifndef __XMLSEC_GLOBALS_H__
-#define __XMLSEC_GLOBALS_H__
+/**
+ * @brief Internal global header for MSCng used during compilation.
+ */
+#ifndef XMLSEC_MSCNG_GLOBALS_H
+#define XMLSEC_MSCNG_GLOBALS_H
 
 /**
  * Use autoconf defines if present.
@@ -18,21 +19,43 @@
 #include "config.h"
 #endif /* HAVE_CONFIG_H */
 
+/**
+ * Add all Windows headers in one place.
+ */
+#define WIN32_NO_STATUS
+#include <windows.h>
+#undef WIN32_NO_STATUS
+#include <wincrypt.h>
+#include <ntstatus.h>
+#include <bcrypt.h>
+#include <ncrypt.h>
+
+#ifndef IN_XMLSEC_CRYPTO
 #define IN_XMLSEC_CRYPTO
+#endif /* IN_XMLSEC_CRYPTO */
+
+#ifndef XMLSEC_PRIVATE
 #define XMLSEC_PRIVATE
+#endif /* XMLSEC_PRIVATE */
+
+
+/* Fallback definitions for symbols missing from older MinGW / Windows SDK headers. */
+#include "xmlsec-mingw.h"
+
+#include <xmlsec/errors.h>
 
 /* Include common error helper macros. */
 #include "../errors_helpers.h"
 
+
 /**
- * xmlSecMSCngLastError:
- * @errorFunction:      the failed function name.
- * @errorObject:        the error specific error object (e.g. transform, key data, etc).
- *
- * Macro. The XMLSec library macro for reporting crypro errors from GetLastError().
+ * @brief Macro. Reports crypto errors from GetLastError().
+ * @details Macro. The XMLSec library macro for reporting crypto errors from GetLastError().
+ * @param errorFunction the failed function name.
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
  */
 #define xmlSecMSCngLastError(errorFunction, errorObject) \
-    {                                                    \
+    do {                                                 \
         DWORD dwError = GetLastError();                  \
         xmlSecError(XMLSEC_ERRORS_HERE,                  \
                     (const char*)(errorObject),          \
@@ -41,18 +64,18 @@
                     "MSCng last error: 0x%08lx",         \
                     (dwError)                            \
         );                                               \
-    }
+    } while(0)
 
 /**
- * xmlSecMSCngNtError:
- * @errorFunction:      the failed function name.
- * @errorObject:        the error specific error object (e.g. transform, key data, etc).
- *
- * Macro. The XMLSec library macro for reporting crypro errors from NTSTATUS.
+ * @brief Macro. Reports crypto errors from NTSTATUS.
+ * @details Macro. The XMLSec library macro for reporting crypto errors from NTSTATUS.
  * See e.g. <http://errorco.de/win32/ntstatus-h/> to look up the matching define.
+ * @param errorFunction the failed function name.
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
+ * @param status the NTSTATUS error code.
  */
 #define xmlSecMSCngNtError(errorFunction, errorObject, status) \
-    {                                                          \
+    do {                                                       \
         xmlSecError(XMLSEC_ERRORS_HERE,                        \
                     (const char*)(errorObject),                \
                     (errorFunction),                           \
@@ -60,20 +83,20 @@
                     "MSCng NTSTATUS: 0x%08lx",                 \
                     (unsigned long)(status)                    \
         );                                                     \
-    }
+    } while(0)
 
- /**
-  * xmlSecMSCngNtError2:
-  * @errorFunction:      the failed function name.
-  * @errorObject:        the error specific error object (e.g. transform, key data, etc).
-  * @msg:                the extra message.
-  * @param:              the extra message param.
-  *
-  * Macro. The XMLSec library macro for reporting crypro errors from NTSTATUS.
-  * See e.g. <http://errorco.de/win32/ntstatus-h/> to look up the matching define.
-  */
+/**
+ * @brief Macro. Reports crypto errors from NTSTATUS.
+ * @details Macro. The XMLSec library macro for reporting crypto errors from NTSTATUS.
+ * See e.g. <http://errorco.de/win32/ntstatus-h/> to look up the matching define.
+ * @param errorFunction the failed function name.
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
+ * @param status the NTSTATUS error code.
+ * @param msg the extra message (must be a string literal, it is concatenated with the backend error suffix at compile time).
+ * @param param the extra message param.
+ */
 #define xmlSecMSCngNtError2(errorFunction, errorObject, status, msg, param) \
-    {                                                          \
+    do {                                                       \
         xmlSecError(XMLSEC_ERRORS_HERE,                        \
                     (const char*)(errorObject),                \
                     (errorFunction),                           \
@@ -82,21 +105,21 @@
                     (param),                                   \
                     (unsigned long)(status)                    \
         );                                                     \
-    }
+    } while(0)
 
-  /**
-   * xmlSecMSCngNtError3:
-   * @errorFunction:      the failed function name.
-   * @errorObject:        the error specific error object (e.g. transform, key data, etc).
-   * @msg:                the extra message.
-   * @param1:             the extra message param1.
-   * @param2:             the extra message param2.
-   *
-   * Macro. The XMLSec library macro for reporting crypro errors from NTSTATUS.
-   * See e.g. <http://errorco.de/win32/ntstatus-h/> to look up the matching define.
-   */
+/**
+ * @brief Macro. Reports crypto errors from NTSTATUS.
+ * @details Macro. The XMLSec library macro for reporting crypto errors from NTSTATUS.
+ * See e.g. <http://errorco.de/win32/ntstatus-h/> to look up the matching define.
+ * @param errorFunction the failed function name.
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
+ * @param status the NTSTATUS error code.
+ * @param msg the extra message (must be a string literal, it is concatenated with the backend error suffix at compile time).
+ * @param param1 the extra message param1.
+ * @param param2 the extra message param2.
+ */
 #define xmlSecMSCngNtError3(errorFunction, errorObject, status, msg, param1, param2) \
-    {                                                          \
+    do {                                                       \
         xmlSecError(XMLSEC_ERRORS_HERE,                        \
                     (const char*)(errorObject),                \
                     (errorFunction),                           \
@@ -106,6 +129,7 @@
                     (param2),                                  \
                     (unsigned long)(status)                    \
         );                                                     \
-    }
+    } while(0)
 
-#endif /* ! __XMLSEC_GLOBALS_H__ */
+
+#endif /* XMLSEC_MSCNG_GLOBALS_H */

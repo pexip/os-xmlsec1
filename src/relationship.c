@@ -1,18 +1,37 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:relationship
- * @Short_description: Relationship transform implementation
- * @Stability: Private
+ * @addtogroup xmlsec_core_transforms
+ * @brief Relationship transform implementation.
+ */
+#include "globals.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <libxml/tree.h>
+
+#include <xmlsec/xmlsec.h>
+#include <xmlsec/xmltree.h>
+#include <xmlsec/list.h>
+#include <xmlsec/transforms.h>
+#include <xmlsec/errors.h>
+
+#include "cast_helpers.h"
+
+#define xmlSecRelationshipXmlNs         BAD_CAST "http://www.w3.org/XML/1998/namespace"
+
+
+/******************************************************************************
  *
- * [Relationship transform](http://standards.iso.org/ittf/PubliclyAvailableStandards/c061796_ISO_IEC_29500-2_2012.zip)
+ * XML Relationship transform
+ *
+ *  * [Relationship transform](http://standards.iso.org/ittf/PubliclyAvailableStandards/c061796_ISO_IEC_29500-2_2012.zip)
  *
  * The relationships transform takes the XML document from the Relationships part and converts
  * it to another XML document.
@@ -67,42 +86,23 @@
  *     characters, as the schema requires that the document has only XML elements and attributes,
  *     but no characters.
  *
+ *   * Step 1 says that versioning instructions are processed with only the Relationships namespace
+ *     treated as known. In non-legacy mode we therefore serialize only elements in the Relationships
+ *     namespace plus unprefixed or built-in xml:* attributes; MCE attributes/elements and other
+ *     foreign-namespaced content are omitted from the canonical output.
+ *
  *   * Step 2, point 4 talks about a SourceType value, but given that neither Microsoft Office, nor LibreOffice
  *     writes that theoretical attribute, the implementation doesn't handle it. If there is a real-world situation
  *     when there will be such an input, then it'll be easy to add support for that. But I didn't want to clutter
- *     the current implementation with details that doesn't seem to be used in practice
- *
- */
-#include "globals.h"
-
-#include <stdlib.h>
-#include <string.h>
-
-#include <libxml/tree.h>
-#include <libxml/xpointer.h>
-#include <libxml/c14n.h>
-
-#include <xmlsec/xmlsec.h>
-#include <xmlsec/xmltree.h>
-#include <xmlsec/keys.h>
-#include <xmlsec/list.h>
-#include <xmlsec/transforms.h>
-#include <xmlsec/errors.h>
-
-#include "cast_helpers.h"
-
-
-/**************************************************************************
- *
- * XML Relationshi transform
+ *     the current implementation with details that don't seem to be used in practice
  *
  * xmlSecTransform + xmlSecRelationshipCtx
  *
- ***************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecRelationshipCtx           xmlSecRelationshipCtx,
                                                 *xmlSecRelationshipCtxPtr;
 struct _xmlSecRelationshipCtx {
-    xmlSecPtrListPtr                    sourceIdList;
+    xmlSecPtrListPtr sourceIdList;
 };
 
 XMLSEC_TRANSFORM_DECLARE(Relationship, xmlSecRelationshipCtx)
@@ -124,7 +124,9 @@ static int              xmlSecRelationshipReadNode        (xmlSecTransformPtr tr
 
 static int              xmlSecTransformRelationshipProcessElementNode(xmlSecTransformPtr transform,
                                                             xmlOutputBufferPtr buf,
-                                                            xmlNodePtr cur);
+                                                            xmlNodePtr cur,
+                                                            unsigned int depth,
+                                                            xmlSecTransformCtxPtr transformCtx);
 
 
 static xmlSecTransformKlass xmlSecRelationshipKlass = {
@@ -142,7 +144,7 @@ static xmlSecTransformKlass xmlSecRelationshipKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformRelationshipPopBin,          /* xmlSecTransformPopBinMethod popBin; */
@@ -154,6 +156,11 @@ static xmlSecTransformKlass xmlSecRelationshipKlass = {
     NULL,                                       /* void* reserved1; */
 };
 
+/**
+ * @brief Gets the Relationship transform klass.
+ *
+ * @return Relationship transform klass.
+ */
 xmlSecTransformId
 xmlSecTransformRelationshipGetKlass(void) {
     return(&xmlSecRelationshipKlass);
@@ -202,188 +209,392 @@ static int
 xmlSecRelationshipReadNode(xmlSecTransformPtr transform, xmlNodePtr node, xmlSecTransformCtxPtr transformCtx) {
     xmlSecRelationshipCtxPtr ctx;
     xmlNodePtr cur;
+    xmlChar* sourceId;
     int ret;
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecTransformRelationshipId), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecRelationshipSize), -1);
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
+
+    /* Collect list of source ids from all RelationshipReference nodes */
     ctx = xmlSecRelationshipGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
 
-    cur = node->children;
-    while(cur != NULL) {
-        if(xmlSecCheckNodeName(cur, xmlSecNodeRelationshipReference, xmlSecRelationshipReferenceNs)) {
-            xmlChar* sourceId;
-
-            sourceId = xmlGetProp(cur, xmlSecRelationshipAttrSourceId);
-            if(sourceId == NULL) {
-                xmlSecInvalidNodeAttributeError(cur, xmlSecRelationshipAttrSourceId,
-                                                NULL, "empty");
-                return(-1);
-            }
-
-            ret = xmlSecPtrListAdd(ctx->sourceIdList, sourceId);
-            if(ret < 0) {
-                xmlSecInternalError("xmlSecPtrListAdd",
-                                    xmlSecTransformGetName(transform));
-                xmlFree(sourceId);
-                return(-1);
-            }
+    for(cur = node->children; cur != NULL; cur = cur->next) {
+        /* we only care about RelationshipReference nodes */
+        if(!xmlSecCheckNodeName(cur, xmlSecNodeRelationshipReference, xmlSecRelationshipReferenceNs)) {
+            continue;
         }
 
-        cur = cur->next;
+        /* which MUST have sourceId attribute. xmlGetProp() returns NULL both when the
+         * attribute is absent and when it cannot allocate the return value, so check
+         * for presence first to report the correct error. */
+        if(!xmlHasProp(cur, xmlSecRelationshipAttrSourceId)) {
+            xmlSecInvalidNodeAttributeError(cur, xmlSecRelationshipAttrSourceId, NULL, "missing");
+            return(-1);
+        }
+        sourceId = xmlGetProp(cur, xmlSecRelationshipAttrSourceId);
+        if(sourceId == NULL) {
+            xmlSecXmlError("xmlGetProp", xmlSecTransformGetName(transform));
+            return(-1);
+        }
+
+        /* add it to the list */
+        ret = xmlSecPtrListAdd(ctx->sourceIdList, sourceId);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecPtrListAdd", xmlSecTransformGetName(transform));
+            xmlFree(sourceId);
+            return(-1);
+        }
+    }
+
+    /* done */
+    return(0);
+}
+
+/*
+ * An item of the list used to collect Relationship elements before sorting:
+ * the element itself plus the (cached) value of its Id attribute. Caching the
+ * Id value avoids re-reading (and re-allocating) the attribute on every
+ * comparison while the list is being sorted.
+ */
+typedef struct _xmlSecRelationshipListItem      xmlSecRelationshipListItem,
+                                                *xmlSecRelationshipListItemPtr;
+struct _xmlSecRelationshipListItem {
+    xmlNodePtr                  node;  /**< the Relationship element. */
+    xmlChar*                    id;  /**< the cached value of the Id attribute (NULL if the element has no Id or it could not be read). */
+};
+
+static void             xmlSecRelationshipListItemDestroy     (xmlSecPtr item);
+
+static xmlSecPtrListKlass xmlSecRelationshipListItemKlass = {
+    BAD_CAST "relationship-list-items",
+    NULL,                                       /* xmlSecPtrDuplicateItemMethod duplicateItem; */
+    xmlSecRelationshipListItemDestroy,          /* xmlSecPtrDestroyItemMethod destroyItem; */
+    NULL,                                       /* xmlSecPtrDebugDumpItemMethod debugDumpItem; */
+    NULL,                                       /* xmlSecPtrDebugDumpItemMethod debugXmlDumpItem; */
+};
+
+/**
+ * @brief Creates a new list item for @p node.
+ * @details The Id attribute of @p node is read once and cached in the new
+ * item. Caller is responsible for freeing the returned item by calling
+ * #xmlSecRelationshipListItemDestroy function.
+ * @param node the pointer to the Relationship element.
+ * @return pointer to the newly allocated item or NULL if an error occurs.
+ */
+static xmlSecRelationshipListItemPtr
+xmlSecRelationshipListItemCreate(xmlNodePtr node) {
+    xmlSecRelationshipListItemPtr item;
+
+    xmlSecAssert2(node != NULL, NULL);
+
+    item = (xmlSecRelationshipListItemPtr)xmlMalloc(sizeof(xmlSecRelationshipListItem));
+    if(item == NULL) {
+        xmlSecMallocError(sizeof(xmlSecRelationshipListItem), NULL);
+        return(NULL);
+    }
+
+    item->node = node;
+    /*
+     * xmlGetProp() returns NULL both when the Id attribute is absent and
+     * when it cannot allocate the return value; in either case the item is
+     * left with no cached Id (the element is dropped later by
+     * xmlSecTransformRelationshipProcessNode, which reports the same
+     * condition).
+     */
+    item->id = xmlGetProp(node, xmlSecRelationshipAttrId);
+    return(item);
+}
+
+static void
+xmlSecRelationshipListItemDestroy(xmlSecPtr item) {
+    xmlSecRelationshipListItemPtr listItem = (xmlSecRelationshipListItemPtr)item;
+
+    xmlSecAssert(item != NULL);
+
+    if(listItem->id != NULL) {
+        xmlFree(listItem->id);
+    }
+    xmlFree(listItem);
+}
+
+/*
+ * Compares two list items by their cached Id value in lexicographical order
+ * (case-sensitive). Items without an Id value sort before items that have
+ * one; two items that both lack an Id compare equal, so the comparator is
+ * a strict weak ordering.
+ */
+static int
+xmlSecTransformRelationshipCompareItems(xmlSecPtr item1, xmlSecPtr item2) {
+    const xmlSecRelationshipListItem* listItem1 = (const xmlSecRelationshipListItem*)item1;
+    const xmlSecRelationshipListItem* listItem2 = (const xmlSecRelationshipListItem*)item2;
+    int ret;
+
+    if((listItem1->id == NULL) && (listItem2->id == NULL)) {
+        ret = 0;
+    } else if(listItem1->id == NULL) {
+        ret = -1;
+    } else if(listItem2->id == NULL) {
+        ret = 1;
+    } else {
+        ret = xmlStrcmp(listItem1->id, listItem2->id);
+    }
+    return(ret);
+}
+
+
+static int
+xmlSecRelationshipCtxFindSourceId(xmlSecRelationshipCtxPtr ctx, const xmlChar* id) {
+    xmlSecSize ii, size;
+
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(id != NULL, -1);
+
+    size = xmlSecPtrListGetSize(ctx->sourceIdList);
+    for(ii = 0; ii < size; ++ii) {
+        if(xmlStrcmp((xmlChar *)xmlSecPtrListGetItem(ctx->sourceIdList, ii), id) == 0) {
+            return(1);
+        }
     }
 
     return(0);
 }
 
-/* Sorts Relationship elements by Id value in lexicographical order. */
 static int
-xmlSecTransformRelationshipCompare(xmlNodePtr node1, xmlNodePtr node2) {
-    xmlChar* id1 = NULL;
-    xmlChar* id2 = NULL;
+xmlSecTransformRelationshipIsOutputElement(xmlNodePtr cur) {
+    xmlSecAssert2(cur != NULL, 0);
+
+    return((cur->ns != NULL) &&
+           (cur->ns->href != NULL) &&
+           (xmlStrcmp(cur->ns->href, xmlSecRelationshipsNs) == 0));
+}
+
+static int
+xmlSecTransformRelationshipIsOutputAttr(xmlAttrPtr attr) {
+    xmlSecAssert2(attr != NULL, 0);
+
+    return((attr->ns == NULL) ||
+           ((attr->ns->href != NULL) &&
+            (xmlStrcmp(attr->ns->href, xmlSecRelationshipXmlNs) == 0)));
+}
+
+
+/*
+ * Step 1 processes versioning instructions with only the Relationships namespace
+ * treated as known, so in non-legacy mode we drop any element outside that
+ * namespace before serialization. Step 2, point 4 then filters surviving
+ * Relationship elements by SourceId.
+ */
+static int
+xmlSecTransformRelationshipProcessNode(xmlSecTransformPtr transform, xmlOutputBufferPtr buf, xmlNodePtr cur, unsigned int depth, xmlSecTransformCtxPtr transformCtx) {
+    xmlSecRelationshipCtxPtr ctx;
     int ret;
 
-    if(node1 == node2) {
+    xmlSecAssert2(transform != NULL, -1);
+    xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2(cur != NULL, -1);
+    xmlSecAssert2(transformCtx != NULL, -1);
+
+    ctx = xmlSecRelationshipGetCtx(transform);
+    xmlSecAssert2(ctx != NULL, -1);
+
+    if(((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY) == 0) &&
+       !xmlSecTransformRelationshipIsOutputElement(cur)) {
         return(0);
     }
-    if(node1 == NULL) {
+
+    if(xmlSecCheckNodeName(cur, xmlSecNodeRelationship, xmlSecRelationshipsNs)) {
+        xmlChar* id = xmlGetProp(cur, xmlSecRelationshipAttrId);
+        if(id == NULL) {
+            /* xmlGetProp() returns NULL both when the Id attribute is absent
+             * and when it cannot allocate the return value. Current behavior
+             * treats either case as "no usable Id", so per step 2, point 4
+             * the node is dropped instead of failing the transform. */
+            return(0);
+        }
+
+        ret = xmlSecRelationshipCtxFindSourceId(ctx, id);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecRelationshipCtxFindSourceId", xmlSecTransformGetName(transform));
+            xmlFree(id);
+            return(-1);
+        }
+        xmlFree(id);
+
+        if(ret == 0) {
+            /* Id is not in the sourceId list, so we skip this node */
+            return(0);
+        }
+    }
+
+    ret = xmlSecTransformRelationshipProcessElementNode(transform, buf, cur, depth, transformCtx);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecTransformRelationshipProcessElementNode", xmlSecTransformGetName(transform));
         return(-1);
     }
-    if(node2 == NULL) {
-        return(1);
-    }
 
-    id1 = xmlGetProp(node1, xmlSecRelationshipAttrId);
-    id2 = xmlGetProp(node2, xmlSecRelationshipAttrId);
-    if(id1 == NULL) {
-        ret = -1;
-        goto done;
-    }
-    if(id2 == NULL) {
-        ret = 1;
-        goto done;
-    }
-
-    ret = xmlStrcmp(id1, id2);
-
-done:
-    if (id1 != NULL) {
-        xmlFree(id1);
-    }
-    if (id2 != NULL) {
-        xmlFree(id2);
-    }
-
-    return ret;
+    /* done */
+    return(0);
 }
 
 /*
- * This is step 2, point 4: if the input sourceId list doesn't contain the Id attribute of the current node,
- * then exclude it from the output, instead of processing it.
+ * This is step 2, point 3: sort elements by Id: we process other elements as-is, but for
+ * Relationship elements we collect them in a list, sort the list in place, and finally
+ * process the elements in the sorted order.
  */
 static int
-xmlSecTransformRelationshipProcessNode(xmlSecTransformPtr transform, xmlOutputBufferPtr buf, xmlNodePtr cur) {
-    int found = -1;
-    xmlSecRelationshipCtxPtr ctx;
+xmlSecTransformRelationshipProcessNodeList(xmlSecTransformPtr transform, xmlOutputBufferPtr buf, xmlNodePtr cur, unsigned int depth, xmlSecTransformCtxPtr transformCtx) {
+    xmlSecPtrListPtr list;
+    xmlSecRelationshipListItemPtr item = NULL;
     xmlSecSize ii;
     int ret;
 
     xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(buf != NULL, -1);
     xmlSecAssert2(cur != NULL, -1);
+    xmlSecAssert2(transformCtx != NULL, -1);
 
-    if(xmlSecCheckNodeName(cur, xmlSecNodeRelationship, xmlSecRelationshipsNs)) {
-        xmlChar* id = xmlGetProp(cur, xmlSecRelationshipAttrId);
-        if(id == NULL) {
-            xmlSecXmlError2("xmlGetProp(xmlSecRelationshipAttrId)",
-                            xmlSecTransformGetName(transform),
-                            "name=%s", xmlSecRelationshipAttrId);
-            return(-1);
-        }
-
-        ctx = xmlSecRelationshipGetCtx(transform);
-        for(ii = 0; ii < xmlSecPtrListGetSize(ctx->sourceIdList); ++ii) {
-            if(xmlStrcmp((xmlChar *)xmlSecPtrListGetItem(ctx->sourceIdList, ii), id) == 0) {
-                found = 1;
-                break;
-            }
-        }
-
-        xmlFree(id);
-
-        if(found < 0) {
-            return(0);
-        }
-    }
-
-    ret = xmlSecTransformRelationshipProcessElementNode(transform, buf, cur);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformRelationshipProcessElementNode",
-                            xmlSecTransformGetName(transform));
+    /* check depth */
+    if((transformCtx->maxDepth > 0) && (depth > transformCtx->maxDepth)) {
+        xmlSecInternalError2("xmlSecTransformRelationshipProcessNodeList", NULL,
+            "recursion level exceeded: level=%u", depth);
         return(-1);
     }
 
-    return(0);
-}
-
-/*
- * This is step 2, point 3: sort elements by Id: we process other elements as-is, but for elements we collect them in a list,
- * then sort, and finally process them (process the head of the list, then pop the head, till the list becomes empty).
- */
-static int
-xmlSecTransformRelationshipProcessNodeList(xmlSecTransformPtr transform, xmlOutputBufferPtr buf, xmlNodePtr cur) {
-    xmlListPtr list;
-    int ret;
-
-    xmlSecAssert2(transform != NULL, -1);
-    xmlSecAssert2(buf != NULL, -1);
-    xmlSecAssert2(cur != NULL, -1);
-
-    list = xmlListCreate(NULL, (xmlListDataCompare)xmlSecTransformRelationshipCompare);
+    list = xmlSecPtrListCreate(&xmlSecRelationshipListItemKlass);
     if(list == NULL) {
-        xmlSecXmlError("xmlListCreate", xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecPtrListCreate", xmlSecTransformGetName(transform));
         return(-1);
     }
 
     for(; cur; cur = cur->next) {
-        if(xmlStrcmp(cur->name, xmlSecNodeRelationship) == 0) {
-            if(xmlListInsert(list, cur) != 0) {
-                xmlSecXmlError("xmlListInsert", xmlSecTransformGetName(transform));
+        /*
+         * Step 3: remove all characters (text nodes) and comments from the Relationships
+         * XML content. Only element nodes are serialized; text/comment/PI nodes are skipped
+         * so they are not written out as spurious <text>/<comment> elements.
+         *
+         * Legacy mode (XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY): restore the old
+         * behaviour and serialize non-element nodes as well.
+         */
+        if(((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY) == 0) &&
+           (cur->type != XML_ELEMENT_NODE)) {
+            continue;
+        }
+
+        /*
+         * Step 2: only Relationship elements in the Relationships namespace are sorted and
+         * filtered. Match on name AND namespace so a foreign element that merely shares the
+         * local name "Relationship" is not mistaken for a real relationship entry.
+         */
+        if(xmlSecCheckNodeName(cur, xmlSecNodeRelationship, xmlSecRelationshipsNs)) {
+            item = xmlSecRelationshipListItemCreate(cur);
+            if(item == NULL) {
+                xmlSecInternalError("xmlSecRelationshipListItemCreate", xmlSecTransformGetName(transform));
+                xmlSecPtrListDestroy(list);
                 return(-1);
             }
-        } else {
-            ret = xmlSecTransformRelationshipProcessNode(transform, buf, cur);
+            ret = xmlSecPtrListAdd(list, (xmlSecPtr)item);
             if(ret < 0) {
-                xmlSecInternalError("xmlSecTransformRelationshipProcessNode",
-                                    xmlSecTransformGetName(transform));
-                xmlListDelete(list);
+                xmlSecInternalError("xmlSecPtrListAdd", xmlSecTransformGetName(transform));
+                xmlSecRelationshipListItemDestroy((xmlSecPtr)item);
+                xmlSecPtrListDestroy(list);
+                return(-1);
+            }
+            item = NULL;
+        } else {
+            ret = xmlSecTransformRelationshipProcessNode(transform, buf, cur, depth, transformCtx);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecTransformRelationshipProcessNode", xmlSecTransformGetName(transform));
+                xmlSecPtrListDestroy(list);
                 return(-1);
             }
         }
     }
 
-    xmlListSort(list);
+    /* sort the collected elements by their cached Id value */
+    ret = xmlSecPtrListSort(list, xmlSecTransformRelationshipCompareItems);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecPtrListSort", xmlSecTransformGetName(transform));
+        xmlSecPtrListDestroy(list);
+        return(-1);
+    }
 
-    while(!xmlListEmpty(list)) {
-        xmlLinkPtr link = xmlListFront(list);
-        xmlNodePtr node = (xmlNodePtr)xmlLinkGetData(link);
+    for(ii = 0; ii < xmlSecPtrListGetSize(list); ++ii) {
+        const xmlSecRelationshipListItem* listItem =
+            (const xmlSecRelationshipListItem*)xmlSecPtrListGetItem(list, ii);
 
-        ret = xmlSecTransformRelationshipProcessNode(transform, buf, node);
+        ret = xmlSecTransformRelationshipProcessNode(transform, buf, listItem->node, depth, transformCtx);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformRelationshipProcessNode",
-                                xmlSecTransformGetName(transform));
-            xmlListDelete(list);
+            xmlSecInternalError("xmlSecTransformRelationshipProcessNode", xmlSecTransformGetName(transform));
+            xmlSecPtrListDestroy(list);
             return(-1);
         }
-
-        xmlListPopFront(list);
     }
 
     /* done */
-    xmlListDelete(list);
+    xmlSecPtrListDestroy(list);
     return(0);
+}
+
+/*
+ * Writes an attribute value, escaping the XML special characters (&, <, >, ") so that the
+ * generated document stays well-formed. Without this, a Target value containing e.g. '&' or '"'
+ * would produce invalid XML that fails to re-parse ("EntityRef: expecting ';'").
+ */
+static int
+xmlSecTransformRelationshipWriteEscapedValue(xmlOutputBufferPtr buf, const xmlChar* value) {
+    xmlChar* escaped;
+    xmlChar* dst;
+    const xmlChar* src;
+    size_t len;
+    int ret;
+
+    xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2(value != NULL, -1);
+
+    /* Worst case every character expands to "&quot;" (6 bytes). */
+    len = strlen((const char*)value);
+    if(len > ((SIZE_MAX - 1U) / 6U)) {
+        xmlSecInvalidSizeError("value", len, ((SIZE_MAX - 1U) / 6U), NULL);
+        return(-1);
+    }
+    escaped = xmlMalloc(len * 6 + 1);
+    if(escaped == NULL) {
+        xmlSecXmlError("xmlMalloc", NULL);
+        return(-1);
+    }
+
+    dst = escaped;
+    for(src = value; *src != '\0'; ++src) {
+        switch(*src) {
+        case '&':
+            memcpy(dst, "&amp;", 5);
+            dst += 5;
+            break;
+        case '<':
+            memcpy(dst, "&lt;", 4);
+            dst += 4;
+            break;
+        case '>':
+            memcpy(dst, "&gt;", 4);
+            dst += 4;
+            break;
+        case '"':
+            memcpy(dst, "&quot;", 6);
+            dst += 6;
+            break;
+        default:
+            *dst++ = *src;
+            break;
+        }
+    }
+    *dst = '\0';
+
+    ret = xmlOutputBufferWriteString(buf, (const char*)escaped);
+    xmlFree(escaped);
+    return(ret);
 }
 
 static int
@@ -411,9 +622,9 @@ xmlSecTransformRelationshipWriteProp(xmlOutputBufferPtr buf, const xmlChar * nam
             xmlSecXmlError("xmlOutputBufferWriteString", NULL);
             return(-1);
         }
-        ret = xmlOutputBufferWriteString(buf, (const char*) value);
+        ret = xmlSecTransformRelationshipWriteEscapedValue(buf, value);
         if(ret < 0) {
-            xmlSecXmlError("xmlOutputBufferWriteString", NULL);
+            xmlSecXmlError("xmlSecTransformRelationshipWriteEscapedValue", NULL);
             return(-1);
         }
         ret = xmlOutputBufferWriteString(buf, "\"");
@@ -426,24 +637,139 @@ xmlSecTransformRelationshipWriteProp(xmlOutputBufferPtr buf, const xmlChar * nam
     return (0);
 }
 
+/*
+ * Writes a single attribute to the output buffer using the attribute itself as
+ * the value source. In non-legacy mode the caller only passes attributes that
+ * survive Step 1 / Step 2 filtering, which means unprefixed attributes plus
+ * built-in xml:* attributes.
+ */
 static int
-xmlSecTransformRelationshipWriteNs(xmlOutputBufferPtr buf, const xmlChar * href) {
-    xmlSecAssert2(buf != NULL, -1);
+xmlSecTransformRelationshipWriteAttribute(xmlSecTransformPtr transform, xmlOutputBufferPtr buf, xmlAttrPtr attr) {
+    xmlChar * value = NULL;
+    xmlChar * nameCopy = NULL;
+    const xmlChar * attrName;
+    size_t prefixLen;
+    size_t nameLen;
+    int ret;
 
-    return(xmlSecTransformRelationshipWriteProp(buf, BAD_CAST "xmlns", (href != NULL) ? href : BAD_CAST ""));
+    xmlSecAssert2(transform != NULL, -1);
+    xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2(attr != NULL, -1);
+
+    /* get correct attribute name */
+    if((attr->ns != NULL) && (attr->ns->prefix != NULL)) {
+        prefixLen = strlen((const char*)attr->ns->prefix);
+        nameLen = strlen((const char*)attr->name);
+        nameCopy = xmlMalloc(prefixLen + nameLen + 2);
+        if(nameCopy == NULL) {
+            xmlSecXmlError("xmlMalloc", NULL);
+            return(-1);
+        }
+        memcpy(nameCopy, attr->ns->prefix, prefixLen);
+        nameCopy[prefixLen] = ':';
+        memcpy(nameCopy + prefixLen + 1, attr->name, nameLen);
+        nameCopy[prefixLen + nameLen + 1] = '\0';
+        attrName = nameCopy;
+    } else {
+        attrName = attr->name;
+    }
+
+    /*
+     * Get the attribute value as raw (unescaped) text. The third argument to
+     * xmlNodeListGetString() is the "inLine" flag: when non-zero it returns the
+     * unescaped content, which xmlSecTransformRelationshipWriteProp() then
+     * escapes exactly once. An attribute without child nodes has an empty value
+     * (e.g. Target=""), so skip the call and serialize an empty string instead
+     * of failing.
+     */
+    if(attr->children != NULL) {
+        value = xmlNodeListGetString(attr->doc, attr->children, 1);
+        if(value == NULL) {
+            xmlSecXmlError("xmlNodeListGetString", xmlSecTransformGetName(transform));
+            xmlFree(nameCopy);
+            return(-1);
+        }
+    }
+
+    /* finally write the attribute to the output; an attribute without child
+     * nodes has an empty value, e.g. Target="" */
+    ret = xmlSecTransformRelationshipWriteProp(buf, attrName, (value != NULL) ? value : BAD_CAST "");
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecTransformRelationshipWriteProp", xmlSecTransformGetName(transform));
+        xmlFree(nameCopy);
+        if(value != NULL) {
+            xmlFree(value);
+        }
+        return(-1);
+    }
+
+    xmlFree(nameCopy);
+    if(value != NULL) {
+        xmlFree(value);
+    }
+    return(0);
 }
 
-
+/*
+ * Write children.
+ *
+ * Step 3, point 2: remove any contents of the Relationship element. In
+ * non-legacy mode a Relationship element is written with no content even
+ * if the (non-conformant) input has content inside it; legacy mode keeps
+ * the old behaviour of serializing the children.
+ */
 static int
-xmlSecTransformRelationshipProcessElementNode(xmlSecTransformPtr transform, xmlOutputBufferPtr buf, xmlNodePtr cur) {
-    xmlAttrPtr attr;
-    int foundTargetMode = 0;
+xmlSecTransformRelationshipProcessElementNodeChildren(
+    xmlSecTransformPtr transform,
+    xmlOutputBufferPtr buf,
+    xmlNodePtr cur,
+    unsigned int depth,
+    xmlSecTransformCtxPtr transformCtx
+) {
     int ret;
 
     xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(buf != NULL, -1);
     xmlSecAssert2(cur != NULL, -1);
     xmlSecAssert2(cur->name != NULL, -1);
+    xmlSecAssert2(transformCtx != NULL, -1);
+
+    /* do nothing if there are no children */
+    if(cur->children == NULL) {
+        return(0);
+    }
+
+    /* in non-legacy mode, skip writing children for the Relationship element */
+    if(
+        ((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY) == 0) &&
+        (xmlSecCheckNodeName(cur, xmlSecNodeRelationship, xmlSecRelationshipsNs) == 1)
+     ) {
+        return(0);
+    }
+
+    /* process the list of child nodes */
+    ret = xmlSecTransformRelationshipProcessNodeList(transform, buf, cur->children, depth + 1, transformCtx);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecTransformRelationshipProcessNodeList", xmlSecTransformGetName(transform));
+        return(-1);
+    }
+
+    return(0);
+}
+
+static int
+xmlSecTransformRelationshipProcessElementNode(xmlSecTransformPtr transform, xmlOutputBufferPtr buf, xmlNodePtr cur, unsigned int depth, xmlSecTransformCtxPtr transformCtx) {
+    xmlAttrPtr attr;
+    xmlNsPtr ns;
+    int foundTargetMode = 0;
+    int relNsWritten = 0;
+    int ret;
+
+    xmlSecAssert2(transform != NULL, -1);
+    xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2(cur != NULL, -1);
+    xmlSecAssert2(cur->name != NULL, -1);
+    xmlSecAssert2(transformCtx != NULL, -1);
 
     /* write open node */
     ret = xmlOutputBufferWriteString(buf, "<");
@@ -459,45 +785,88 @@ xmlSecTransformRelationshipProcessElementNode(xmlSecTransformPtr transform, xmlO
         return(-1);
     }
 
-    /* write namespaces */
-    if(cur->nsDef != NULL) {
-        ret = xmlSecTransformRelationshipWriteNs(buf, cur->nsDef->href);
+    /*
+     * Write namespaces.
+     *
+     * Step 2, point 1: remove all namespace declarations except the Relationships namespace
+    * declaration. Step 1 has already filtered out versioning instructions and
+    * foreign-namespaced content from the serialized output, so we emit only the
+    * namespace binding for Relationships itself here. Foreign namespace
+    * declarations (e.g. xmlns:foo="...") are dropped so they do not leak into
+    * the canonical output.
+     *
+     * Step 2, point 2: remove the Relationships namespace prefix, if it is present. Element
+     * names are written bare, so the Relationships namespace is bound as the default
+     * namespace (xmlns="...") for them to resolve into it.
+     *
+     * Legacy mode (XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY): restore the old behaviour
+     * of writing a single unprefixed xmlns="..." declaration for the first declared namespace,
+     * regardless of whether it is the Relationships namespace.
+     */
+    if((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY) != 0) {
+        if(cur->nsDef != NULL) {
+            ret = xmlSecTransformRelationshipWriteProp(buf, BAD_CAST "xmlns",
+                        (cur->nsDef->href != NULL) ? cur->nsDef->href : BAD_CAST "");
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecTransformRelationshipWriteProp(xmlns)",
+                                    xmlSecTransformGetName(transform));
+                return(-1);
+            }
+        }
+    } else {
+        for(ns = cur->nsDef; ns != NULL; ns = ns->next) {
+            if((ns->href == NULL) || (xmlStrcmp(ns->href, xmlSecRelationshipsNs) != 0)) {
+                continue;
+            }
+            if(relNsWritten) {
+                /* The Relationships namespace is already emitted as the default
+                 * namespace; skip any further declarations bound to it. */
+                continue;
+            }
+            ret = xmlSecTransformRelationshipWriteProp(buf, BAD_CAST "xmlns", ns->href);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecTransformRelationshipWriteProp(xmlns)",
+                                    xmlSecTransformGetName(transform));
+                return(-1);
+            }
+            relNsWritten = 1;
+        }
+    }
+
+    /*
+     * Write attributes.
+     *
+     * This is step 3, point 6: add default value of TargetMode if there is no such attribute.
+     * Only the unprefixed TargetMode attribute counts as present; a namespaced one must not
+     * suppress the default.
+     */
+    for(attr = cur->properties; attr != NULL; attr = attr->next) {
+        if((attr->ns == NULL) && (xmlStrcmp(attr->name, xmlSecRelationshipAttrTargetMode) == 0)) {
+            foundTargetMode = 1;
+        }
+
+        if(((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY) == 0) &&
+           !xmlSecTransformRelationshipIsOutputAttr(attr)) {
+            continue;
+        }
+
+        ret = xmlSecTransformRelationshipWriteAttribute(transform, buf, attr);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformRelationshipWriteNs",
+            xmlSecInternalError("xmlSecTransformRelationshipWriteAttribute",
                                 xmlSecTransformGetName(transform));
             return(-1);
         }
     }
 
     /*
-     *  write attributes:
-     *
-     *  This is step 3, point 6: add default value of TargetMode if there is no such attribute.
+     * Step 3, point 6: add a TargetMode attribute with its default value ("Internal") if this
+     * optional attribute is missing. Only apply to real Relationship elements (Relationships
+     * namespace), not to foreign elements that merely share the local name.
      */
-    for(attr = cur->properties; attr != NULL; attr = attr->next) {
-        xmlChar * value = xmlGetProp(cur, attr->name);
-
-        if(xmlStrcmp(attr->name, xmlSecRelationshipAttrTargetMode) == 0) {
-            foundTargetMode = 1;
-        }
-
-        ret = xmlSecTransformRelationshipWriteProp(buf, attr->name, value);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformRelationshipWriteProp",
-                                xmlSecTransformGetName(transform));
-            xmlFree(value);
-            return(-1);
-        }
-
-        xmlFree(value);
-    }
-
-    /* write TargetMode */
-    if(xmlStrcmp(cur->name, xmlSecNodeRelationship) == 0 && !foundTargetMode) {
+    if(xmlSecCheckNodeName(cur, xmlSecNodeRelationship, xmlSecRelationshipsNs) && !foundTargetMode) {
         ret = xmlSecTransformRelationshipWriteProp(buf, xmlSecRelationshipAttrTargetMode, BAD_CAST "Internal");
         if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformRelationshipWriteProp(TargetMode=Internal)",
-                                xmlSecTransformGetName(transform));
+            xmlSecInternalError("xmlSecTransformRelationshipWriteProp(TargetMode=Internal)", xmlSecTransformGetName(transform));
             return(-1);
         }
     }
@@ -505,37 +874,32 @@ xmlSecTransformRelationshipProcessElementNode(xmlSecTransformPtr transform, xmlO
     /* finish writing open node */
     ret = xmlOutputBufferWriteString(buf, ">");
     if(ret < 0) {
-        xmlSecXmlError("xmlOutputBufferWriteString",
-                            xmlSecTransformGetName(transform));
+        xmlSecXmlError("xmlOutputBufferWriteString", xmlSecTransformGetName(transform));
         return(-1);
     }
 
-    /* write children */
-    if(cur->children != NULL) {
-        ret = xmlSecTransformRelationshipProcessNodeList(transform, buf, cur->children);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformRelationshipProcessNodeList",
-                                xmlSecTransformGetName(transform));
-            return(-1);
-        }
+    /*
+     * Write children.
+     */
+    ret = xmlSecTransformRelationshipProcessElementNodeChildren(transform, buf, cur, depth, transformCtx);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecTransformRelationshipProcessElementNodeChildren", xmlSecTransformGetName(transform));
+        return(-1);
     }
 
     /* write closing node */
     ret = xmlOutputBufferWriteString(buf, "</");
     if(ret < 0) {
-        xmlSecXmlError("xmlOutputBufferWriteString",
-                            xmlSecTransformGetName(transform));
+        xmlSecXmlError("xmlOutputBufferWriteString", xmlSecTransformGetName(transform));
         return(-1);
     }
     ret = xmlOutputBufferWriteString(buf, (const char *)cur->name);
     if(ret < 0) {
-        xmlSecXmlError("xmlOutputBufferWriteString",
-                            xmlSecTransformGetName(transform));
+        xmlSecXmlError("xmlOutputBufferWriteString", xmlSecTransformGetName(transform));
         return(-1);
     }
     if(xmlOutputBufferWriteString(buf, ">") < 0) {
-        xmlSecXmlError("xmlOutputBufferWriteString",
-                            xmlSecTransformGetName(transform));
+        xmlSecXmlError("xmlOutputBufferWriteString", xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -544,18 +908,35 @@ xmlSecTransformRelationshipProcessElementNode(xmlSecTransformPtr transform, xmlO
 }
 
 static int
-xmlSecTransformRelationshipExecute(xmlSecTransformPtr transform, xmlOutputBufferPtr buf, xmlDocPtr doc) {
+xmlSecTransformRelationshipExecute(xmlSecTransformPtr transform, xmlOutputBufferPtr buf, xmlDocPtr doc, xmlSecTransformCtxPtr transformCtx) {
     int ret;
 
     xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(buf != NULL, -1);
     xmlSecAssert2(doc != NULL, -1);
+    xmlSecAssert2(transformCtx != NULL, -1);
+
+    /*
+     * In non-legacy mode the top-level content must be in the Relationships namespace;
+     * otherwise the whole document would be silently dropped and the transform would
+     * produce empty output. Fail explicitly instead.
+     */
+    if((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY) == 0) {
+        xmlNodePtr top;
+        for(top = doc->children; top != NULL; top = top->next) {
+            if((top->type == XML_ELEMENT_NODE) &&
+               !xmlSecTransformRelationshipIsOutputElement(top)) {
+                xmlSecInvalidNodeContentError(top, xmlSecTransformGetName(transform),
+                    "top-level node is not in the Relationships namespace");
+                return(-1);
+            }
+        }
+    }
 
     if(doc->children != NULL) {
-        ret = xmlSecTransformRelationshipProcessNodeList(transform, buf, doc->children);
+        ret = xmlSecTransformRelationshipProcessNodeList(transform, buf, doc->children, 0, transformCtx);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformRelationshipProcessNodeList",
-                                xmlSecTransformGetName(transform));
+            xmlSecInternalError("xmlSecTransformRelationshipProcessNodeList", xmlSecTransformGetName(transform));
             return(-1);
         }
     }
@@ -570,6 +951,7 @@ xmlSecTransformRelationshipPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPt
     xmlSecRelationshipCtxPtr ctx;
     int ret;
 
+    xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(nodes != NULL, -1);
     xmlSecAssert2(nodes->doc != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
@@ -586,7 +968,7 @@ xmlSecTransformRelationshipPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPt
     case xmlSecTransformStatusFinished:
        return(0);
     default:
-       xmlSecInvalidTransfromStatusError(transform);
+       xmlSecInvalidTransformStatusError(transform);
        return(-1);
     }
     xmlSecAssert2(transform->status == xmlSecTransformStatusWorking, -1);
@@ -595,30 +977,38 @@ xmlSecTransformRelationshipPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPt
     if(transform->next != NULL) {
        buf = xmlSecTransformCreateOutputBuffer(transform->next, transformCtx);
        if(buf == NULL) {
-           xmlSecInternalError("xmlSecTransformCreateOutputBuffer",
-                               xmlSecTransformGetName(transform));
+           xmlSecInternalError("xmlSecTransformCreateOutputBuffer", xmlSecTransformGetName(transform));
+           transform->status = xmlSecTransformStatusFail;
            return(-1);
        }
     } else {
        buf = xmlSecBufferCreateOutputBuffer(&(transform->outBuf));
        if(buf == NULL) {
-           xmlSecInternalError("xmlSecBufferCreateOutputBuffer",
-                               xmlSecTransformGetName(transform));
+           xmlSecInternalError("xmlSecBufferCreateOutputBuffer", xmlSecTransformGetName(transform));
+           transform->status = xmlSecTransformStatusFail;
            return(-1);
        }
     }
 
-    ret = xmlSecTransformRelationshipExecute(transform, buf, nodes->doc);
+    ret = xmlSecTransformRelationshipExecute(transform, buf, nodes->doc, transformCtx);
     if(ret < 0) {
-       xmlSecInternalError("xmlSecTransformRelationshipExecute",
-                           xmlSecTransformGetName(transform));
+       xmlSecInternalError("xmlSecTransformRelationshipExecute", xmlSecTransformGetName(transform));
+       /* the buffer must be closed to release it (the IO buffer is only
+        * freed by its close callback). The close pushes the partial data
+        * into the next transform, which is harmless here: the whole
+        * operation is aborted and the produced data is discarded */
        (void)xmlOutputBufferClose(buf);
+       /* discard any partial output produced before the failure so it
+        * cannot be picked up by a later operation and mark the transform as failed */
+       xmlSecBufferEmpty(&(transform->outBuf));
+       transform->status = xmlSecTransformStatusFail;
        return(-1);
     }
 
     ret = xmlOutputBufferClose(buf);
     if(ret < 0) {
        xmlSecXmlError("xmlOutputBufferClose", xmlSecTransformGetName(transform));
+       transform->status = xmlSecTransformStatusFail;
        return(-1);
     }
     transform->status = xmlSecTransformStatusFinished;
@@ -627,91 +1017,20 @@ xmlSecTransformRelationshipPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPt
 
 static int
 xmlSecTransformRelationshipPopBin(xmlSecTransformPtr transform, xmlSecByte* data, xmlSecSize maxDataSize, xmlSecSize* dataSize, xmlSecTransformCtxPtr transformCtx) {
-    xmlSecBufferPtr out;
-    int ret;
-
-    xmlSecAssert2(data != NULL, -1);
-    xmlSecAssert2(dataSize != NULL, -1);
-    xmlSecAssert2(transformCtx != NULL, -1);
-
-    out = &(transform->outBuf);
-    if(transform->status == xmlSecTransformStatusNone) {
-       xmlOutputBufferPtr buf;
-
-       xmlSecAssert2(transform->inNodes == NULL, -1);
-
-       if(transform->prev == NULL) {
-           (*dataSize) = 0;
-           transform->status = xmlSecTransformStatusFinished;
-           return(0);
-       }
-
-       /* get xml data from previous transform */
-       ret = xmlSecTransformPopXml(transform->prev, &(transform->inNodes), transformCtx);
-       if(ret < 0) {
-           xmlSecInternalError("xmlSecTransformPopXml",
-                               xmlSecTransformGetName(transform));
-           return(-1);
-       }
-
-       /* dump everything to internal buffer */
-       buf = xmlSecBufferCreateOutputBuffer(out);
-       if(buf == NULL) {
-           xmlSecInternalError("xmlSecBufferCreateOutputBuffer",
-                               xmlSecTransformGetName(transform));
-           return(-1);
-       }
-
-       ret = xmlC14NExecute(transform->inNodes->doc, (xmlC14NIsVisibleCallback)xmlSecNodeSetContains, transform->inNodes, XML_C14N_1_0, NULL, 0, buf);
-       if(ret < 0) {
-            xmlSecInternalError("xmlC14NExecute",
-                                xmlSecTransformGetName(transform));
-           (void)xmlOutputBufferClose(buf);
-           return(-1);
-       }
-
-       ret = xmlOutputBufferClose(buf);
-       if(ret < 0) {
-           xmlSecXmlError("xmlOutputBufferClose", xmlSecTransformGetName(transform));
-           return(-1);
-       }
-       transform->status = xmlSecTransformStatusWorking;
-    }
-
-    if(transform->status == xmlSecTransformStatusWorking) {
-       xmlSecSize outSize;
-
-       /* return chunk after chunk */
-       outSize = xmlSecBufferGetSize(out);
-       if(outSize > maxDataSize) {
-           outSize = maxDataSize;
-       }
-       if(outSize > XMLSEC_TRANSFORM_BINARY_CHUNK) {
-           outSize = XMLSEC_TRANSFORM_BINARY_CHUNK;
-       }
-       if(outSize > 0) {
-           xmlSecAssert2(xmlSecBufferGetData(out), -1);
-
-           memcpy(data, xmlSecBufferGetData(out), outSize);
-           ret = xmlSecBufferRemoveHead(out, outSize);
-           if(ret < 0) {
-               xmlSecInternalError2("xmlSecBufferRemoveHead",
-                                    xmlSecTransformGetName(transform),
-                                    "size=" XMLSEC_SIZE_FMT, outSize);
-               return(-1);
-           }
-       } else if(xmlSecBufferGetSize(out) == 0) {
-           transform->status = xmlSecTransformStatusFinished;
-       }
-       (*dataSize) = outSize;
-    } else if(transform->status == xmlSecTransformStatusFinished) {
-       /* the only way we can get here is if there is no output */
-       xmlSecAssert2(xmlSecBufferGetSize(out) == 0, -1);
-       (*dataSize) = 0;
-    } else {
-       xmlSecInvalidTransfromStatusError(transform);
-       return(-1);
-    }
-
-    return(0);
+    /*
+     * Intentionally unimplemented. The xmlsec1 sign/verify and encrypt/decrypt flows drive
+     * the transform chain in push mode only: a parser is inserted before this transform (to
+     * turn the input bytes into XML) and its PushXml serializes the result and writes it
+     * straight into the following transform, so the pull-style PopBin entry point is never
+     * reached. The popBin method pointer is kept set solely so that data-type negotiation
+     * (xmlSecTransformConnect) still reports a "Bin" output and inserts the required parser
+     * after this transform; if it is ever invoked we fail loudly rather than produce output.
+     */
+    (void)transform;
+    (void)data;
+    (void)maxDataSize;
+    (void)dataSize;
+    (void)transformCtx;
+    xmlSecNotImplementedError("xmlSecTransformRelationshipPopBin");
+    return(-1);
 }

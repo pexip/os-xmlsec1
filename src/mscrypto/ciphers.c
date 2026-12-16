@@ -1,26 +1,18 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:ciphers
- * @Short_description: Ciphers transforms implementation for Microsoft Crypto API.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_mscrypto_crypto
+ * @brief Ciphers transforms implementation for MSCrypto.
  */
-
 #include "globals.h"
 
 #include <string.h>
-
-#include <windows.h>
-#include <wincrypt.h>
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
@@ -33,11 +25,11 @@
 #include "../cast_helpers.h"
 #include "../keysdata_helpers.h"
 
-/**************************************************************************
+/******************************************************************************
  *
  * Internal MSCrypto Block cipher CTX
  *
- *****************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecMSCryptoBlockCipherCtx            xmlSecMSCryptoBlockCipherCtx,
                                                         *xmlSecMSCryptoBlockCipherCtxPtr;
 struct _xmlSecMSCryptoBlockCipherCtx {
@@ -96,6 +88,11 @@ xmlSecMSCryptoBlockCipherCtxInit(xmlSecMSCryptoBlockCipherCtxPtr ctx,
         unsigned char* iv;
 
         /* allocate space for IV */
+        if(outSize > XMLSEC_SIZE_MAX - blockSize) {
+            xmlSecInternalError3("xmlSecBufferSetSize", cipherName,
+                "outSize=" XMLSEC_SIZE_FMT "; blockSize=" XMLSEC_SIZE_FMT, outSize, blockSize);
+            return(-1);
+        }
         ret = xmlSecBufferSetSize(out, outSize + blockSize);
         if(ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetSize", cipherName,
@@ -162,7 +159,7 @@ xmlSecMSCryptoBlockCipherCtxUpdate(xmlSecMSCryptoBlockCipherCtxPtr ctx,
 
     dwBlockLenBitsLen = sizeof(dwBlockLenBits);
     if (!CryptGetKeyParam(ctx->cryptKey, KP_BLOCKLEN, (BYTE *)&dwBlockLenBits, &dwBlockLenBitsLen, 0)) {
-        xmlSecMSCryptoError("CryptSetKeyParam", cipherName);
+        xmlSecMSCryptoError("CryptGetKeyParam", cipherName);
         return(-1);
     }
     dwBlockLen = dwBlockLenBits / 8;
@@ -185,7 +182,13 @@ xmlSecMSCryptoBlockCipherCtxUpdate(xmlSecMSCryptoBlockCipherCtxPtr ctx,
     }
     inSize = inBlocks * blockSize;
 
-    /* we write out the input size plus may be one block */
+    /* we write out the input size plus maybe one block */
+    if(outSize > XMLSEC_SIZE_MAX - inSize - blockSize) {
+        xmlSecInternalError4("xmlSecBufferSetMaxSize", cipherName,
+            "outSize=" XMLSEC_SIZE_FMT "; inSize=" XMLSEC_SIZE_FMT "; blockSize=" XMLSEC_SIZE_FMT,
+            outSize, inSize, blockSize);
+        return(-1);
+    }
     ret = xmlSecBufferSetMaxSize(out, outSize + inSize + blockSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetMaxSize", cipherName,
@@ -207,8 +210,10 @@ xmlSecMSCryptoBlockCipherCtxUpdate(xmlSecMSCryptoBlockCipherCtxPtr ctx,
             return(-1);
         }
     } else {
-        if (!CryptDecrypt(ctx->cryptKey, 0, FALSE, 0, outBuf, &dwCLen)) {
-            xmlSecMSCryptoError("CryptSetKeyDecrypt", cipherName);
+        /* inSize can be 0 when the input holds exactly one block: it is
+         * kept for the padding check in CtxFinal, so skip the call */
+        if ((inSize > 0) && !CryptDecrypt(ctx->cryptKey, 0, FALSE, 0, outBuf, &dwCLen)) {
+            xmlSecMSCryptoError("CryptDecrypt", cipherName);
             return(-1);
         }
     }
@@ -279,7 +284,12 @@ xmlSecMSCryptoBlockCipherCtxFinal(xmlSecMSCryptoBlockCipherCtxPtr ctx,
         }
         inBuf = xmlSecBufferGetData(in);
 
-        /* create random padding */
+        /* create random padding: the XML-ENC padding scheme used by this backend
+         * fills the pad bytes with random data and puts the pad length in the
+         * last byte only (matching the legacy MS CSPs and the mscng backend).
+         * Note this is NOT standard PKCS#7 padding: strict decoders (e.g. OpenSSL)
+         * reject such output; interop with other stacks is by design limited to
+         * same-scheme producers. */
         if(blockSize > (inSize + 1)) {
             XMLSEC_SAFE_CAST_SIZE_TO_ULONG((blockSize - inSize - 1), dwCLen, return(-1), cipherName);
             if (!CryptGenRandom(ctx->cryptProvider, dwCLen, inBuf + inSize)) {
@@ -298,6 +308,11 @@ xmlSecMSCryptoBlockCipherCtxFinal(xmlSecMSCryptoBlockCipherCtxPtr ctx,
     }
 
     /* process last block */
+    if(outSize > XMLSEC_SIZE_MAX - 2 * blockSize) {
+        xmlSecInternalError3("xmlSecBufferSetMaxSize", cipherName,
+            "outSize=" XMLSEC_SIZE_FMT "; blockSize=" XMLSEC_SIZE_FMT, outSize, blockSize);
+        return(-1);
+    }
     ret = xmlSecBufferSetMaxSize(out, outSize + 2 * blockSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetMaxSize", cipherName,
@@ -311,8 +326,7 @@ xmlSecMSCryptoBlockCipherCtxFinal(xmlSecMSCryptoBlockCipherCtxPtr ctx,
     if(encrypt) {
         DWORD dwBufLen;
 
-        /* Set process last block to false, since we handle padding ourselves, and MSCrypto padding
-         * can be skipped. I hope this will work .... */
+        /* Padding is handled manually above; pass fFinal=FALSE and dwFlags=0 so the provider does not add its own padding. */
         XMLSEC_SAFE_CAST_SIZE_TO_ULONG((inSize + blockSize), dwBufLen, return(-1), cipherName);
         if(!CryptEncrypt(ctx->cryptKey, 0, FALSE, 0, outBuf, &dwCLen, dwBufLen)) {
             xmlSecMSCryptoError("CryptEncrypt", cipherName);
@@ -332,13 +346,20 @@ xmlSecMSCryptoBlockCipherCtxFinal(xmlSecMSCryptoBlockCipherCtxPtr ctx,
     }
 
     if(encrypt == 0) {
-        /* check padding */
-        if(inSize < outBuf[blockSize - 1]) {
+        xmlSecSize padLen;
+
+        /* check padding: only the trailing length byte is validated (pad != 0,
+         * pad <= block size). The preceding pad bytes are random (see the
+         * encrypt-side comment above) and the XML-ENC spec constrains only the
+         * final byte, so they are deliberately NOT compared; this asymmetry with
+         * strict PKCS#7 decoders is intentional for legacy MS CSP interop. */
+        padLen = outBuf[blockSize - 1];
+        if((padLen == 0) || (inSize < padLen)) {
             xmlSecInvalidSizeLessThanError("Input data padding",
-                    inSize, outBuf[blockSize - 1], cipherName);
+                    inSize, padLen, cipherName);
             return(-1);
         }
-        outSize += inSize - outBuf[blockSize - 1];
+        outSize += inSize - padLen;
     } else {
         outSize += inSize;
     }
@@ -364,7 +385,7 @@ xmlSecMSCryptoBlockCipherCtxFinal(xmlSecMSCryptoBlockCipherCtxPtr ctx,
  *
  *  Block Cipher transforms
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(MSCryptoBlockCipher, xmlSecMSCryptoBlockCipherCtx)
 #define xmlSecMSCryptoBlockCipherSize XMLSEC_TRANSFORM_SIZE(MSCryptoBlockCipher)
 
@@ -463,7 +484,7 @@ xmlSecMSCryptoBlockCipherInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_AES */
 
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -651,10 +672,10 @@ xmlSecMSCryptoBlockCipherExecute(xmlSecTransformPtr transform, int last, xmlSecT
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else if(transform->status == xmlSecTransformStatusNone) {
-        /* the only way we can get here is if there is no enough data in the input */
+        /* the only way we can get here is if there is not enough data in the input */
         xmlSecAssert2(last == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -662,11 +683,11 @@ xmlSecMSCryptoBlockCipherExecute(xmlSecTransformPtr transform, int last, xmlSecT
 }
 
 #ifndef XMLSEC_NO_AES
-/*********************************************************************
+/******************************************************************************
  *
  * AES CBC cipher transforms
  *
- ********************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoAes128CbcKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
@@ -695,11 +716,8 @@ static xmlSecTransformKlass xmlSecMSCryptoAes128CbcKlass = {
 };
 
 /**
- * xmlSecMSCryptoTransformAes128CbcGetKlass:
- *
- * AES 128 CBC encryption transform klass.
- *
- * Returns: pointer to AES 128 CBC encryption transform.
+ * @brief AES 128 CBC encryption transform klass.
+ * @return pointer to AES 128 CBC encryption transform.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformAes128CbcGetKlass(void) {
@@ -734,11 +752,8 @@ static xmlSecTransformKlass xmlSecMSCryptoAes192CbcKlass = {
 };
 
 /**
- * xmlSecMSCryptoTransformAes192CbcGetKlass:
- *
- * AES 192 CBC encryption transform klass.
- *
- * Returns: pointer to AES 192 CBC encryption transform.
+ * @brief AES 192 CBC encryption transform klass.
+ * @return pointer to AES 192 CBC encryption transform.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformAes192CbcGetKlass(void) {
@@ -773,11 +788,8 @@ static xmlSecTransformKlass xmlSecMSCryptoAes256CbcKlass = {
 };
 
 /**
- * xmlSecMSCryptoTransformAes256CbcGetKlass:
- *
- * AES 256 CBC encryption transform klass.
- *
- * Returns: pointer to AES 256 CBC encryption transform.
+ * @brief AES 256 CBC encryption transform klass.
+ * @return pointer to AES 256 CBC encryption transform.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformAes256CbcGetKlass(void) {
@@ -790,8 +802,8 @@ xmlSecMSCryptoTransformAes256CbcGetKlass(void) {
 #ifndef XMLSEC_NO_DES
 static xmlSecTransformKlass xmlSecMSCryptoDes3CbcKlass = {
     /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),       /* size_t klassSize */
-    xmlSecMSCryptoBlockCipherSize,      /* size_t objSize */
+    sizeof(xmlSecTransformKlass),       /* xmlSecSize klassSize */
+    xmlSecMSCryptoBlockCipherSize,      /* xmlSecSize objSize */
 
     xmlSecNameDes3Cbc,                  /* const xmlChar* name; */
     xmlSecHrefDes3Cbc,                  /* const xmlChar* href; */
@@ -816,11 +828,8 @@ static xmlSecTransformKlass xmlSecMSCryptoDes3CbcKlass = {
 };
 
 /**
- * xmlSecMSCryptoTransformDes3CbcGetKlass:
- *
- * Triple DES CBC encryption transform klass.
- *
- * Returns: pointer to Triple DES encryption transform.
+ * @brief Triple DES CBC encryption transform klass.
+ * @return pointer to Triple DES encryption transform.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformDes3CbcGetKlass(void) {

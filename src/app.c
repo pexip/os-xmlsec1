@@ -1,34 +1,21 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:app
- * @Short_description: Crypto-engine independent application support functions.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_core_app
+ * @brief High-level helper functions for application integration.
  */
-
 #include "globals.h"
 
 #ifndef XMLSEC_NO_CRYPTO_DYNAMIC_LOADING
 
-#include <stdlib.h>
-#include <stdio.h>
-#include <stdarg.h>
-#include <string.h>
-#include <time.h>
-
-#include <libxml/tree.h>
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/app.h>
-#include <xmlsec/list.h>
+#include <xmlsec/dl.h>
 #include <xmlsec/keysdata.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keysmngr.h>
@@ -36,1531 +23,2590 @@
 #include <xmlsec/private.h>
 #include <xmlsec/errors.h>
 
+
+static const char missingMethodError[] = "Crypto library was not loaded or the method is missing in the dynamically loaded library: %s";
+
 /******************************************************************************
  *
  * Crypto Init/shutdown
  *
- *****************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecCryptoInit:
+ * @brief Initializes the XMLSec crypto engine.
+ * @details XMLSec library specific crypto engine initialization.
  *
- * XMLSec library specific crypto engine initialization.
+ * Note: The application SHOULD NOT initialize the XML Security Library
+ * more than once per process.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoInit(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoInit == NULL)) {
-        xmlSecNotImplementedError("cryptoInit");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoInit == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoInit");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoInit());
+    return(functions->cryptoInit());
 }
 
 /**
- * xmlSecCryptoShutdown:
+ * @brief Shuts down the XMLSec crypto engine.
+ * @details XMLSec library specific crypto engine shutdown.
  *
- * XMLSec library specific crypto engine shutdown.
+ * Note: Once this function has been called it might be
+ * impossible to reinitialise the library correctly.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoShutdown(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoShutdown == NULL)) {
-        xmlSecNotImplementedError("cryptoShutdown");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoShutdown == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoShutdown");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoShutdown());
+    return(functions->cryptoShutdown());
 }
 
 /**
- * xmlSecCryptoKeysMngrInit:
- * @mngr:               the pointer to keys manager.
- *
- * Adds crypto specific key data stores in keys manager.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Adds crypto key data stores to the keys manager.
+ * @details Adds crypto specific key data stores to the keys manager.
+ * @param mngr the pointer to keys manager.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoKeysMngrInit(xmlSecKeysMngrPtr mngr) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoKeysMngrInit == NULL)) {
-        xmlSecNotImplementedError("cryptoKeysMngrInit");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoKeysMngrInit == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoKeysMngrInit");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoKeysMngrInit(mngr));
+    return(functions->cryptoKeysMngrInit(mngr));
 }
 
 /******************************************************************************
  *
  * Key data ids
  *
- *****************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecKeyDataAesGetKlass:
- *
- * The AES key data klass.
- *
- * Returns: AES key data klass or NULL if an error occurs
+ * @brief The AES key data klass.
+ * @return AES key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the AES key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataAesGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataAesGetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataAesGetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataAesGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataAesGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataAesGetKlass());
+    return(functions->keyDataAesGetKlass());
 }
 
 /**
- * xmlSecKeyDataDesGetKlass:
- *
- * The DES key data klass.
- *
- * Returns: DES key data klass or NULL if an error occurs
+ * @brief The Camellia key data klass.
+ * @return Camellia key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the Camellia key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataCamelliaGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataCamelliaGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataCamelliaGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataCamelliaGetKlass());
+}
+
+/**
+ * @brief The ChaCha20 key data klass.
+ * @return ChaCha20 key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the ChaCha20 key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataChaCha20GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataChaCha20GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataChaCha20GetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataChaCha20GetKlass());
+}
+
+/**
+ * @brief The ConcatKDF key data klass.
+ * @return ConcatKDF key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the ConcatKDF key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataConcatKdfGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataConcatKdfGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataConcatKdfGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataConcatKdfGetKlass());
+}
+
+/**
+ * @brief The DES key data klass.
+ * @return DES key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the DES key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataDesGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataDesGetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataDesId");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataDesGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataDesGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataDesGetKlass());
+    return(functions->keyDataDesGetKlass());
 }
 
 /**
- * xmlSecKeyDataDsaGetKlass:
- *
- * The DSA key data klass.
- *
- * Returns: DSA key data klass or NULL if an error occurs
+ * @brief The DH key data klass.
+ * @return DH key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the DH key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataDhGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataDhGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataDhGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataDhGetKlass());
+}
+
+/**
+ * @brief The DSA key data klass.
+ * @return DSA key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the DSA key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataDsaGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataDsaGetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataDsaGetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataDsaGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataDsaGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataDsaGetKlass());
+    return(functions->keyDataDsaGetKlass());
 }
 
 /**
- * xmlSecKeyDataEcdsaGetKlass:
- *
- * The ECDSA key data klass.
- *
- * Returns: ECDSA key data klass or NULL if an error occurs
- * (xmlsec-crypto library is not loaded or the ECDSA key data
+ * @brief The EC key data klass.
+ * @return EC key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the EC key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
-xmlSecKeyDataEcdsaGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataEcdsaGetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataEcdsaGetKlass");
+xmlSecKeyDataEcGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataEcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataEcGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataEcdsaGetKlass());
+    return(functions->keyDataEcGetKlass());
 }
 
 /**
- * xmlSecKeyDataGost2001GetKlass:
- *
- * The GOST2001 key data klass.
- *
- * Returns: GOST2001 key data klass or NULL if an error occurs
+ * @brief The GOST2001 key data klass.
+ * @return GOST2001 key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the GOST2001 key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataGost2001GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataGost2001GetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataGost2001GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataGost2001GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataGost2001GetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataGost2001GetKlass());
+    return(functions->keyDataGost2001GetKlass());
 }
 
 /**
- * xmlSecKeyDataGostR3410_2012_256GetKlass:
- *
- * The GOST R 34.10-2012 256 bit key data klass.
- *
- * Returns: GOST R 34.10-2012 256 bit key data klass or NULL if an error occurs
+ * @brief The GOST R 34.10-2012 256 bit key data klass.
+ * @return GOST R 34.10-2012 256 bit key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the GOST R 34.10-2012 key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataGostR3410_2012_256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataGostR3410_2012_256GetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataGostR3410_2012_256GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataGostR3410_2012_256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataGostR3410_2012_256GetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataGostR3410_2012_256GetKlass());
+    return(functions->keyDataGostR3410_2012_256GetKlass());
 }
 
 /**
- * xmlSecKeyDataGostR3410_2012_512GetKlass:
- *
- * The GOST R 34.10-2012 512 bit key data klass.
- *
- * Returns: GOST R 34.10-2012 512 bit key data klass or NULL if an error occurs
+ * @brief The GOST R 34.10-2012 512 bit key data klass.
+ * @return GOST R 34.10-2012 512 bit key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the GOST R 34.10-2012 key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataGostR3410_2012_512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataGostR3410_2012_512GetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataGostR3410_2012_512GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataGostR3410_2012_512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataGostR3410_2012_512GetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataGostR3410_2012_512GetKlass());
+    return(functions->keyDataGostR3410_2012_512GetKlass());
 }
 
 /**
- * xmlSecKeyDataHmacGetKlass:
- *
- * The HMAC key data klass.
- *
- * Returns: HMAC key data klass or NULL if an error occurs
+ * @brief The HMAC key data klass.
+ * @return HMAC key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the HMAC key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataHmacGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataHmacGetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataHmacGetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataHmacGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataHmacGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataHmacGetKlass());
+    return(functions->keyDataHmacGetKlass());
 }
 
 /**
- * xmlSecKeyDataRsaGetKlass:
- *
- * The RSA key data klass.
- *
- * Returns: RSA key data klass or NULL if an error occurs
+ * @brief The HKDF key data klass.
+ * @return HKDF key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the HKDF key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataHkdfGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataHkdfGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataHkdfGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataHkdfGetKlass());
+}
+
+/**
+ * @brief The PBKDF2 key data klass.
+ * @return PBKDF2 key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the PBKDF2 key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataPbkdf2GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataPbkdf2GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataPbkdf2GetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataPbkdf2GetKlass());
+}
+
+/**
+ * @brief The RSA key data klass.
+ * @return RSA key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the RSA key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataRsaGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataRsaGetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataRsaGetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataRsaGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataRsaGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataRsaGetKlass());
+    return(functions->keyDataRsaGetKlass());
 }
 
 /**
- * xmlSecKeyDataX509GetKlass:
- *
- * The X509 key data klass.
- *
- * Returns: X509 key data klass or NULL if an error occurs
+ * @brief The ML-DSA key data klass.
+ * @return ML-DSA key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the ML-DSA key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataMLDSAGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataMLDSAGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataMLDSAGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataMLDSAGetKlass());
+}
+
+/**
+ * @brief The ML-KEM key data klass.
+ * @return ML-KEM key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the ML-KEM key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataMLKEMGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataMLKEMGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataMLKEMGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataMLKEMGetKlass());
+}
+
+/**
+ * @brief The SLH-DSA key data klass.
+ * @return SLH-DSA key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the SLH-DSA key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataSLHDSAGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataSLHDSAGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataSLHDSAGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataSLHDSAGetKlass());
+}
+
+/**
+ * @brief The EdDSA key data klass.
+ * @return EdDSA key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the EdDSA key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataEdDSAGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataEdDSAGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataEdDSAGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataEdDSAGetKlass());
+}
+
+/**
+ * @brief The XDH key data klass.
+ * @return XDH key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the XDH key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataXdhGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataXdhGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataXdhGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataXdhGetKlass());
+}
+
+/**
+ * @brief The X509 key data klass.
+ * @return X509 key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the X509 key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataX509GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataX509GetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataX509GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataX509GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataX509GetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataX509GetKlass());
+    return(functions->keyDataX509GetKlass());
 }
 
 /**
- * xmlSecKeyDataRawX509CertGetKlass:
- *
- * The raw X509 cert key data klass.
- *
- * Returns: raw x509 cert key data klass or NULL if an error occurs
+ * @brief The raw X509 cert key data klass.
+ * @return raw X509 cert key data klass or NULL if an error occurs
  * (xmlsec-crypto library is not loaded or the raw X509 cert key data
  * klass is not implemented).
  */
 xmlSecKeyDataId
 xmlSecKeyDataRawX509CertGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->keyDataRawX509CertGetKlass == NULL)) {
-        xmlSecNotImplementedError("keyDataRawX509CertGetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataRawX509CertGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataRawX509CertGetKlass");
         return(xmlSecKeyDataIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->keyDataRawX509CertGetKlass());
+    return(functions->keyDataRawX509CertGetKlass());
 }
 
+
+/**
+ * @brief The DEREncodedKeyValue key data klass.
+ * @return DEREncodedKeyValue key data klass or NULL if an error occurs
+ * (xmlsec-crypto library is not loaded or the DEREncodedKeyValue key data
+ * klass is not implemented).
+ */
+xmlSecKeyDataId
+xmlSecKeyDataDEREncodedKeyValueGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->keyDataDEREncodedKeyValueGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "keyDataDEREncodedKeyValueGetKlass");
+        return(xmlSecKeyDataIdUnknown);
+    }
+
+    return(functions->keyDataDEREncodedKeyValueGetKlass());
+}
 /******************************************************************************
  *
  * Key data store ids
  *
- *****************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecX509StoreGetKlass:
- *
- * The X509 certificates key data store klass.
- *
- * Returns: pointer to X509 certificates key data store klass or NULL if
- * an error occurs (xmlsec-crypto library is not loaded or the raw X509
- * cert key data klass is not implemented).
+ * @brief The X509 certificates key data store klass.
+ * @return pointer to X509 certificates key data store klass or NULL if
+ * an error occurs (xmlsec-crypto library is not loaded or the X509
+ * certificates key data store klass is not implemented).
  */
 xmlSecKeyDataStoreId
 xmlSecX509StoreGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->x509StoreGetKlass == NULL)) {
-        xmlSecNotImplementedError("x509StoreGetKlass");
-        return(xmlSecKeyStoreIdUnknown);
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->x509StoreGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "x509StoreGetKlass");
+        return(xmlSecKeyDataStoreIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->x509StoreGetKlass());
+    return(functions->x509StoreGetKlass());
 }
 
 /******************************************************************************
  *
  * Crypto transforms ids
  *
- *****************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecTransformAes128CbcGetKlass:
- *
- * AES 128 CBC encryption transform klass.
- *
- * Returns: pointer to AES 128 CBC encryption transform or NULL if an error
+ * @brief AES 128 CBC encryption transform klass.
+ * @return pointer to AES 128 CBC encryption transform or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformAes128CbcGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes128CbcGetKlass == NULL)) {
-        xmlSecNotImplementedError("transformAes128CbcGetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes128CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformAes128CbcGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes128CbcGetKlass());
+    return(functions->transformAes128CbcGetKlass());
 }
 
 /**
- * xmlSecTransformAes192CbcGetKlass:
- *
- * AES 192 CBC encryption transform klass.
- *
- * Returns: pointer to AES 192 CBC encryption transform or NULL if an error
+ * @brief AES 192 CBC encryption transform klass.
+ * @return pointer to AES 192 CBC encryption transform or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformAes192CbcGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes192CbcGetKlass == NULL)) {
-        xmlSecNotImplementedError("transformAes192CbcGetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes192CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformAes192CbcGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes192CbcGetKlass());
+    return(functions->transformAes192CbcGetKlass());
 }
 
 /**
- * xmlSecTransformAes256CbcGetKlass:
- *
- * AES 256 CBC encryption transform klass.
- *
- * Returns: pointer to AES 256 CBC encryption transform or NULL if an error
+ * @brief AES 256 CBC encryption transform klass.
+ * @return pointer to AES 256 CBC encryption transform or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformAes256CbcGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes256CbcGetKlass == NULL)) {
-        xmlSecNotImplementedError("transformAes256CbcGetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes256CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformAes256CbcGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes256CbcGetKlass());
+    return(functions->transformAes256CbcGetKlass());
 }
 
 /**
-* xmlSecTransformAes128GcmGetKlass:
-*
-* AES 128 GCM encryption transform klass.
-*
-* Returns: pointer to AES 128 GCM encryption transform or NULL if an error
-* occurs (the xmlsec-crypto library is not loaded or this transform is not
-* implemented).
-*/
+ * @brief AES 128 GCM encryption transform klass.
+ * @return pointer to AES 128 GCM encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
 xmlSecTransformId
-xmlSecTransformAes128GcmGetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes128GcmGetKlass == NULL)) {
-        xmlSecNotImplementedError("transformAes128GcmGetKlass");
+xmlSecTransformAes128GcmGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes128GcmGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformAes128GcmGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes128GcmGetKlass());
+    return(functions->transformAes128GcmGetKlass());
 }
 
 /**
-* xmlSecTransformAes192GcmGetKlass:
-*
-* AES 192 GCM encryption transform klass.
-*
-* Returns: pointer to AES 192 GCM encryption transform or NULL if an error
-* occurs (the xmlsec-crypto library is not loaded or this transform is not
-* implemented).
-*/
+ * @brief AES 192 GCM encryption transform klass.
+ * @return pointer to AES 192 GCM encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
 xmlSecTransformId
-xmlSecTransformAes192GcmGetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes192GcmGetKlass == NULL)) {
-        xmlSecNotImplementedError("transformAes192GcmGetKlass");
+xmlSecTransformAes192GcmGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes192GcmGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformAes192GcmGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes192GcmGetKlass());
+    return(functions->transformAes192GcmGetKlass());
 }
 
 /**
-* xmlSecTransformAes256GcmGetKlass:
-*
-* AES 256 GCM encryption transform klass.
-*
-* Returns: pointer to AES 256 GCM encryption transform or NULL if an error
-* occurs (the xmlsec-crypto library is not loaded or this transform is not
-* implemented).
-*/
+ * @brief AES 256 GCM encryption transform klass.
+ * @return pointer to AES 256 GCM encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
 xmlSecTransformId
-xmlSecTransformAes256GcmGetKlass(void)
-{
-    if ((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformAes256GcmGetKlass == NULL)) {
-        xmlSecNotImplementedError("transformAes256GcmGetKlass");
+xmlSecTransformAes256GcmGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformAes256GcmGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformAes256GcmGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformAes256GcmGetKlass());
+    return(functions->transformAes256GcmGetKlass());
 }
 
 /**
- * xmlSecTransformKWAes128GetKlass:
- *
- * The AES-128 kew wrapper transform klass.
- *
- * Returns: AES-128 kew wrapper transform klass or NULL if an error
+ * @brief ConcatKDF key derivation transform klass.
+ * @return pointer to ConcatKDF key derivation transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformConcatKdfGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformConcatKdfGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformConcatKdfGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformConcatKdfGetKlass());
+}
+
+/**
+ * @brief The AES-128 key wrapper transform klass.
+ * @return AES-128 key wrapper transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformKWAes128GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformKWAes128GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformKWAes128GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWAes128GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWAes128GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformKWAes128GetKlass());
+    return(functions->transformKWAes128GetKlass());
 }
 
 /**
- * xmlSecTransformKWAes192GetKlass:
- *
- * The AES-192 kew wrapper transform klass.
- *
- * Returns: AES-192 kew wrapper transform klass or NULL if an error
+ * @brief The AES-192 key wrapper transform klass.
+ * @return AES-192 key wrapper transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformKWAes192GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformKWAes192GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformKWAes192GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWAes192GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWAes192GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformKWAes192GetKlass());
+    return(functions->transformKWAes192GetKlass());
 }
 
 /**
- * xmlSecTransformKWAes256GetKlass:
- *
- * The AES-256 kew wrapper transform klass.
- *
- * Returns: AES-256 kew wrapper transform klass or NULL if an error
+ * @brief The AES-256 key wrapper transform klass.
+ * @return AES-256 key wrapper transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformKWAes256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformKWAes256GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformKWAes256GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWAes256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWAes256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformKWAes256GetKlass());
+    return(functions->transformKWAes256GetKlass());
 }
 
 /**
- * xmlSecTransformDes3CbcGetKlass:
- *
- * Triple DES CBC encryption transform klass.
- *
- * Returns: pointer to Triple DES encryption transform or NULL if an error
+ * @brief Camellia 128 CBC encryption transform klass.
+ * @return pointer to Camellia 128 CBC encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformCamellia128CbcGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformCamellia128CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformCamellia128CbcGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformCamellia128CbcGetKlass());
+}
+
+/**
+ * @brief Camellia 192 CBC encryption transform klass.
+ * @return pointer to Camellia 192 CBC encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformCamellia192CbcGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformCamellia192CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformCamellia192CbcGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformCamellia192CbcGetKlass());
+}
+
+/**
+ * @brief Camellia 256 CBC encryption transform klass.
+ * @return pointer to Camellia 256 CBC encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformCamellia256CbcGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformCamellia256CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformCamellia256CbcGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformCamellia256CbcGetKlass());
+}
+
+/**
+ * @brief Camellia 128 key wrapper transform klass.
+ * @return pointer to Camellia 128 key wrapper transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformKWCamellia128GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWCamellia128GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWCamellia128GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformKWCamellia128GetKlass());
+}
+
+/**
+ * @brief Camellia 192 key wrapper transform klass.
+ * @return pointer to Camellia 192 key wrapper transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformKWCamellia192GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWCamellia192GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWCamellia192GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformKWCamellia192GetKlass());
+}
+
+/**
+ * @brief Camellia 256 key wrapper transform klass.
+ * @return pointer to Camellia 256 key wrapper transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformKWCamellia256GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWCamellia256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWCamellia256GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformKWCamellia256GetKlass());
+}
+
+/**
+ * @brief ChaCha20 stream cipher encryption transform klass.
+ * @return pointer to ChaCha20 stream cipher encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformChaCha20GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformChaCha20GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformChaCha20GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformChaCha20GetKlass());
+}
+
+/**
+ * @brief ChaCha20-Poly1305 AEAD encryption transform klass.
+ * @return pointer to ChaCha20-Poly1305 AEAD encryption transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformChaCha20Poly1305GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformChaCha20Poly1305GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformChaCha20Poly1305GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformChaCha20Poly1305GetKlass());
+}
+
+/**
+ * @brief Triple DES CBC encryption transform klass.
+ * @return pointer to Triple DES encryption transform or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformDes3CbcGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformDes3CbcGetKlass == NULL)) {
-        xmlSecNotImplementedError("transformDes3CbcGetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformDes3CbcGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformDes3CbcGetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformDes3CbcGetKlass());
+    return(functions->transformDes3CbcGetKlass());
 }
 
 /**
- * xmlSecTransformKWDes3GetKlass:
- *
- * The Triple DES key wrapper transform klass.
- *
- * Returns: Triple DES key wrapper transform klass or NULL if an error
+ * @brief The Triple DES key wrapper transform klass.
+ * @return Triple DES key wrapper transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformKWDes3GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformKWDes3GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformKWDes3GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformKWDes3GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformKWDes3GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformKWDes3GetKlass());
+    return(functions->transformKWDes3GetKlass());
 }
 
 /**
- * xmlSecTransformDsaSha1GetKlass:
- *
- * The DSA-SHA1 signature transform klass.
- *
- * Returns: DSA-SHA1 signature transform klass or NULL if an error
+ * @brief DH-ES key agreement transform klass.
+ * @return pointer to DH-ES key agreement transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformDhEsGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformDhEsGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformDhEsGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformDhEsGetKlass());
+}
+
+/**
+ * @brief The DSA-SHA1 signature transform klass.
+ * @return DSA-SHA1 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformDsaSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformDsaSha1GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformDsaSha1GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformDsaSha1GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformDsaSha1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformDsaSha1GetKlass());
+    return(functions->transformDsaSha1GetKlass());
 }
 
 /**
- * xmlSecTransformDsaSha256GetKlass:
- *
- * The DSA-SHA256 signature transform klass.
- *
- * Returns: DSA-SHA256 signature transform klass or NULL if an error
+ * @brief HKDF key derivation transform klass.
+ * @return pointer to HKDF key derivation transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformHkdfGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHkdfGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformHkdfGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformHkdfGetKlass());
+}
+
+/**
+ * @brief The DSA-SHA2-256 signature transform klass.
+ * @return DSA-SHA2-256 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformDsaSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformDsaSha256GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformDsaSha256GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformDsaSha256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformDsaSha256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformDsaSha256GetKlass());
+    return(functions->transformDsaSha256GetKlass());
 }
 
 /**
- * xmlSecTransformEcdsaSha1GetKlass:
- *
- * The ECDSA-SHA1 signature transform klass.
- *
- * Returns: ECDSA-SHA1 signature transform klass or NULL if an error
+ * @brief ECDH key agreement transform klass.
+ * @return pointer to ECDH key agreement transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEcdhGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdhGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdhGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEcdhGetKlass());
+}
+
+/**
+ * @brief X25519 key agreement transform klass.
+ * @return pointer to X25519 key agreement transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformX25519GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformX25519GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformX25519GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformX25519GetKlass());
+}
+
+/**
+ * @brief X448 key agreement transform klass.
+ * @return pointer to X448 key agreement transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformX448GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformX448GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformX448GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformX448GetKlass());
+}
+
+/**
+ * @brief The ECDSA-RIPEMD160 signature transform klass.
+ * @return ECDSA-RIPEMD160 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEcdsaRipemd160GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaRipemd160GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaRipemd160GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEcdsaRipemd160GetKlass());
+}
+
+/**
+ * @brief The ECDSA-SHA1 signature transform klass.
+ * @return ECDSA-SHA1 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha1GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformEcdsaSha1GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha1GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha1GetKlass());
+    return(functions->transformEcdsaSha1GetKlass());
 }
 
 /**
- * xmlSecTransformEcdsaSha224GetKlass:
- *
- * The ECDSA-SHA224 signature transform klass.
- *
- * Returns: ECDSA-SHA224 signature transform klass or NULL if an error
+ * @brief The ECDSA-SHA2-224 signature transform klass.
+ * @return ECDSA-SHA2-224 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha224GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformEcdsaSha224GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha224GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha224GetKlass());
+    return(functions->transformEcdsaSha224GetKlass());
 }
 
 /**
- * xmlSecTransformEcdsaSha256GetKlass:
- *
- * The ECDSA-SHA256 signature transform klass.
- *
- * Returns: ECDSA-SHA256 signature transform klass or NULL if an error
+ * @brief The ECDSA-SHA2-256 signature transform klass.
+ * @return ECDSA-SHA2-256 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha256GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformEcdsaSha256GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha256GetKlass());
+    return(functions->transformEcdsaSha256GetKlass());
 }
 
 /**
- * xmlSecTransformEcdsaSha384GetKlass:
- *
- * The ECDSA-SHA384 signature transform klass.
- *
- * Returns: ECDSA-SHA384 signature transform klass or NULL if an error
+ * @brief The ECDSA-SHA2-384 signature transform klass.
+ * @return ECDSA-SHA2-384 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha384GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformEcdsaSha384GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha384GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha384GetKlass());
+    return(functions->transformEcdsaSha384GetKlass());
 }
 
 /**
- * xmlSecTransformEcdsaSha512GetKlass:
- *
- * The ECDSA-SHA512 signature transform klass.
- *
- * Returns: ECDSA-SHA512 signature transform klass or NULL if an error
+ * @brief The ECDSA-SHA2-512 signature transform klass.
+ * @return ECDSA-SHA2-512 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformEcdsaSha512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformEcdsaSha512GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformEcdsaSha512GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformEcdsaSha512GetKlass());
+    return(functions->transformEcdsaSha512GetKlass());
+}
+
+
+/**
+ * @brief The ECDSA-SHA3-224 signature transform klass.
+ * @return ECDSA-SHA3-224 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEcdsaSha3_224GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha3_224GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha3_224GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEcdsaSha3_224GetKlass());
 }
 
 /**
- * xmlSecTransformGost2001GostR3411_94GetKlass:
- *
- * The GOST2001-GOSTR3411_94 signature transform klass.
- *
- * Returns: GOST2001-GOSTR3411_94 signature transform klass or NULL if an error
+ * @brief The ECDSA-SHA3-256 signature transform klass.
+ * @return ECDSA-SHA3-256 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEcdsaSha3_256GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha3_256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha3_256GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEcdsaSha3_256GetKlass());
+}
+
+/**
+ * @brief The ECDSA-SHA3-384 signature transform klass.
+ * @return ECDSA-SHA3-384 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEcdsaSha3_384GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha3_384GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha3_384GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEcdsaSha3_384GetKlass());
+}
+
+/**
+ * @brief The ECDSA-SHA3-512 signature transform klass.
+ * @return ECDSA-SHA3-512 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEcdsaSha3_512GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEcdsaSha3_512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEcdsaSha3_512GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEcdsaSha3_512GetKlass());
+}
+
+/**
+ * @brief Gets the GOST2001-GOSTR3411_94 signature transform klass.
+ * @details The GOST2001-GOSTR3411_94 signature transform klass.
+ * @return GOST2001-GOSTR3411_94 signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformGost2001GostR3411_94GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGost2001GostR3411_94GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformGost2001GostR3411_94GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGost2001GostR3411_94GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformGost2001GostR3411_94GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGost2001GostR3411_94GetKlass());
+    return(functions->transformGost2001GostR3411_94GetKlass());
 }
 
 /**
- * xmlSecTransformGostR3410_2012GostR3411_2012_256GetKlass:
- *
- * The GOST R 34.10-2012 - GOST R 34.11-2012 256 bit signature transform klass.
- *
- * Returns: GOST R 34.10-2012 - GOST R 34.11-2012 256 bit signature transform klass or NULL if an error
+ * @brief Gets GOST R 34.10-2012/R 34.11-2012 256-bit signature klass.
+ * @details The GOST R 34.10-2012 - GOST R 34.11-2012 256 bit signature transform klass.
+ * @return GOST R 34.10-2012 - GOST R 34.11-2012 256 bit signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformGostR3410_2012GostR3411_2012_256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3410_2012GostR3411_2012_256GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformGostR3410_2012GostR3411_2012_256GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3410_2012GostR3411_2012_256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformGostR3410_2012GostR3411_2012_256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3410_2012GostR3411_2012_256GetKlass());
+    return(functions->transformGostR3410_2012GostR3411_2012_256GetKlass());
 }
 
 /**
- * xmlSecTransformGostR3410_2012GostR3411_2012_512GetKlass:
- *
- * The GOST R 34.10-2012 - GOST R 34.11-2012 512 bit signature transform klass.
- *
- * Returns: GOST R 34.10-2012 - GOST R 34.11-2012 512 bit signature transform klass or NULL if an error
+ * @brief Gets GOST R 34.10-2012/R 34.11-2012 512-bit signature klass.
+ * @details The GOST R 34.10-2012 - GOST R 34.11-2012 512 bit signature transform klass.
+ * @return GOST R 34.10-2012 - GOST R 34.11-2012 512 bit signature transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformGostR3410_2012GostR3411_2012_512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3410_2012GostR3411_2012_512GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformGostR3410_2012GostR3411_2012_512GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3410_2012GostR3411_2012_512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformGostR3410_2012GostR3411_2012_512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3410_2012GostR3411_2012_512GetKlass());
+    return(functions->transformGostR3410_2012GostR3411_2012_512GetKlass());
 }
 
+
 /**
- * xmlSecTransformHmacMd5GetKlass:
- *
- * The HMAC-MD5 transform klass.
- *
- * Returns: the HMAC-MD5 transform klass or NULL if an error
+ * @brief Gets the RSA-OAEP transform klass (XMLEnc 1.1).
+ * @details The RSA-OAEP key transport transform klass (XMLEnc 1.1).
+ * @return RSA-OAEP key transport transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
-xmlSecTransformHmacMd5GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacMd5GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformHmacMd5GetKlass");
+xmlSecTransformRsaOaepEnc11GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaOaepEnc11GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaOaepEnc11GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformHmacMd5GetKlass());
+    return(functions->transformRsaOaepEnc11GetKlass());
 }
 
-/**
- * xmlSecTransformHmacRipemd160GetKlass:
- *
- * The HMAC-RIPEMD160 transform klass.
- *
- * Returns: the HMAC-RIPEMD160 transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformHmacRipemd160GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacRipemd160GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformHmacRipemd160GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformHmacRipemd160GetKlass());
-}
 
 /**
- * xmlSecTransformHmacSha1GetKlass:
- *
- * The HMAC-SHA1 transform klass.
- *
- * Returns: the HMAC-SHA1 transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformHmacSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha1GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformHmacSha1GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha1GetKlass());
-}
-
-/**
- * xmlSecTransformHmacSha224GetKlass:
- *
- * The HMAC-SHA224 transform klass.
- *
- * Returns: the HMAC-SHA224 transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformHmacSha224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha224GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformHmacSha224GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha224GetKlass());
-}
-
-/**
- * xmlSecTransformHmacSha256GetKlass:
- *
- * The HMAC-SHA256 transform klass.
- *
- * Returns: the HMAC-SHA256 transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformHmacSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha256GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformHmacSha256GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha256GetKlass());
-}
-
-/**
- * xmlSecTransformHmacSha384GetKlass:
- *
- * The HMAC-SHA384 transform klass.
- *
- * Returns: the HMAC-SHA384 transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformHmacSha384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha384GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformHmacSha384GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha384GetKlass());
-}
-
-/**
- * xmlSecTransformHmacSha512GetKlass:
- *
- * The HMAC-SHA512 transform klass.
- *
- * Returns: the HMAC-SHA512 transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformHmacSha512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformHmacSha512GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformHmacSha512GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformHmacSha512GetKlass());
-}
-
-/**
- * xmlSecTransformMd5GetKlass:
- *
- * MD5 digest transform klass.
- *
- * Returns: pointer to MD5 digest transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformMd5GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformMd5GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformMd5GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformMd5GetKlass());
-}
-
-/**
- * xmlSecTransformRipemd160GetKlass:
- *
- * RIPEMD-160 digest transform klass.
- *
- * Returns: pointer to RIPEMD-160 digest transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRipemd160GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRipemd160GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRipemd160GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRipemd160GetKlass());
-}
-
-/**
- * xmlSecTransformRsaMd5GetKlass:
- *
- * The RSA-MD5 signature transform klass.
- *
- * Returns: RSA-MD5 signature transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRsaMd5GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaMd5GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRsaMd5GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRsaMd5GetKlass());
-}
-
-/**
- * xmlSecTransformRsaRipemd160GetKlass:
- *
- * The RSA-RIPEMD160 signature transform klass.
- *
- * Returns: RSA-RIPEMD160 signature transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRsaRipemd160GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaRipemd160GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRsaRipemd160GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRsaRipemd160GetKlass());
-}
-
-/**
- * xmlSecTransformRsaSha1GetKlass:
- *
- * The RSA-SHA1 signature transform klass.
- *
- * Returns: RSA-SHA1 signature transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRsaSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha1GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRsaSha1GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha1GetKlass());
-}
-
-/**
- * xmlSecTransformRsaSha224GetKlass:
- *
- * The RSA-SHA224 signature transform klass.
- *
- * Returns: RSA-SHA224 signature transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRsaSha224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha224GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRsaSha224GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha224GetKlass());
-}
-
-/**
- * xmlSecTransformRsaSha256GetKlass:
- *
- * The RSA-SHA256 signature transform klass.
- *
- * Returns: RSA-SHA256 signature transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRsaSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha256GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRsaSha256GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha256GetKlass());
-}
-
-/**
- * xmlSecTransformRsaSha384GetKlass:
- *
- * The RSA-SHA384 signature transform klass.
- *
- * Returns: RSA-SHA384 signature transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRsaSha384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha384GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRsaSha384GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha384GetKlass());
-}
-
-/**
- * xmlSecTransformRsaSha512GetKlass:
- *
- * The RSA-SHA512 signature transform klass.
- *
- * Returns: RSA-SHA512 signature transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRsaSha512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaSha512GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRsaSha512GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRsaSha512GetKlass());
-}
-
-/**
- * xmlSecTransformRsaPkcs1GetKlass:
- *
- * The RSA-PKCS1 key transport transform klass.
- *
- * Returns: RSA-PKCS1 key transport transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRsaPkcs1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaPkcs1GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRsaPkcs1GetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRsaPkcs1GetKlass());
-}
-
-/**
- * xmlSecTransformRsaOaepGetKlass:
- *
- * The RSA-OAEP key transport transform klass.
- *
- * Returns: RSA-OAEP key transport transform klass or NULL if an error
- * occurs (the xmlsec-crypto library is not loaded or this transform is not
- * implemented).
- */
-xmlSecTransformId
-xmlSecTransformRsaOaepGetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformRsaOaepGetKlass == NULL)) {
-        xmlSecNotImplementedError("transformRsaOaepGetKlass");
-        return(xmlSecTransformIdUnknown);
-    }
-
-    return(xmlSecCryptoDLGetFunctions()->transformRsaOaepGetKlass());
-}
-
-/**
- * xmlSecTransformGostR3411_94GetKlass:
- *
- * GOSTR3411_94 digest transform klass.
- *
- * Returns: pointer to GOSTR3411_94 digest transform klass or NULL if an error
+ * @brief GOST R 34.11-94 digest transform klass.
+ * @return pointer to GOST R 34.11-94 digest transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformGostR3411_94GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3411_94GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformGostR3411_94GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3411_94GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformGostR3411_94GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3411_94GetKlass());
+    return(functions->transformGostR3411_94GetKlass());
 }
 
 /**
- * xmlSecTransformGostR3411_2012_256GetKlass:
- *
- * GOST R 34.11-2012 256 bit digest transform klass.
- *
- * Returns: pointer to GOST R 34.11-2012 256 bit digest transform klass or NULL if an error
+ * @brief GOST R 34.11-2012 256 bit digest transform klass.
+ * @return pointer to GOST R 34.11-2012 256 bit digest transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 
 xmlSecTransformId
 xmlSecTransformGostR3411_2012_256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3411_2012_256GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformGostR3411_2012_256GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3411_2012_256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformGostR3411_2012_256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3411_2012_256GetKlass());
+    return(functions->transformGostR3411_2012_256GetKlass());
 }
 
 /**
- * xmlSecTransformGostR3411_2012_512GetKlass:
- *
- * GOST R 34.11-2012 512 bit digest transform klass.
- *
- * Returns: pointer to GOST R 34.11-2012 512 bit digest transform klass or NULL if an error
+ * @brief The HMAC-MD5 transform klass.
+ * @return the HMAC-MD5 transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformHmacMd5GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacMd5GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformHmacMd5GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformHmacMd5GetKlass());
+}
+
+/**
+ * @brief The HMAC-RIPEMD160 transform klass.
+ * @return the HMAC-RIPEMD160 transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformHmacRipemd160GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacRipemd160GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformHmacRipemd160GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformHmacRipemd160GetKlass());
+}
+
+/**
+ * @brief The HMAC-SHA1 transform klass.
+ * @return the HMAC-SHA1 transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformHmacSha1GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha1GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformHmacSha1GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformHmacSha1GetKlass());
+}
+
+/**
+ * @brief The HMAC-SHA224 transform klass.
+ * @return the HMAC-SHA224 transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformHmacSha224GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha224GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformHmacSha224GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformHmacSha224GetKlass());
+}
+
+/**
+ * @brief The HMAC-SHA256 transform klass.
+ * @return the HMAC-SHA256 transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformHmacSha256GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformHmacSha256GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformHmacSha256GetKlass());
+}
+
+/**
+ * @brief The HMAC-SHA384 transform klass.
+ * @return the HMAC-SHA384 transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformHmacSha384GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha384GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformHmacSha384GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformHmacSha384GetKlass());
+}
+
+/**
+ * @brief The HMAC-SHA512 transform klass.
+ * @return the HMAC-SHA512 transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformHmacSha512GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformHmacSha512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformHmacSha512GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformHmacSha512GetKlass());
+}
+
+/**
+ * @brief MD5 digest transform klass.
+ * @return pointer to MD5 digest transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformMd5GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMd5GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformMd5GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformMd5GetKlass());
+}
+
+/**
+ * @brief The ML-DSA-44 signature transform klass.
+ * @return ML-DSA-44 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformMLDSA44GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLDSA44GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformMLDSA44GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformMLDSA44GetKlass());
+}
+
+/**
+ * @brief The ML-DSA-65 signature transform klass.
+ * @return ML-DSA-65 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformMLDSA65GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLDSA65GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformMLDSA65GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformMLDSA65GetKlass());
+}
+
+/**
+ * @brief The ML-DSA-87 signature transform klass.
+ * @return ML-DSA-87 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformMLDSA87GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLDSA87GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformMLDSA87GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformMLDSA87GetKlass());
+}
+
+/**
+ * @brief The ML-KEM-512 key transport transform klass.
+ * @return ML-KEM-512 key transport transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformMLKEM512GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLKEM512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformMLKEM512GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformMLKEM512GetKlass());
+}
+
+/**
+ * @brief The ML-KEM-768 key transport transform klass.
+ * @return ML-KEM-768 key transport transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformMLKEM768GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLKEM768GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformMLKEM768GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformMLKEM768GetKlass());
+}
+
+/**
+ * @brief The ML-KEM-1024 key transport transform klass.
+ * @return ML-KEM-1024 key transport transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformMLKEM1024GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformMLKEM1024GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformMLKEM1024GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformMLKEM1024GetKlass());
+}
+
+/**
+ * @brief PBKDF2 key derivation transform klass.
+ * @return pointer to PBKDF2 key derivation transform or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformPbkdf2GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformPbkdf2GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformPbkdf2GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformPbkdf2GetKlass());
+}
+
+
+/**
+ * @brief RIPEMD-160 digest transform klass.
+ * @return pointer to RIPEMD-160 digest transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRipemd160GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRipemd160GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRipemd160GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRipemd160GetKlass());
+}
+
+/**
+ * @brief The RSA-MD5 signature transform klass.
+ * @return RSA-MD5 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaMd5GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaMd5GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaMd5GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaMd5GetKlass());
+}
+
+/**
+ * @brief The RSA-RIPEMD160 signature transform klass.
+ * @return RSA-RIPEMD160 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaRipemd160GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaRipemd160GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaRipemd160GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaRipemd160GetKlass());
+}
+
+/**
+ * @brief The RSA-SHA1 signature transform klass.
+ * @return RSA-SHA1 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaSha1GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha1GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaSha1GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaSha1GetKlass());
+}
+
+/**
+ * @brief The RSA-SHA2-224 signature transform klass.
+ * @return RSA-SHA2-224 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaSha224GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha224GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaSha224GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaSha224GetKlass());
+}
+
+/**
+ * @brief The RSA-SHA2-256 signature transform klass.
+ * @return RSA-SHA2-256 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaSha256GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaSha256GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaSha256GetKlass());
+}
+
+/**
+ * @brief The RSA-SHA2-384 signature transform klass.
+ * @return RSA-SHA2-384 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaSha384GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha384GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaSha384GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaSha384GetKlass());
+}
+
+/**
+ * @brief The RSA-SHA2-512 signature transform klass.
+ * @return RSA-SHA2-512 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaSha512GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaSha512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaSha512GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaSha512GetKlass());
+}
+
+
+/**
+ * @brief The RSA-PSS-SHA1 signature transform klass.
+ * @return RSA-PSS-SHA1 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPssSha1GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha1GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha1GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPssSha1GetKlass());
+}
+
+/**
+ * @brief The RSA-PSS-SHA2-224 signature transform klass.
+ * @return RSA-PSS-SHA2-224 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPssSha224GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha224GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha224GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPssSha224GetKlass());
+}
+
+/**
+ * @brief The RSA-PSS-SHA2-256 signature transform klass.
+ * @return RSA-PSS-SHA2-256 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPssSha256GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha256GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPssSha256GetKlass());
+}
+
+/**
+ * @brief The RSA-PSS-SHA2-384 signature transform klass.
+ * @return RSA-PSS-SHA2-384 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPssSha384GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha384GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha384GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPssSha384GetKlass());
+}
+
+/**
+ * @brief The RSA-PSS-SHA2-512 signature transform klass.
+ * @return RSA-PSS-SHA2-512 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPssSha512GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha512GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPssSha512GetKlass());
+}
+
+
+/**
+ * @brief The RSA-PSS-SHA3-224 signature transform klass.
+ * @return RSA-PSS-SHA3-224 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPssSha3_224GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha3_224GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha3_224GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPssSha3_224GetKlass());
+}
+
+/**
+ * @brief The RSA-PSS-SHA3-256 signature transform klass.
+ * @return RSA-PSS-SHA3-256 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPssSha3_256GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha3_256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha3_256GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPssSha3_256GetKlass());
+}
+
+/**
+ * @brief The RSA-PSS-SHA3-384 signature transform klass.
+ * @return RSA-PSS-SHA3-384 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPssSha3_384GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha3_384GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha3_384GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPssSha3_384GetKlass());
+}
+
+/**
+ * @brief The RSA-PSS-SHA3-512 signature transform klass.
+ * @return RSA-PSS-SHA3-512 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPssSha3_512GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPssSha3_512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPssSha3_512GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPssSha3_512GetKlass());
+}
+
+
+/**
+ * @brief The RSA-PKCS1 key transport transform klass.
+ * @return RSA-PKCS1 key transport transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaPkcs1GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaPkcs1GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaPkcs1GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaPkcs1GetKlass());
+}
+
+/**
+ * @brief Gets the RSA-OAEP key transport transform klass (XMLEnc 1.0).
+ * @details The RSA-OAEP key transport transform klass (XMLEnc 1.0).
+ * @return RSA-OAEP key transport (XMLEnc 1.0) transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformRsaOaepGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformRsaOaepGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformRsaOaepGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformRsaOaepGetKlass());
+}
+
+/**
+ * @brief The SLH-DSA-SHA2-128f signature transform klass.
+ * @return SLH-DSA-SHA2-128f signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSLHDSA_SHA2_128fGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_128fGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_128fGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSLHDSA_SHA2_128fGetKlass());
+}
+
+/**
+ * @brief The SLH-DSA-SHA2-128s signature transform klass.
+ * @return SLH-DSA-SHA2-128s signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSLHDSA_SHA2_128sGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_128sGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_128sGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSLHDSA_SHA2_128sGetKlass());
+}
+
+/**
+ * @brief The SLH-DSA-SHA2-192f signature transform klass.
+ * @return SLH-DSA-SHA2-192f signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSLHDSA_SHA2_192fGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_192fGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_192fGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSLHDSA_SHA2_192fGetKlass());
+}
+
+/**
+ * @brief The SLH-DSA-SHA2-192s signature transform klass.
+ * @return SLH-DSA-SHA2-192s signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSLHDSA_SHA2_192sGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_192sGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_192sGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSLHDSA_SHA2_192sGetKlass());
+}
+
+/**
+ * @brief The SLH-DSA-SHA2-256f signature transform klass.
+ * @return SLH-DSA-SHA2-256f signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSLHDSA_SHA2_256fGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_256fGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_256fGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSLHDSA_SHA2_256fGetKlass());
+}
+
+/**
+ * @brief The SLH-DSA-SHA2-256s signature transform klass.
+ * @return SLH-DSA-SHA2-256s signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSLHDSA_SHA2_256sGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSLHDSA_SHA2_256sGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSLHDSA_SHA2_256sGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSLHDSA_SHA2_256sGetKlass());
+}
+
+
+/**
+ * @brief The EdDSA-Ed25519 signature transform klass.
+ * @return EdDSA-Ed25519 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEdDSAEd25519GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd25519GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd25519GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEdDSAEd25519GetKlass());
+}
+
+/**
+ * @brief The EdDSA-Ed25519ctx signature transform klass.
+ * @return EdDSA-Ed25519ctx signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEdDSAEd25519ctxGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd25519ctxGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd25519ctxGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEdDSAEd25519ctxGetKlass());
+}
+
+/**
+ * @brief The EdDSA-Ed25519ph signature transform klass.
+ * @return EdDSA-Ed25519ph signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEdDSAEd25519phGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd25519phGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd25519phGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEdDSAEd25519phGetKlass());
+}
+
+/**
+ * @brief The EdDSA-Ed448 signature transform klass.
+ * @return EdDSA-Ed448 signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEdDSAEd448GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd448GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd448GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEdDSAEd448GetKlass());
+}
+
+/**
+ * @brief The EdDSA-Ed448ph signature transform klass.
+ * @return EdDSA-Ed448ph signature transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformEdDSAEd448phGetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformEdDSAEd448phGetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformEdDSAEd448phGetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformEdDSAEd448phGetKlass());
+}
+
+
+/**
+ * @brief GOST R 34.11-2012 512 bit digest transform klass.
+ * @return pointer to GOST R 34.11-2012 512 bit digest transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformGostR3411_2012_512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformGostR3411_2012_512GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformGostR3411_2012_512GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformGostR3411_2012_512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformGostR3411_2012_512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformGostR3411_2012_512GetKlass());
+    return(functions->transformGostR3411_2012_512GetKlass());
 }
+
 /**
- * xmlSecTransformSha1GetKlass:
- *
- * SHA-1 digest transform klass.
- *
- * Returns: pointer to SHA-1 digest transform klass or NULL if an error
+ * @brief SHA-1 digest transform klass.
+ * @return pointer to SHA-1 digest transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformSha1GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha1GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformSha1GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha1GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSha1GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha1GetKlass());
+    return(functions->transformSha1GetKlass());
 }
 
 /**
- * xmlSecTransformSha224GetKlass:
- *
- * SHA224 digest transform klass.
- *
- * Returns: pointer to SHA224 digest transform klass or NULL if an error
+ * @brief SHA2-224 digest transform klass.
+ * @return pointer to SHA2-224 digest transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformSha224GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha224GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformSha224GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha224GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSha224GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha224GetKlass());
+    return(functions->transformSha224GetKlass());
 }
 
 /**
- * xmlSecTransformSha256GetKlass:
- *
- * SHA256 digest transform klass.
- *
- * Returns: pointer to SHA256 digest transform klass or NULL if an error
+ * @brief SHA2-256 digest transform klass.
+ * @return pointer to SHA2-256 digest transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformSha256GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha256GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformSha256GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSha256GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha256GetKlass());
+    return(functions->transformSha256GetKlass());
 }
 
 /**
- * xmlSecTransformSha384GetKlass:
- *
- * SHA384 digest transform klass.
- *
- * Returns: pointer to SHA384 digest transform klass or NULL if an error
+ * @brief SHA2-384 digest transform klass.
+ * @return pointer to SHA2-384 digest transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformSha384GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha384GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformSha384GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha384GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSha384GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha384GetKlass());
+    return(functions->transformSha384GetKlass());
 }
 
 /**
- * xmlSecTransformSha512GetKlass:
- *
- * SHA512 digest transform klass.
- *
- * Returns: pointer to SHA512 digest transform klass or NULL if an error
+ * @brief SHA2-512 digest transform klass.
+ * @return pointer to SHA2-512 digest transform klass or NULL if an error
  * occurs (the xmlsec-crypto library is not loaded or this transform is not
  * implemented).
  */
 xmlSecTransformId
 xmlSecTransformSha512GetKlass(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->transformSha512GetKlass == NULL)) {
-        xmlSecNotImplementedError("transformSha512GetKlass");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSha512GetKlass");
         return(xmlSecTransformIdUnknown);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->transformSha512GetKlass());
+    return(functions->transformSha512GetKlass());
 }
+
+
+/**
+ * @brief SHA3-224 digest transform klass.
+ * @return pointer to SHA3-224 digest transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSha3_224GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha3_224GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSha3_224GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSha3_224GetKlass());
+}
+
+/**
+ * @brief SHA3-256 digest transform klass.
+ * @return pointer to SHA3-256 digest transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSha3_256GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha3_256GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSha3_256GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSha3_256GetKlass());
+}
+
+/**
+ * @brief SHA3-384 digest transform klass.
+ * @return pointer to SHA3-384 digest transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSha3_384GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha3_384GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSha3_384GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSha3_384GetKlass());
+}
+
+/**
+ * @brief SHA3-512 digest transform klass.
+ * @return pointer to SHA3-512 digest transform klass or NULL if an error
+ * occurs (the xmlsec-crypto library is not loaded or this transform is not
+ * implemented).
+ */
+xmlSecTransformId
+xmlSecTransformSha3_512GetKlass(void) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->transformSha3_512GetKlass == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "transformSha3_512GetKlass");
+        return(xmlSecTransformIdUnknown);
+    }
+
+    return(functions->transformSha3_512GetKlass());
+}
+
 
 /******************************************************************************
  *
- * High level routines form xmlsec command line utility
+ * High-level routines for the xmlsec command-line utility
  *
- *****************************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecCryptoAppInit:
- * @config:             the path to crypto library configuration.
+ * @brief Initializes the crypto engine for the command-line utility.
+ * @details General crypto engine initialization. This function is used
+ * by the XMLSec command-line utility and is called before the
+ * #xmlSecInit function.
  *
- * General crypto engine initialization. This function is used
- * by XMLSec command line utility and called before
- * @xmlSecInit function.
+ * Note: The application SHOULD NOT initialize the XML Security Library
+ * more than once per process.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param config the path to crypto library configuration.
+ *
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppInit(const char* config) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppInit == NULL)) {
-        xmlSecNotImplementedError("cryptoAppInit");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppInit == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppInit");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppInit(config));
+    return(functions->cryptoAppInit(config));
 }
 
 
 /**
- * xmlSecCryptoAppShutdown:
+ * @brief Shuts down the crypto engine for the command-line utility.
+ * @details General crypto engine shutdown. This function is used
+ * by the XMLSec command-line utility and is called after the
+ * #xmlSecShutdown function.
  *
- * General crypto engine shutdown. This function is used
- * by XMLSec command line utility and called after
- * @xmlSecShutdown function.
+ * Note: Once this function has been called it might be
+ * impossible to reinitialise the library correctly.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppShutdown(void) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppShutdown == NULL)) {
-        xmlSecNotImplementedError("cryptoAppShutdown");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppShutdown == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppShutdown");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppShutdown());
+    return(functions->cryptoAppShutdown());
 }
 
 /**
- * xmlSecCryptoAppDefaultKeysMngrInit:
- * @mngr:               the pointer to keys manager.
- *
- * Initializes @mngr with simple keys store #xmlSecSimpleKeysStoreId
- * and a default crypto key data stores.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Initializes the keys manager with default stores.
+ * @details Initializes @p mngr with simple keys store #xmlSecSimpleKeysStoreId
+ * and default crypto key data stores.
+ * @param mngr the pointer to keys manager.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrInit == NULL)) {
-        xmlSecNotImplementedError("cryptoAppDefaultKeysMngrInit");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrInit == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrInit");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrInit(mngr));
+    return(functions->cryptoAppDefaultKeysMngrInit(mngr));
 }
 
 /**
- * xmlSecCryptoAppDefaultKeysMngrAdoptKey:
- * @mngr:               the pointer to keys manager.
- * @key:                the pointer to key.
- *
- * Adds @key to the keys manager @mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * @brief Adds a key to the keys manager.
+ * @details Adds @p key to the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
  * function.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param key the pointer to key.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrAdoptKey == NULL)) {
-        xmlSecNotImplementedError("cryptoAppDefaultKeysMngrAdoptKey");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrAdoptKey == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrAdoptKey");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrAdoptKey(mngr, key));
+    return(functions->cryptoAppDefaultKeysMngrAdoptKey(mngr, key));
+}
+
+
+/**
+ * @brief Verifies a key using the keys manager.
+ * @details Verifies @p key with the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * function:
+ * - Checks that the key certificate is present
+ * - Checks that key certificate is valid
+ * @param mngr the pointer to keys manager.
+ * @param key the pointer to key.
+ * @param keyInfoCtx the key info context for verification.
+ * @return 1 if key is verified, 0 otherwise, or a negative value if an error occurs.
+ */
+int
+xmlSecCryptoAppDefaultKeysMngrVerifyKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrVerifyKey == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrVerifyKey");
+        return(-1);
+    }
+
+    return(functions->cryptoAppDefaultKeysMngrVerifyKey(mngr, key, keyInfoCtx));
 }
 
 /**
- * xmlSecCryptoAppDefaultKeysMngrLoad:
- * @mngr:               the pointer to keys manager.
- * @uri:                the uri.
- *
- * Loads XML keys file from @uri to the keys manager @mngr created
+ * @brief Loads a keys file into the keys manager.
+ * @details Loads XML keys file from @p uri to the keys manager @p mngr created
  * with #xmlSecCryptoAppDefaultKeysMngrInit function.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param uri the uri.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrLoad == NULL)) {
-        xmlSecNotImplementedError("cryptoAppDefaultKeysMngrLoad");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrLoad == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrLoad");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrLoad(mngr, uri));
+    return(functions->cryptoAppDefaultKeysMngrLoad(mngr, uri));
 }
 
 /**
- * xmlSecCryptoAppDefaultKeysMngrSave:
- * @mngr:               the pointer to keys manager.
- * @filename:           the destination filename.
- * @type:               the type of keys to save (public/private/symmetric).
- *
- * Saves keys from @mngr to  XML keys file.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Saves keys from @p mngr to XML keys file.
+ * @param mngr the pointer to keys manager.
+ * @param filename the destination filename.
+ * @param type the type of keys to save (public/private/symmetric).
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename,
                                    xmlSecKeyDataType type) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrSave == NULL)) {
-        xmlSecNotImplementedError("cryptoAppDefaultKeysMngrSave");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppDefaultKeysMngrSave == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultKeysMngrSave");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultKeysMngrSave(mngr, filename, type));
+    return(functions->cryptoAppDefaultKeysMngrSave(mngr, filename, type));
 }
 
 /**
- * xmlSecCryptoAppKeysMngrCertLoad:
- * @mngr:               the keys manager.
- * @filename:           the certificate file.
- * @format:             the certificate file format.
- * @type:               the flag that indicates is the certificate in @filename
- *                      trusted or not.
- *
- * Reads cert from @filename and adds to the list of trusted or known
- * untrusted certs in @store.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Loads a certificate into the keys manager.
+ * @details Reads cert from @p filename and adds to the list of trusted or known
+ * untrusted certs in @p mngr.
+ * @param mngr the keys manager.
+ * @param filename the certificate file.
+ * @param format the certificate file format.
+ * @param type the flag that indicates if the certificate in @p filename is trusted or not.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
                                 xmlSecKeyDataFormat format, xmlSecKeyDataType type) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCertLoad == NULL)) {
-        xmlSecNotImplementedError("cryptoAppKeysMngrCertLoad");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCertLoad == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCertLoad");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCertLoad(mngr, filename, format, type));
+    return(functions->cryptoAppKeysMngrCertLoad(mngr, filename, format, type));
 }
 
 /**
- * xmlSecCryptoAppKeysMngrCertLoadMemory:
- * @mngr:               the keys manager.
- * @data:               the certificate binary data.
- * @dataSize:           the certificate binary data size.
- * @format:             the certificate file format.
- * @type:               the flag that indicates is the certificate trusted or not.
- *
- * Reads cert from binary buffer @data and adds to the list of trusted or known
- * untrusted certs in @store.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Loads a certificate from memory into the keys manager.
+ * @details Reads cert from binary buffer @p data and adds to the list of trusted or known
+ * untrusted certs in @p mngr.
+ * @param mngr the keys manager.
+ * @param data the certificate binary data.
+ * @param dataSize the certificate binary data size.
+ * @param format the certificate data format.
+ * @param type the flag that indicates if the certificate is trusted or not.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* data,
                                     xmlSecSize dataSize, xmlSecKeyDataFormat format,
                                     xmlSecKeyDataType type) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCertLoadMemory == NULL)) {
-        xmlSecNotImplementedError("cryptoAppKeysMngrCertLoadMemory");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCertLoadMemory == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCertLoadMemory");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeysMngrCertLoadMemory(mngr, data, dataSize, format, type));
+    return(functions->cryptoAppKeysMngrCertLoadMemory(mngr, data, dataSize, format, type));
 }
 
 /**
- * xmlSecCryptoAppKeyLoad:
- * @filename:           the key filename.
- * @format:             the key file format.
- * @pwd:                the key file password.
- * @pwdCallback:        the key password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key from the a file.
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @brief Loads CRLs from a file into the keys manager.
+ * @details Reads crls from @p filename and adds to the list of crls in @p mngr.
+ * @param mngr the keys manager.
+ * @param filename the CRL file.
+ * @param format the CRL file format.
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecCryptoAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSecKeyDataFormat format) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCrlLoad == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCrlLoad");
+        return(-1);
+    }
+
+    return(functions->cryptoAppKeysMngrCrlLoad(mngr, filename, format));
+}
+
+
+/**
+ * @brief Loads and verifies a CRL into the keys manager.
+ * @details Reads and verifies the CRL from @p filename. If verification is successful, the CRL is added to
+ * the keys manager @p mngr.
+ * @param mngr the keys manager.
+ * @param filename the CRL file.
+ * @param format the CRL file format.
+ * @param keyInfoCtx the key info context for verification parameters.
+ * @return 0 on success or a negative value if an error occurs.
+ */
+int
+xmlSecCryptoAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *filename,
+    xmlSecKeyDataFormat format, xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCrlLoadAndVerify == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCrlLoadAndVerify");
+        return(-1);
+    }
+
+    return(functions->cryptoAppKeysMngrCrlLoadAndVerify(mngr, filename, format, keyInfoCtx));
+}
+
+/**
+ * @brief Loads CRLs from memory into the keys manager.
+ * @details Reads CRLs from binary buffer @p data and adds to the list of crls in @p mngr.
+ * @param mngr the keys manager.
+ * @param data the CRL binary data.
+ * @param dataSize the CRL binary data size.
+ * @param format the CRL data format.
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecCryptoAppKeysMngrCrlLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* data, xmlSecSize dataSize,
+    xmlSecKeyDataFormat format
+) {
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeysMngrCrlLoadMemory == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeysMngrCrlLoadMemory");
+        return(-1);
+    }
+
+    return(functions->cryptoAppKeysMngrCrlLoadMemory(mngr, data, dataSize, format));
+}
+
+
+/**
+ * @brief Reads a key from a file.
+ * @param filename the key filename.
+ * @param type the key type (public / private).
+ * @param format the key file format.
+ * @param pwd the key file password.
+ * @param pwdCallback the key password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
-xmlSecCryptoAppKeyLoad(const char *filename, xmlSecKeyDataFormat format,
+xmlSecCryptoAppKeyLoadEx(const char *filename, xmlSecKeyDataType type, xmlSecKeyDataFormat format,
                        const char *pwd, void* pwdCallback, void* pwdCallbackCtx) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeyLoad == NULL)) {
-        xmlSecNotImplementedError("cryptoAppKeyLoad");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeyLoadEx == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeyLoadEx");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeyLoad(filename, format, pwd, pwdCallback, pwdCallbackCtx));
+    return(functions->cryptoAppKeyLoadEx(filename, type, format, pwd, pwdCallback, pwdCallbackCtx));
 }
 
 /**
- * xmlSecCryptoAppKeyLoadMemory:
- * @data:               the binary key data.
- * @dataSize:           the size of binary key.
- * @format:             the key file format.
- * @pwd:                the key file password.
- * @pwdCallback:        the key password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key from the memory buffer.
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @brief Reads a key from the memory buffer.
+ * @param data the binary key data.
+ * @param dataSize the size of binary key.
+ * @param format the key data format.
+ * @param pwd the key password.
+ * @param pwdCallback the key password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecCryptoAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format,
                        const char *pwd, void* pwdCallback, void* pwdCallbackCtx) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeyLoadMemory == NULL)) {
-        xmlSecNotImplementedError("cryptoAppKeyLoadMemory");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeyLoadMemory == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeyLoadMemory");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeyLoadMemory(data, dataSize, format, pwd, pwdCallback, pwdCallbackCtx));
+    return(functions->cryptoAppKeyLoadMemory(data, dataSize, format, pwd, pwdCallback, pwdCallbackCtx));
 }
 
 /**
- * xmlSecCryptoAppPkcs12Load:
- * @filename:           the PKCS12 key filename.
- * @pwd:                the PKCS12 file password.
- * @pwdCallback:        the password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key and all associated certificates from the PKCS12 file.
- * For uniformity, call xmlSecCryptoAppKeyLoad instead of this function. Pass
+ * @brief Reads a key and certificates from a PKCS12 file.
+ * @details Reads a key and all associated certificates from the PKCS12 file.
+ * For uniformity, call xmlSecCryptoAppKeyLoadEx instead of this function. Pass
  * in format=xmlSecKeyDataFormatPkcs12.
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @param filename the PKCS12 key filename.
+ * @param pwd the PKCS12 file password.
+ * @param pwdCallback the password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecCryptoAppPkcs12Load(const char* filename, const char* pwd, void* pwdCallback,
                           void* pwdCallbackCtx) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppPkcs12Load == NULL)) {
-        xmlSecNotImplementedError("cryptoAppPkcs12Load");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppPkcs12Load == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppPkcs12Load");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppPkcs12Load(filename, pwd, pwdCallback, pwdCallbackCtx));
+    return(functions->cryptoAppPkcs12Load(filename, pwd, pwdCallback, pwdCallbackCtx));
 }
 
 /**
- * xmlSecCryptoAppPkcs12LoadMemory:
- * @data:               the PKCS12 binary data.
- * @dataSize:           the PKCS12 binary data size.
- * @pwd:                the PKCS12 file password.
- * @pwdCallback:        the password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key and all associated certificates from the PKCS12 data in memory buffer.
+ * @brief Reads a key and certificates from PKCS12 memory buffer.
+ * @details Reads a key and all associated certificates from the PKCS12 data in the memory buffer.
  * For uniformity, call xmlSecCryptoAppKeyLoadMemory instead of this function. Pass
  * in format=xmlSecKeyDataFormatPkcs12.
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @param data the PKCS12 binary data.
+ * @param dataSize the PKCS12 binary data size.
+ * @param pwd the PKCS12 password.
+ * @param pwdCallback the password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecCryptoAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
                            const char *pwd, void* pwdCallback,
                            void* pwdCallbackCtx) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppPkcs12LoadMemory == NULL)) {
-        xmlSecNotImplementedError("cryptoAppPkcs12LoadMemory");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppPkcs12LoadMemory == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppPkcs12LoadMemory");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppPkcs12LoadMemory(data, dataSize, pwd, pwdCallback, pwdCallbackCtx));
+    return(functions->cryptoAppPkcs12LoadMemory(data, dataSize, pwd, pwdCallback, pwdCallbackCtx));
 }
 
 /**
- * xmlSecCryptoAppKeyCertLoad:
- * @key:                the pointer to key.
- * @filename:           the certificate filename.
- * @format:             the certificate file format.
- *
- * Reads the certificate from $@filename and adds it to key.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Loads a certificate and adds it to a key.
+ * @details Reads the certificate from @p filename and adds it to the key.
+ * @param key the pointer to key.
+ * @param filename the certificate filename.
+ * @param format the certificate file format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppKeyCertLoad(xmlSecKeyPtr key, const char* filename, xmlSecKeyDataFormat format) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeyCertLoad == NULL)) {
-        xmlSecNotImplementedError("cryptoAppKeyCertLoad");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeyCertLoad == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeyCertLoad");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeyCertLoad(key, filename, format));
+    return(functions->cryptoAppKeyCertLoad(key, filename, format));
 }
 
 /**
- * xmlSecCryptoAppKeyCertLoadMemory:
- * @key:                the pointer to key.
- * @data:               the certificate binary data.
- * @dataSize:           the certificate binary data size.
- * @format:             the certificate file format.
- *
- * Reads the certificate from memory buffer and adds it to key.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Loads a certificate from memory and adds it to a key.
+ * @details Reads the certificate from memory buffer and adds it to the key.
+ * @param key the pointer to key.
+ * @param data the certificate binary data.
+ * @param dataSize the certificate binary data size.
+ * @param format the certificate data format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecCryptoAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSecSize dataSize,
                                 xmlSecKeyDataFormat format) {
-    if((xmlSecCryptoDLGetFunctions() == NULL) || (xmlSecCryptoDLGetFunctions()->cryptoAppKeyCertLoadMemory == NULL)) {
-        xmlSecNotImplementedError("cryptoAppKeyCertLoadMemory");
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if((functions == NULL) || (functions->cryptoAppKeyCertLoadMemory == NULL)) {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppKeyCertLoadMemory");
         return(-1);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppKeyCertLoadMemory(key, data, dataSize, format));
+    return(functions->cryptoAppKeyCertLoadMemory(key, data, dataSize, format));
 }
 
 /**
- * xmlSecCryptoAppGetDefaultPwdCallback:
- *
- * Gets default password callback.
- *
- * Returns: default password callback.
+ * @brief Gets default password callback.
+ * @return default password callback.
  */
 void*
 xmlSecCryptoAppGetDefaultPwdCallback(void) {
-    if(xmlSecCryptoDLGetFunctions() == NULL) {
-        xmlSecNotImplementedError("cryptoAppDefaultPwdCallback");
+    /* default password callback can be NULL */
+    xmlSecCryptoDLFunctionsPtr functions = xmlSecCryptoDLGetFunctions();
+    if(functions == NULL)  {
+        xmlSecNotImplementedError2(missingMethodError, "cryptoAppDefaultPwdCallback");
         return(NULL);
     }
 
-    return(xmlSecCryptoDLGetFunctions()->cryptoAppDefaultPwdCallback);
+    return(functions->cryptoAppDefaultPwdCallback);
 }
 
-#endif /* XMLSEC_NO_CRYPTO_DYNAMIC_LOADING */
+#else /* XMLSEC_NO_CRYPTO_DYNAMIC_LOADING */
 
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
+
+#endif /* XMLSEC_NO_CRYPTO_DYNAMIC_LOADING */

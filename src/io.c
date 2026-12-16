@@ -1,24 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Input uri transform and utility functions.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:io
- * @Short_description: Input/output functions.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_core_io
+ * @brief Input/output functions.
  */
-
 #include "globals.h"
 
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #include <libxml/uri.h>
 #include <libxml/tree.h>
@@ -44,18 +39,18 @@
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
-#include <xmlsec/keys.h>
 #include <xmlsec/io.h>
 #include <xmlsec/errors.h>
+#include <xmlsec/private.h>
 #include <xmlsec/xmltree.h>
 
 #include "cast_helpers.h"
 
-/*******************************************************************
+/******************************************************************************
  *
  * Input I/O callback sets
  *
- ******************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecIOCallback {
     xmlInputMatchCallback matchcallback;
     xmlInputOpenCallback opencallback;
@@ -67,7 +62,7 @@ static xmlSecIOCallbackPtr      xmlSecIOCallbackCreate  (xmlInputMatchCallback m
                                                          xmlInputOpenCallback openFunc,
                                                          xmlInputReadCallback readFunc,
                                                          xmlInputCloseCallback closeFunc);
-static void                     xmlSecIOCallbackDestroy (xmlSecIOCallbackPtr callbacks);
+static void                     xmlSecIOCallbackDestroy (void *callbacks);
 
 static xmlSecIOCallbackPtr
 xmlSecIOCallbackCreate(xmlInputMatchCallback matchFunc, xmlInputOpenCallback openFunc,
@@ -93,24 +88,24 @@ xmlSecIOCallbackCreate(xmlInputMatchCallback matchFunc, xmlInputOpenCallback ope
 }
 
 static void
-xmlSecIOCallbackDestroy(xmlSecIOCallbackPtr callbacks) {
+xmlSecIOCallbackDestroy(void* callbacks) {
     xmlSecAssert(callbacks != NULL);
 
     memset(callbacks, 0, sizeof(xmlSecIOCallback));
     xmlFree(callbacks);
 }
 
-/*******************************************************************
+/******************************************************************************
  *
  * Input I/O callback list
  *
- ******************************************************************/
+  *****************************************************************************/
 static xmlSecPtrListKlass xmlSecIOCallbackPtrListKlass = {
     BAD_CAST "io-callbacks-list",
-    NULL,                                               /* xmlSecPtrDuplicateItemMethod duplicateItem; */
-    (xmlSecPtrDestroyItemMethod)xmlSecIOCallbackDestroy,/* xmlSecPtrDestroyItemMethod destroyItem; */
-    NULL,                                               /* xmlSecPtrDebugDumpItemMethod debugDumpItem; */
-    NULL                                                /* xmlSecPtrDebugDumpItemMethod debugXmlDumpItem; */
+    NULL,                       /* xmlSecPtrDuplicateItemMethod duplicateItem; */
+    xmlSecIOCallbackDestroy,    /* xmlSecPtrDestroyItemMethod destroyItem; */
+    NULL,                       /* xmlSecPtrDebugDumpItemMethod debugDumpItem; */
+    NULL                        /* xmlSecPtrDebugDumpItemMethod debugXmlDumpItem; */
 };
 
 #define xmlSecIOCallbackPtrListId       xmlSecIOCallbackPtrListGetKlass ()
@@ -119,11 +114,8 @@ static xmlSecIOCallbackPtr              xmlSecIOCallbackPtrListFind     (xmlSecP
                                                                          const char* uri);
 
 /**
- * xmlSecIOCallbackPtrListGetKlass:
- *
- * The keys list klass.
- *
- * Returns: keys list id.
+ * @brief The IO callback list klass.
+ * @return IO callback list id.
  */
 static xmlSecPtrListId
 xmlSecIOCallbackPtrListGetKlass(void) {
@@ -155,12 +147,10 @@ xmlSecIOCallbackPtrListFind(xmlSecPtrListPtr list, const char* uri) {
 static xmlSecPtrList xmlSecAllIOCallbacks;
 
 /**
- * xmlSecIOInit:
- *
- * The IO initialization (called from #xmlSecInit function).
+ * @brief Initializes the IO subsystem.
+ * @details The IO initialization (called from #xmlSecInit function).
  * Applications should not call this function directly.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecIOInit(void) {
@@ -178,12 +168,13 @@ xmlSecIOInit(void) {
 
 #ifndef XMLSEC_NO_HTTP
     xmlNanoHTTPInit();
-#endif /* #ifndef XMLSEC_NO_HTTP
- */
+#endif /* XMLSEC_NO_HTTP */
 
     ret = xmlSecIORegisterDefaultCallbacks();
     if(ret < 0) {
         xmlSecInternalError("xmlSecIORegisterDefaultCallbacks", NULL);
+        /* roll back the partially-initialized state (callback list, nanoFTP/nanoHTTP) */
+        xmlSecIOShutdown();
         return(-1);
     }
 
@@ -191,9 +182,8 @@ xmlSecIOInit(void) {
 }
 
 /**
- * xmlSecIOShutdown:
- *
- * The IO cleanup (called from #xmlSecShutdown function).
+ * @brief Shuts down the IO subsystem.
+ * @details The IO cleanup (called from #xmlSecShutdown function).
  * Applications should not call this function directly.
  */
 void
@@ -211,9 +201,8 @@ xmlSecIOShutdown(void) {
 }
 
 /**
- * xmlSecIOCleanupCallbacks:
- *
- * Clears the entire input callback table. this includes the
+ * @brief Clears all input callbacks.
+ * @details Clears the entire input callback table. This includes the
  * compiled-in I/O.
  */
 void
@@ -222,15 +211,13 @@ xmlSecIOCleanupCallbacks(void) {
 }
 
 /**
- * xmlSecIORegisterCallbacks:
- * @matchFunc:          the protocol match callback.
- * @openFunc:           the open stream callback.
- * @readFunc:           the read from stream callback.
- * @closeFunc:          the close stream callback.
- *
- * Register a new set of I/O callback for handling parser input.
- *
- * Returns: the 0 on success or a negative value if an error occurs.
+ * @brief Registers I/O callbacks for parser input.
+ * @details Register a new set of I/O callbacks for handling parser input.
+ * @param matchFunc the protocol match callback.
+ * @param openFunc the open stream callback.
+ * @param readFunc the read from stream callback.
+ * @param closeFunc the close stream callback.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecIORegisterCallbacks(xmlInputMatchCallback matchFunc,
@@ -256,7 +243,7 @@ xmlSecIORegisterCallbacks(xmlInputMatchCallback matchFunc,
     return(0);
 }
 
-
+#ifndef XMLSEC_NO_FILES
 /** File IO **/
 static int
 xmlSecIOFileExtractFilename(char const* filename, char** out) {
@@ -265,29 +252,32 @@ xmlSecIOFileExtractFilename(char const* filename, char** out) {
 
     xmlSecAssert2(filename != NULL, -1);
 
+    /* just in case */
+    (*out) = NULL;
+
     if (!xmlStrncasecmp(BAD_CAST filename, BAD_CAST "file://localhost/", 17)) {
         escaped = &filename[16];
-    }
-    else if (!xmlStrncasecmp(BAD_CAST filename, BAD_CAST "file:///", 8)) {
+    } else if (!xmlStrncasecmp(BAD_CAST filename, BAD_CAST "file:///", 8)) {
         escaped = &filename[7];
-    }
-    else if (!xmlStrncasecmp(BAD_CAST filename, BAD_CAST "file://", 7)) {
-        /* lots of generators seems to lazy to read RFC 1738 */
+    } else if (!xmlStrncasecmp(BAD_CAST filename, BAD_CAST "file://", 7)) {
+        /* lots of generators seem too lazy to read RFC 1738 */
         escaped = &filename[6];
-    }
-    else if (!xmlStrncasecmp(BAD_CAST filename, BAD_CAST "file:/", 6)) {
-        /* lots of generators seems to lazy to read RFC 1738 */
+    } else if (!xmlStrncasecmp(BAD_CAST filename, BAD_CAST "file:/", 6)) {
+        /* lots of generators seem too lazy to read RFC 1738 */
         escaped = &filename[5];
-    }
-    else {
+    } else {
         (*out) = NULL;
         return(0); /* hope for the best */
     }
 
-#ifdef _WIN32
+#ifdef XMLSEC_WINDOWS
     /* Ignore slash like in file:///C:/file.txt */
-    escaped += 1;
-#endif
+    if(xmlStrlen(BAD_CAST escaped) >= 4) {
+        if((escaped[0] == '/') && isalpha((unsigned char)escaped[1]) && (escaped[2] == ':') && ((escaped[3] == '/') || (escaped[3] == '\\'))) {
+            escaped += 1;
+        }
+    }
+#endif /* XMLSEC_WINDOWS */
 
     unescaped = xmlURIUnescapeString(escaped, 0, NULL);
     if (unescaped == NULL) {
@@ -339,7 +329,7 @@ xmlSecIOFileOpen(char const* filename) {
         }
         err = _wfopen_s(&fd, wpath, L"rb");
         if ((err != 0) || (fd == NULL)) {
-            xmlSecInternalError("_wfopen_s", NULL);
+            xmlSecIOError("_wfopen_s", filename, NULL);
             xmlFree(wpath);
             xmlFree(tmp);
             return(NULL);
@@ -351,7 +341,7 @@ xmlSecIOFileOpen(char const* filename) {
         errno_t err;
         err = fopen_s(&fd, filename, "rb");
         if ((err != 0) || (fd == NULL)) {
-            xmlSecInternalError("fopen_s", NULL);
+            xmlSecIOError("fopen_s", filename, NULL);
             xmlFree(tmp);
             return(NULL);
         }
@@ -359,7 +349,7 @@ xmlSecIOFileOpen(char const* filename) {
 #else /* defined(XMLSEC_WINDOWS) && defined(UNICODE) */
     fd = fopen(filename, "rb");
     if (fd == NULL) {
-        xmlSecInternalError("fopen", NULL);
+        xmlSecIOError("fopen", filename, NULL);
         xmlFree(tmp);
         return(NULL);
     }
@@ -373,17 +363,15 @@ xmlSecIOFileOpen(char const* filename) {
 static int
 xmlSecIOFileRead(void* context, char* buffer, int len) {
     FILE* fd = (FILE*)context;
-    xmlSecSize szLen, szBytes;
-    size_t bytes;
+    size_t szLen, szBytes;
     int res;
 
     xmlSecAssert2(fd != NULL, -1);
     xmlSecAssert2(buffer != NULL, -1);
 
     XMLSEC_SAFE_CAST_INT_TO_SIZE(len, szLen, return(-1), NULL);
-    bytes = fread(buffer, 1, szLen, fd);
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(bytes, szBytes, return(-1), NULL);
 
+    szBytes = fread(buffer, 1, szLen, fd);
     if ((szBytes < szLen) && (ferror(fd))) {
         xmlSecInternalError("fread", NULL);
         return(-1);
@@ -394,7 +382,7 @@ xmlSecIOFileRead(void* context, char* buffer, int len) {
 }
 
 static int
-xmlSecIOFilClose(void* context) {
+xmlSecIOFileClose(void* context) {
     FILE* fd = (FILE*)context;
     int ret;
 
@@ -407,13 +395,11 @@ xmlSecIOFilClose(void* context) {
     }
     return(0);
 }
+#endif /* XMLSEC_NO_FILES */
 
 /**
- * xmlSecIORegisterDefaultCallbacks:
- *
- * Registers the default compiled-in I/O handlers.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Registers the default compiled-in I/O handlers.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecIORegisterDefaultCallbacks(void) {
@@ -425,7 +411,7 @@ xmlSecIORegisterDefaultCallbacks(void) {
         xmlSecIOFileMatch,
         xmlSecIOFileOpen,
         xmlSecIOFileRead,
-        xmlSecIOFilClose
+        xmlSecIOFileClose
     );
     if(ret < 0) {
         xmlSecInternalError("xmlSecIORegisterCallbacks(file)", NULL);
@@ -451,17 +437,19 @@ xmlSecIORegisterDefaultCallbacks(void) {
     }
 #endif /* XMLSEC_NO_FTP */
 
+    XMLSEC_UNREFERENCED(ret);
+
     /* done */
     return(0);
 }
 
-/**************************************************************
+/******************************************************************************
  *
  * Input URI Transform
  *
  * xmlSecTransform + xmlSecInputURICtx
  *
- **************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecInputURICtx                               xmlSecInputURICtx,
                                                                 *xmlSecInputURICtxPtr;
 struct _xmlSecInputURICtx {
@@ -495,7 +483,7 @@ static xmlSecTransformKlass xmlSecTransformInputURIKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformInputURIPopBin,              /* xmlSecTransformPopBinMethod popBin; */
@@ -508,11 +496,9 @@ static xmlSecTransformKlass xmlSecTransformInputURIKlass = {
 };
 
 /**
- * xmlSecTransformInputURIGetKlass:
- *
- * The input uri transform klass. Reads binary data from an uri.
- *
- * Returns: input URI transform id.
+ * @brief Gets the input URI transform klass.
+ * @details The input uri transform klass. Reads binary data from a URI.
+ * @return input URI transform id.
  */
 xmlSecTransformId
 xmlSecTransformInputURIGetKlass(void) {
@@ -520,13 +506,21 @@ xmlSecTransformInputURIGetKlass(void) {
 }
 
 /**
- * xmlSecTransformInputURIOpen:
- * @transform:          the pointer to IO transform.
- * @uri:                the URL to open.
+ * @brief Opens the given @p uri for reading.
+ * @param transform the pointer to IO transform.
+ * @param uri the URL to open.
  *
- * Opens the given @uri for reading.
+ * Note: the @p uri is passed to the match and open callbacks as-is (without
+ * percent-decoding), the open callback is responsible for interpreting the
+ * URI. In particular, for "file:" URIs the built-in open callback percent-decodes
+ * the path exactly once after stripping the "file:" prefix, and a file name
+ * without a scheme is used as-is.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * Note: in case of failure, the transform is left in a well-defined
+ * (unopened) state and the #xmlSecTransformInputURIClose function
+ * must be called to close the transform.
+ *
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecTransformInputURIOpen(xmlSecTransformPtr transform, const xmlChar *uri) {
@@ -541,37 +535,31 @@ xmlSecTransformInputURIOpen(xmlSecTransformPtr transform, const xmlChar *uri) {
     xmlSecAssert2(ctx->clbksCtx == NULL, -1);
 
     /*
-     * Try to find one of the input accept method accepting that scheme
+     * Try to find one of the input accept methods accepting that scheme.
      * Go in reverse to give precedence to user defined handlers.
-     * try with an unescaped version of the uri
+     *
+     * The URI is passed to the match and open callbacks as-is (without
+     * percent-decoding): the open callback is responsible for interpreting
+     * it. The built-in file callback percent-decodes the path exactly once
+     * after stripping the "file:" prefix (plain file names without a scheme
+     * are used as-is), and the built-in http/ftp callbacks parse the raw URI
+     * with xmlParseURI. Decoding the URI here as well would decode it twice:
+     * "file:///a%252Fb" (a file literally named "a%2Fb") would end up opening
+     * "a/b", and for http/ftp URIs a decoded "%23"/"%3F" would become a
+     * fragment/query delimiter, so a different resource would be fetched.
      */
-    if(ctx->clbks == NULL) {
-        char *unescaped;
-
-        unescaped = xmlURIUnescapeString((char*)uri, 0, NULL);
-        if (unescaped != NULL) {
-            ctx->clbks = xmlSecIOCallbackPtrListFind(&xmlSecAllIOCallbacks, unescaped);
-            if(ctx->clbks != NULL) {
-                ctx->clbksCtx = ctx->clbks->opencallback(unescaped);
-            }
-            xmlFree(unescaped);
-        }
-    }
-
-    /*
-     * If this failed try with a non-escaped uri this may be a strange
-     * filename
-     */
-    if (ctx->clbks == NULL) {
-        ctx->clbks = xmlSecIOCallbackPtrListFind(&xmlSecAllIOCallbacks, (char*)uri);
-        if(ctx->clbks != NULL) {
+    ctx->clbks = xmlSecIOCallbackPtrListFind(&xmlSecAllIOCallbacks, (char*)uri);
+    if(ctx->clbks != NULL) {
+        if(ctx->clbks->opencallback != NULL) {
             ctx->clbksCtx = ctx->clbks->opencallback((char*)uri);
+        } else {
+            ctx->clbksCtx = NULL;
         }
     }
 
     if((ctx->clbks == NULL) || (ctx->clbksCtx == NULL)) {
-        xmlSecInternalError2("ctx->clbks->opencallback", xmlSecTransformGetName(transform),
-                            "uri=%s", xmlSecErrorsSafeString(uri));
+        xmlSecInternalError2("open callback", xmlSecTransformGetName(transform),
+                             "uri=%s", xmlSecErrorsSafeString(uri));
         return(-1);
     }
 
@@ -580,16 +568,17 @@ xmlSecTransformInputURIOpen(xmlSecTransformPtr transform, const xmlChar *uri) {
 
 
 /**
- * xmlSecTransformInputURIClose:
- * @transform:          the pointer to IO transform.
- *
- * Closes the given @transform and frees up resources.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Closes the given @p transform.
+ * @details Closes the given @p transform and frees up resources.
+ * Note: in case of failure, the transform may be left in an inconsistent state and
+ * the resources may not be properly released.
+ * @param transform the pointer to IO transform.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecTransformInputURIClose(xmlSecTransformPtr transform) {
     xmlSecInputURICtxPtr ctx;
+    int ret;
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecTransformInputURIId), -1);
 
@@ -598,10 +587,14 @@ xmlSecTransformInputURIClose(xmlSecTransformPtr transform) {
 
     /* close if still open and mark as closed */
     if((ctx->clbksCtx != NULL) && (ctx->clbks != NULL) && (ctx->clbks->closecallback != NULL)) {
-        (ctx->clbks->closecallback)(ctx->clbksCtx);
-        ctx->clbksCtx = NULL;
-        ctx->clbks = NULL;
+        ret = (ctx->clbks->closecallback)(ctx->clbksCtx);
+        if(ret != 0) {
+            xmlSecIOError("ctx->clbks->closecallback", xmlSecTransformGetName(transform), NULL);
+            return(-1);
+        }
     }
+    ctx->clbksCtx = NULL;
+    ctx->clbks = NULL;
 
     /* done */
     return(0);
@@ -620,6 +613,8 @@ xmlSecTransformInputURIInitialize(xmlSecTransformPtr transform) {
     return(0);
 }
 
+/* Note: in case of xmlSecTransformInputURIClose failure, the resources may not
+ * be properly released. */
 static void
 xmlSecTransformInputURIFinalize(xmlSecTransformPtr transform) {
     xmlSecInputURICtxPtr ctx;
@@ -632,11 +627,13 @@ xmlSecTransformInputURIFinalize(xmlSecTransformPtr transform) {
 
     ret = xmlSecTransformInputURIClose(transform);
     if(ret < 0) {
+        /* the close failed; the underlying resource (e.g. an open file handle)
+         * is owned by the application's open callback and remains open, the
+         * application must handle the failed close itself */
         xmlSecInternalError2("xmlSecTransformInputURIClose",
                              xmlSecTransformGetName(transform),
                              "ret=%d", ret);
-        /* ignore the error */
-        /* return; */
+        return;
     }
 
     memset(ctx, 0, sizeof(xmlSecInputURICtx));

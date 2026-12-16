@@ -1,36 +1,23 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
 /**
- * SECTION:symkeys
- * @Short_description: Symmetric keys implementation for Microsoft Cryptography API: Next Generation (CNG).
- * @Stability: Private
- *
+ * @addtogroup xmlsec_mscng_crypto
+ * @brief Symmetric keys implementation for MSCng.
  */
-
 #include "globals.h"
-
-#include <string.h>
-
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-#include <ncrypt.h>
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
-#include <xmlsec/bn.h>
+#include <xmlsec/private.h>
 
 #include <xmlsec/mscng/crypto.h>
 
@@ -50,6 +37,12 @@ xmlSecMSCngSymKeyDataKlassCheck(xmlSecKeyDataKlass* klass) {
     } else
 #endif /* XMLSEC_NO_AES */
 
+#ifndef XMLSEC_NO_CONCATKDF
+    if(klass == xmlSecMSCngKeyDataConcatKdfId) {
+        return(1);
+    } else
+#endif /* XMLSEC_NO_CONCATKDF */
+
 #ifndef XMLSEC_NO_DES
     if(klass == xmlSecMSCngKeyDataDesId) {
         return(1);
@@ -61,6 +54,18 @@ xmlSecMSCngSymKeyDataKlassCheck(xmlSecKeyDataKlass* klass) {
         return(1);
     } else
 #endif /* XMLSEC_NO_HMAC */
+
+#ifndef XMLSEC_NO_PBKDF2
+    if(klass == xmlSecMSCngKeyDataPbkdf2Id) {
+        return(1);
+    } else
+#endif /* XMLSEC_NO_PBKDF2 */
+
+#ifndef XMLSEC_NO_HKDF
+    if(klass == xmlSecMSCngKeyDataHkdfId) {
+        return(1);
+    } else
+#endif /* XMLSEC_NO_HKDF */
 
     {
         return(0);
@@ -91,18 +96,22 @@ xmlSecMSCngSymKeyDataFinalize(xmlSecKeyDataPtr data) {
 }
 
 static int
-xmlSecMSCngSymKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
-        xmlSecKeyDataType type) {
+xmlSecMSCngSymKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type) {
     xmlSecBufferPtr buffer;
+    xmlSecSize sizeBytes;
 
     xmlSecAssert2(xmlSecMSCngSymKeyDataCheckId(data), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+
+    XMLSEC_UNREFERENCED(type);
 
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
     xmlSecAssert2(buffer != NULL, -1);
 
-    return(xmlSecMSCngGenerateRandom(buffer, (sizeBits + 7) / 8));
+    sizeBytes = XMLSEC_BITS_TO_BYTES(sizeBits);
+    xmlSecAssert2(sizeBytes > 0, -1);
+
+    return(xmlSecMSCngGenerateRandom(buffer, sizeBytes));
 }
 
 static xmlSecKeyDataType
@@ -172,114 +181,69 @@ xmlSecMSCngSymKeyDataDebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
     xmlSecKeyDataBinaryValueDebugXmlDump(data, output);
 }
 
-#ifndef XMLSEC_NO_HMAC
-
-/**************************************************************************
- *
- * <xmlsec:HMACKeyValue> processing
- *
- *************************************************************************/
-static xmlSecKeyDataKlass xmlSecMSCngKeyDataHmacKlass = {
-    sizeof(xmlSecKeyDataKlass),
-    xmlSecKeyDataBinarySize,
-
-    /* data */
-    xmlSecNameHMACKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
-                                                /* xmlSecKeyDataUsage usage; */
-    xmlSecHrefHMACKeyValue,                     /* const xmlChar* href; */
-    xmlSecNodeHMACKeyValue,                     /* const xmlChar* dataNodeName; */
-    xmlSecNs,                                   /* const xmlChar* dataNodeNs; */
-
-    /* constructors/destructor */
-    xmlSecMSCngSymKeyDataInitialize,            /* xmlSecKeyDataInitializeMethod initialize; */
-    xmlSecMSCngSymKeyDataDuplicate,             /* xmlSecKeyDataDuplicateMethod duplicate; */
-    xmlSecMSCngSymKeyDataFinalize,              /* xmlSecKeyDataFinalizeMethod finalize; */
-    xmlSecMSCngSymKeyDataGenerate,              /* xmlSecKeyDataGenerateMethod generate; */
-
-    /* get info */
-    xmlSecMSCngSymKeyDataGetType,               /* xmlSecKeyDataGetTypeMethod getType; */
-    xmlSecMSCngSymKeyDataGetSize,               /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                                       /* xmlSecKeyDataGetIdentifier getIdentifier; */
-
-    /* read/write */
-    xmlSecMSCngSymKeyDataXmlRead,               /* xmlSecKeyDataXmlReadMethod xmlRead; */
-    xmlSecMSCngSymKeyDataXmlWrite,              /* xmlSecKeyDataXmlWriteMethod xmlWrite; */
-    xmlSecMSCngSymKeyDataBinRead,               /* xmlSecKeyDataBinReadMethod binRead; */
-    xmlSecMSCngSymKeyDataBinWrite,              /* xmlSecKeyDataBinWriteMethod binWrite; */
-
-    /* debug */
-    xmlSecMSCngSymKeyDataDebugDump,             /* xmlSecKeyDataDebugDumpMethod debugDump; */
-    xmlSecMSCngSymKeyDataDebugXmlDump,          /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */
-
-    /* reserved for the future */
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
+#define XMLSEC_MSCNG_SYMKEY_KLASS_EX(klassName, dataName, dataHref, usage, dataNodeName, dataNodeNs, xmlRead, xmlWrite) \
+static xmlSecKeyDataKlass xmlSecMSCngKeyData ## klassName ## Klass = {                              \
+    sizeof(xmlSecKeyDataKlass),                 /* xmlSecSize klassSize */                           \
+    xmlSecKeyDataBinarySize,                    /* xmlSecSize objSize */                             \
+                                                                                                     \
+    /* data */                                                                                       \
+    dataName,                                   /* const xmlChar* name; */                           \
+    usage,                                      /* xmlSecKeyDataUsage usage; */                      \
+    dataHref,                                   /* const xmlChar* href; */                           \
+    dataNodeName,                               /* const xmlChar* dataNodeName; */                   \
+    dataNodeNs,                                 /* const xmlChar* dataNodeNs; */                     \
+                                                                                                     \
+    /* constructors/destructor */                                                                    \
+    xmlSecMSCngSymKeyDataInitialize,            /* xmlSecKeyDataInitMethod initialize; */      \
+    xmlSecMSCngSymKeyDataDuplicate,             /* xmlSecKeyDataDuplicateMethod duplicate; */        \
+    xmlSecMSCngSymKeyDataFinalize,              /* xmlSecKeyDataFinalizeMethod finalize; */          \
+    xmlSecMSCngSymKeyDataGenerate,              /* xmlSecKeyDataGenerateMethod generate; */          \
+                                                                                                     \
+    /* get info */                                                                               \
+    xmlSecMSCngSymKeyDataGetType,               /* xmlSecKeyDataGetTypeMethod getType; */            \
+    xmlSecMSCngSymKeyDataGetSize,               /* xmlSecKeyDataGetSizeMethod getSize; */            \
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */ \
+                                                                                                     \
+    /* read/write */                                                                               \
+    xmlRead,                                    /* xmlSecKeyDataXmlReadMethod xmlRead; */            \
+    xmlWrite,                                   /* xmlSecKeyDataXmlWriteMethod xmlWrite; */          \
+    xmlSecMSCngSymKeyDataBinRead,               /* xmlSecKeyDataBinReadMethod binRead; */            \
+    xmlSecMSCngSymKeyDataBinWrite,              /* xmlSecKeyDataBinWriteMethod binWrite; */          \
+                                                                                                     \
+    /* debug */                                                                                    \
+    xmlSecMSCngSymKeyDataDebugDump,             /* xmlSecKeyDataDebugDumpMethod debugDump; */        \
+    xmlSecMSCngSymKeyDataDebugXmlDump,          /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */     \
+                                                                                                     \
+    /* reserved for the future */                                                                    \
+    NULL,                                       /* void* reserved0; */                               \
+    NULL,                                       /* void* reserved1; */                               \
 };
 
-/**
- * xmlSecMSCngKeyDataHmacGetKlass:
- *
- * The HMAC key data klass.
- *
- * Returns: HMAC key data klass.
- */
-xmlSecKeyDataId
-xmlSecMSCngKeyDataHmacGetKlass(void) {
-    return(&xmlSecMSCngKeyDataHmacKlass);
-}
-#endif /* XMLSEC_NO_HMAC */
+#define XMLSEC_MSCNG_SYMKEY_WITH_XML(klassName, dataName, dataHref, dataNodeName, dataNodeNs) \
+    XMLSEC_MSCNG_SYMKEY_KLASS_EX(klassName, dataName, dataHref, \
+        xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml, \
+        dataNodeName, dataNodeNs, xmlSecMSCngSymKeyDataXmlRead, xmlSecMSCngSymKeyDataXmlWrite)
+
+#define XMLSEC_MSCNG_SYMKEY(klassName, dataName, dataHref) \
+    XMLSEC_MSCNG_SYMKEY_KLASS_EX(klassName, dataName, dataHref, \
+        xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml, \
+        NULL, NULL, NULL, NULL)
 
 #ifndef XMLSEC_NO_AES
-/**************************************************************************
+/******************************************************************************
  *
  * <xmlsec:AESKeyValue> processing
  *
- *************************************************************************/
-static xmlSecKeyDataKlass xmlSecMSCngKeyDataAesKlass = {
-    sizeof(xmlSecKeyDataKlass),
-    xmlSecKeyDataBinarySize,
-
-    /* data */
+  *****************************************************************************/
+XMLSEC_MSCNG_SYMKEY_WITH_XML(Aes,
     xmlSecNameAESKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
-                                                /* xmlSecKeyDataUsage usage; */
-    xmlSecHrefAESKeyValue,                      /* const xmlChar* href; */
-    xmlSecNodeAESKeyValue,                      /* const xmlChar* dataNodeName; */
-    xmlSecNs,                                   /* const xmlChar* dataNodeNs; */
-
-    /* constructors/destructor */
-    xmlSecMSCngSymKeyDataInitialize,            /* xmlSecKeyDataInitializeMethod initialize; */
-    xmlSecMSCngSymKeyDataDuplicate,             /* xmlSecKeyDataDuplicateMethod duplicate; */
-    xmlSecMSCngSymKeyDataFinalize,              /* xmlSecKeyDataFinalizeMethod finalize; */
-    xmlSecMSCngSymKeyDataGenerate,              /* xmlSecKeyDataGenerateMethod generate; */
-
-    /* get info */
-    xmlSecMSCngSymKeyDataGetType,               /* xmlSecKeyDataGetTypeMethod getType; */
-    xmlSecMSCngSymKeyDataGetSize,               /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                                       /* xmlSecKeyDataGetIdentifier getIdentifier; */
-
-    /* read/write */
-    xmlSecMSCngSymKeyDataXmlRead,               /* xmlSecKeyDataXmlReadMethod xmlRead; */
-    xmlSecMSCngSymKeyDataXmlWrite,              /* xmlSecKeyDataXmlWriteMethod xmlWrite; */
-    xmlSecMSCngSymKeyDataBinRead,               /* xmlSecKeyDataBinReadMethod binRead; */
-    xmlSecMSCngSymKeyDataBinWrite,              /* xmlSecKeyDataBinWriteMethod binWrite; */
-
-    /* debug */
-    xmlSecMSCngSymKeyDataDebugDump,             /* xmlSecKeyDataDebugDumpMethod debugDump; */
-    xmlSecMSCngSymKeyDataDebugXmlDump,          /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */
-
-    /* reserved for the future */
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+    xmlSecHrefAESKeyValue,
+    xmlSecNodeAESKeyValue,
+    xmlSecNs)
 
 /**
- * xmlSecMSCngKeyDataAesGetKlass:
- *
- * The AES key data klass.
- *
- * Returns: AES key data klass.
+ * @brief The AES key data klass.
+ * @return AES key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCngKeyDataAesGetKlass(void) {
@@ -287,57 +251,43 @@ xmlSecMSCngKeyDataAesGetKlass(void) {
 }
 #endif /* XMLSEC_NO_AES */
 
+
+#ifndef XMLSEC_NO_CONCATKDF
+
+/******************************************************************************
+ *
+ * ConcatKdf klass
+ *
+  *****************************************************************************/
+XMLSEC_MSCNG_SYMKEY(ConcatKdf, xmlSecNameConcatKdf, xmlSecHrefConcatKdf)
+
+/**
+ * @brief The ConcatKDF key data klass.
+ * @return ConcatKDF key data klass.
+ */
+xmlSecKeyDataId
+xmlSecMSCngKeyDataConcatKdfGetKlass(void) {
+    return(&xmlSecMSCngKeyDataConcatKdfKlass);
+}
+#endif /* XMLSEC_NO_CONCATKDF */
+
+
 #ifndef XMLSEC_NO_DES
 
-/**************************************************************************
+/******************************************************************************
  *
  * <xmlsec:DESKeyValue> processing
  *
- *************************************************************************/
-static xmlSecKeyDataKlass xmlSecMSCngKeyDataDesKlass = {
-    sizeof(xmlSecKeyDataKlass),
-    xmlSecKeyDataBinarySize,
-
-    /* data */
+  *****************************************************************************/
+XMLSEC_MSCNG_SYMKEY_WITH_XML(Des,
     xmlSecNameDESKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
-                                                /* xmlSecKeyDataUsage usage; */
-    xmlSecHrefDESKeyValue,                      /* const xmlChar* href; */
-    xmlSecNodeDESKeyValue,                      /* const xmlChar* dataNodeName; */
-    xmlSecNs,                                   /* const xmlChar* dataNodeNs; */
-
-    /* constructors/destructor */
-    xmlSecMSCngSymKeyDataInitialize,            /* xmlSecKeyDataInitializeMethod initialize; */
-    xmlSecMSCngSymKeyDataDuplicate,             /* xmlSecKeyDataDuplicateMethod duplicate; */
-    xmlSecMSCngSymKeyDataFinalize,              /* xmlSecKeyDataFinalizeMethod finalize; */
-    xmlSecMSCngSymKeyDataGenerate,              /* xmlSecKeyDataGenerateMethod generate; */
-
-    /* get info */
-    xmlSecMSCngSymKeyDataGetType,               /* xmlSecKeyDataGetTypeMethod getType; */
-    xmlSecMSCngSymKeyDataGetSize,               /* xmlSecKeyDataGetSizeMethod getSize; */
-        NULL,                                   /* xmlSecKeyDataGetIdentifier getIdentifier; */
-
-    /* read/write */
-    xmlSecMSCngSymKeyDataXmlRead,               /* xmlSecKeyDataXmlReadMethod xmlRead; */
-    xmlSecMSCngSymKeyDataXmlWrite,              /* xmlSecKeyDataXmlWriteMethod xmlWrite; */
-    xmlSecMSCngSymKeyDataBinRead,               /* xmlSecKeyDataBinReadMethod binRead; */
-    xmlSecMSCngSymKeyDataBinWrite,              /* xmlSecKeyDataBinWriteMethod binWrite; */
-
-    /* debug */
-    xmlSecMSCngSymKeyDataDebugDump,             /* xmlSecKeyDataDebugDumpMethod debugDump; */
-    xmlSecMSCngSymKeyDataDebugXmlDump,          /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */
-
-    /* reserved for the future */
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+    xmlSecHrefDESKeyValue,
+    xmlSecNodeDESKeyValue,
+    xmlSecNs)
 
 /**
- * xmlSecMSCngKeyDataDesGetKlass:
- *
- * The DES key data klass.
- *
- * Returns: DES key data klass.
+ * @brief The DES key data klass.
+ * @return DES key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCngKeyDataDesGetKlass(void) {
@@ -345,3 +295,67 @@ xmlSecMSCngKeyDataDesGetKlass(void) {
 }
 
 #endif /* XMLSEC_NO_DES */
+
+
+#ifndef XMLSEC_NO_HMAC
+
+/******************************************************************************
+ *
+ * <xmlsec:HMACKeyValue> processing
+ *
+  *****************************************************************************/
+XMLSEC_MSCNG_SYMKEY_WITH_XML(Hmac,
+    xmlSecNameHMACKeyValue,
+    xmlSecHrefHMACKeyValue,
+    xmlSecNodeHMACKeyValue,
+    xmlSecNs)
+
+/**
+ * @brief The HMAC key data klass.
+ * @return HMAC key data klass.
+ */
+xmlSecKeyDataId
+xmlSecMSCngKeyDataHmacGetKlass(void) {
+    return(&xmlSecMSCngKeyDataHmacKlass);
+}
+#endif /* XMLSEC_NO_HMAC */
+
+
+#ifndef XMLSEC_NO_PBKDF2
+
+/******************************************************************************
+ *
+ * PBKDF2 klass
+ *
+  *****************************************************************************/
+XMLSEC_MSCNG_SYMKEY(Pbkdf2, xmlSecNamePbkdf2, xmlSecHrefPbkdf2)
+
+/**
+ * @brief The PBKDF2 key data klass.
+ * @return PBKDF2 key data klass.
+ */
+xmlSecKeyDataId
+xmlSecMSCngKeyDataPbkdf2GetKlass(void) {
+    return(&xmlSecMSCngKeyDataPbkdf2Klass);
+}
+#endif /* XMLSEC_NO_PBKDF2 */
+
+
+#ifndef XMLSEC_NO_HKDF
+
+/******************************************************************************
+ *
+ * HKDF klass
+ *
+  *****************************************************************************/
+XMLSEC_MSCNG_SYMKEY(Hkdf, xmlSecNameHkdf, xmlSecHrefHkdf)
+
+/**
+ * @brief The HKDF key data klass.
+ * @return HKDF key data klass.
+ */
+xmlSecKeyDataId
+xmlSecMSCngKeyDataHkdfGetKlass(void) {
+    return(&xmlSecMSCngKeyDataHkdfKlass);
+}
+#endif /* XMLSEC_NO_HKDF */

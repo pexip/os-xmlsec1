@@ -1,17 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Memory buffer transform
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_MEMBUF_H__
-#define __XMLSEC_MEMBUF_H__
+#ifndef XMLSEC_MEMBUF_H
+#define XMLSEC_MEMBUF_H
 
-#include <libxml/tree.h>
+/**
+ * @defgroup xmlsec_core_membuf Memory Buffer Transform
+ * @ingroup xmlsec_core
+ * @brief In-memory buffer transform for capturing transform output.
+ * @{
+ */
 
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
@@ -22,15 +24,13 @@
 extern "C" {
 #endif /* __cplusplus */
 
-/********************************************************************
+/******************************************************************************
  *
- * Memory Buffer transform
+ * Memory Buffer Transform
  *
- *******************************************************************/
+  *****************************************************************************/
 /**
- * xmlSecTransformMemBufId:
- *
- * The Memory Buffer transform klass.
+ * @brief The Memory Buffer transform klass.
  */
 #define xmlSecTransformMemBufId \
         xmlSecTransformMemBufGetKlass()
@@ -41,5 +41,6 @@ XMLSEC_EXPORT xmlSecBufferPtr   xmlSecTransformMemBufGetBuffer          (xmlSecT
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_MEMBUF_H__ */
+/** @} */ /* xmlsec_core_membuf */
 
+#endif /* XMLSEC_MEMBUF_H */

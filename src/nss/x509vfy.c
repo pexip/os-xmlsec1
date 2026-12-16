@@ -1,22 +1,16 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2003 America Online, Inc.  All rights reserved.
  */
 /**
- * SECTION:x509vfy
- * @Short_description: X509 certificates verification support functions for NSS.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_nss_x509
+ * @brief X509 certificates verification support functions for NSS.
  */
-
 #include "globals.h"
-
-#ifndef XMLSEC_NO_X509
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -26,6 +20,9 @@
 
 #include <cert.h>
 #include <secerr.h>
+#include <secder.h>
+#include <sechash.h>
+#include <keyhi.h>
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
@@ -40,12 +37,16 @@
 #include <xmlsec/nss/x509.h>
 
 #include "../cast_helpers.h"
+#include "../x509_helpers.h"
+#include "private.h"
 
-/**************************************************************************
+#ifndef XMLSEC_NO_X509
+
+/******************************************************************************
  *
  * Internal NSS X509 store CTX
  *
- *************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecNssX509StoreCtx           xmlSecNssX509StoreCtx,
                                                 *xmlSecNssX509StoreCtxPtr;
 struct _xmlSecNssX509StoreCtx {
@@ -53,35 +54,25 @@ struct _xmlSecNssX509StoreCtx {
      *
      * 1) Just keeping a reference to destroy later.
      *
-     * 2) NSS doesn't update it's cache correctly when new certs are added
+      * 2) NSS doesn't update its cache correctly when new certs are added
      *          https://bugzilla.mozilla.org/show_bug.cgi?id=211051
      *    we use this list to perform search ourselves.
      */
-
     CERTCertList* certsList; /* just keeping a reference to destroy later */
+    xmlSecNssX509CrlNodePtr crlsList;
+    CERTCertDBHandle *certDb;
 };
 
-/****************************************************************************
+/******************************************************************************
  *
  * xmlSecNssKeyDataStoreX509Id:
  *
- ***************************************************************************/
+  *****************************************************************************/
 XMLSEC_KEY_DATA_STORE_DECLARE(NssX509Store, xmlSecNssX509StoreCtx)
 #define xmlSecNssX509StoreSize XMLSEC_KEY_DATA_STORE_SIZE(NssX509Store)
 
 static int              xmlSecNssX509StoreInitialize    (xmlSecKeyDataStorePtr store);
 static void             xmlSecNssX509StoreFinalize      (xmlSecKeyDataStorePtr store);
-static int              xmlSecNssX509NameStringRead     (const xmlSecByte **in,
-                                                         xmlSecSize *inSize,
-                                                         xmlSecByte *out,
-                                                         xmlSecSize outSize,
-                                                         xmlSecSize *outWritten,
-                                                         xmlSecByte delim,
-                                                         int ingoreTrailingSpaces);
-static xmlSecByte *     xmlSecNssX509NameRead           (const xmlChar *str);
-
-static int              xmlSecNssNumToItem              (SECItem *it,
-                                                         PRUint64 num);
 
 
 static xmlSecKeyDataStoreKlass xmlSecNssX509StoreKlass = {
@@ -100,20 +91,13 @@ static xmlSecKeyDataStoreKlass xmlSecNssX509StoreKlass = {
     NULL,                                       /* void* reserved1; */
 };
 
-static CERTCertificate*         xmlSecNssX509FindCert(CERTCertList* certsList,
-                                                      const xmlChar *subjectName,
-                                                      const xmlChar *issuerName,
-                                                      const xmlChar *issuerSerial,
-                                                      xmlSecByte * ski,
-                                                      xmlSecSize skiSize);
+static CERTCertificate*         xmlSecNssX509FindCert(CERTCertList* certsList, xmlSecNssX509FindCertCtxPtr findCertCtx);
+static int                      xmlSecNssX509VerifyCRLTimeValidity(const CERTSignedCrl* crl, xmlSecKeyInfoCtxPtr keyInfoCtx, int reportErrors);
 
 
 /**
- * xmlSecNssX509StoreGetKlass:
- *
- * The NSS X509 certificates key data store klass.
- *
- * Returns: pointer to NSS X509 certificates key data store klass.
+ * @brief The NSS X509 certificates key data store klass.
+ * @return pointer to NSS X509 certificates key data store klass.
  */
 xmlSecKeyDataStoreId
 xmlSecNssX509StoreGetKlass(void) {
@@ -121,23 +105,22 @@ xmlSecNssX509StoreGetKlass(void) {
 }
 
 /**
- * xmlSecNssX509StoreFindCert:
- * @store:              the pointer to X509 key data store klass.
- * @subjectName:        the desired certificate name.
- * @issuerName:         the desired certificate issuer name.
- * @issuerSerial:       the desired certificate issuer serial number.
- * @ski:                the desired certificate SKI.
- * @keyInfoCtx:         the pointer to <dsig:KeyInfo/> element processing context.
+ * @brief Searches @p store for a certificate that matches given criteria.
+ * @param store the pointer to X509 key data store.
+ * @param subjectName the desired certificate name.
+ * @param issuerName the desired certificate issuer name.
+ * @param issuerSerial the desired certificate issuer serial number.
+ * @param ski the desired certificate SKI.
+ * @param keyInfoCtx the pointer to &lt;dsig:KeyInfo/&gt; element processing context.
  *
- * Searches @store for a certificate that matches given criteria.
  *
- * Returns: pointer to found certificate or NULL if certificate is not found
+ * @return pointer to found certificate or NULL if certificate is not found
  * or an error occurs.
  */
 CERTCertificate *
 xmlSecNssX509StoreFindCert(xmlSecKeyDataStorePtr store, xmlChar *subjectName,
                                 xmlChar *issuerName, xmlChar *issuerSerial,
-                                xmlChar *ski, xmlSecKeyInfoCtx* keyInfoCtx) {
+                                xmlChar *ski, xmlSecKeyInfoCtxPtr keyInfoCtx) {
     if(ski != NULL) {
         xmlSecSize skiDecodedSize = 0;
         int ret;
@@ -161,61 +144,610 @@ xmlSecNssX509StoreFindCert(xmlSecKeyDataStorePtr store, xmlChar *subjectName,
 
 
 /**
- * xmlSecNssX509StoreFindCert_ex:
- * @store:              the pointer to X509 key data store klass.
- * @subjectName:        the desired certificate name.
- * @issuerName:         the desired certificate issuer name.
- * @issuerSerial:       the desired certificate issuer serial number.
- * @ski:                the desired certificate SKI.
- * @skiSize:            the desired certificate SKI size.
- * @keyInfoCtx:         the pointer to <dsig:KeyInfo/> element processing context.
+ * @brief Deprecated. Searches @p store for a certificate that matches given criteria.
+ * @param store the pointer to X509 key data store.
+ * @param subjectName the desired certificate name.
+ * @param issuerName the desired certificate issuer name.
+ * @param issuerSerial the desired certificate issuer serial number.
+ * @param ski the desired certificate SKI.
+ * @param skiSize the desired certificate SKI size.
+ * @param keyInfoCtx the pointer to &lt;dsig:KeyInfo/&gt; element processing context.
  *
- * Searches @store for a certificate that matches given criteria.
  *
- * Returns: pointer to found certificate or NULL if certificate is not found
+ * @return pointer to found certificate or NULL if certificate is not found
  * or an error occurs.
  */
 CERTCertificate *
-xmlSecNssX509StoreFindCert_ex(xmlSecKeyDataStorePtr store, xmlChar *subjectName,
-                                xmlChar *issuerName, xmlChar *issuerSerial,
-                                 xmlSecByte * ski, xmlSecSize skiSize,
-                                 xmlSecKeyInfoCtx* keyInfoCtx ATTRIBUTE_UNUSED) {
+xmlSecNssX509StoreFindCert_ex(
+    xmlSecKeyDataStorePtr store,
+    xmlChar *subjectName,
+    xmlChar *issuerName,
+    xmlChar *issuerSerial,
+    xmlSecByte * ski, xmlSecSize skiSize,
+    xmlSecKeyInfoCtxPtr keyInfoCtx XMLSEC_ATTRIBUTE_UNUSED
+) {
     xmlSecNssX509StoreCtxPtr ctx;
+    xmlSecNssX509FindCertCtx findCertCtx;
+    CERTCertificate * cert;
+    int ret;
 
+    xmlSecAssert2(store != NULL, NULL);
     xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecNssX509StoreId), NULL);
-    UNREFERENCED_PARAMETER(keyInfoCtx);
+    XMLSEC_UNREFERENCED(keyInfoCtx);
 
     ctx = xmlSecNssX509StoreGetCtx(store);
     xmlSecAssert2(ctx != NULL, NULL);
+    xmlSecAssert2(ctx->certDb != NULL, NULL);
 
-    return xmlSecNssX509FindCert(ctx->certsList, subjectName,
-        issuerName, issuerSerial,
-        ski, skiSize);
+    /* ctx->certsList CAN be NULL since we are searching NSSDB as well */
+
+    ret = xmlSecNssX509FindCertCtxInitialize(&findCertCtx,
+            ctx->certDb,
+            subjectName,
+            issuerName, issuerSerial,
+            ski, skiSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509FindCertCtxInitialize", NULL);
+        xmlSecNssX509FindCertCtxFinalize(&findCertCtx);
+        return(NULL);
+    }
+
+    cert = xmlSecNssX509FindCert(ctx->certsList, &findCertCtx);
+
+    /* done */
+    xmlSecNssX509FindCertCtxFinalize(&findCertCtx);
+    return(cert);
+}
+
+CERTCertificate *
+xmlSecNssX509StoreFindCertByValue(xmlSecKeyDataStorePtr store, xmlSecKeyX509DataValuePtr x509Value) {
+    xmlSecNssX509StoreCtxPtr ctx;
+    xmlSecNssX509FindCertCtx findCertCtx;
+    CERTCertificate * cert;
+    int ret;
+
+    xmlSecAssert2(store != NULL, NULL);
+    xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecNssX509StoreId), NULL);
+    xmlSecAssert2(x509Value != NULL, NULL);
+
+    ctx = xmlSecNssX509StoreGetCtx(store);
+    xmlSecAssert2(ctx != NULL, NULL);
+    xmlSecAssert2(ctx->certDb != NULL, NULL);
+
+    /* ctx->certsList CAN be NULL since we are searching NSSDB as well */
+
+    ret = xmlSecNssX509FindCertCtxInitializeFromValue(&findCertCtx, ctx->certDb, x509Value);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509FindCertCtxInitializeFromValue", NULL);
+        xmlSecNssX509FindCertCtxFinalize(&findCertCtx);
+        return(NULL);
+    }
+
+    cert = xmlSecNssX509FindCert(ctx->certsList, &findCertCtx);
+
+    /* done */
+    xmlSecNssX509FindCertCtxFinalize(&findCertCtx);
+    return(cert);
+}
+
+/* returns 1 if cert was revoked, 0 if not, and a negative value if an error occurs */
+static int
+xmlSecNssX509StoreCheckIfCertIsRevoked(CERTCertificate* cert, const CERTSignedCrl* crl, xmlSecKeyInfoCtx* keyInfoCtx) {
+    CERTCrlEntry *entry;
+    SECStatus rv;
+    int ret;
+    int ii;
+
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(crl != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    /* do we have any revocation entries? */
+    if (crl->crl.entries == NULL) {
+        return(0);
+    }
+    for(ii = 0; ((entry = crl->crl.entries[ii]) != NULL); ++ii) {
+        if (SECITEM_CompareItem(&(cert->serialNumber), &(entry->serialNumber)) != SECEqual) {
+            continue;
+        }
+        /* check revocation date: if we are checking against current time, we assume
+         * that CRL and revocation do NOT come from the future and we don't need to check
+         * the timestamps */
+        if(keyInfoCtx->certsVerificationTime > 0) {
+            PRTime revocationDate = 0;
+            time_t revocationTs = 0;
+
+            rv = DER_DecodeTimeChoice(&revocationDate, &(entry->revocationDate));
+            if((rv != SECSuccess) || (revocationDate == 0)) {
+                xmlSecNssError("DER_DecodeTimeChoice(revocationDate)", NULL);
+                return(-1);
+            }
+            ret = xmlSecNssX509CertGetTime(&revocationDate, &revocationTs);
+            if((ret < 0) || (revocationTs == 0)) {
+                xmlSecInternalError("xmlSecNssX509CertGetTime(revocationDate)", NULL);
+                return(-1);
+            }
+            if(keyInfoCtx->certsVerificationTime < revocationTs) {
+                /* verification time before revocation ts, this doesn't apply */
+                continue;
+            }
+        }
+
+        /* we found a valid revocation entry for this cert */
+        return(1);
+    }
+
+    /* not found */
+    return(0);
+}
+
+/* Considers @p crl as a candidate for the best CRL for @p cert.
+ * The CRL must be issued for the cert and be time-valid.
+ * Returns 1 if @p crl is a candidate (updating *res and *resLastUpdate if it
+ * is more recent than the current best), 0 if the CRL should be skipped,
+ * and a negative value if an error occurs. */
+static int
+xmlSecNssX509StoreConsiderCrl(
+    CERTCertificate* cert,
+    const CERTSignedCrl* crl,
+    const CERTSignedCrl** res,
+    PRTime* resLastUpdate,
+    xmlSecKeyInfoCtx* keyInfoCtx
+) {
+    PRTime lastUpdate = 0;
+    int timeRet;
+    SECStatus rv;
+
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(crl != NULL, -1);
+    xmlSecAssert2(res != NULL, -1);
+    xmlSecAssert2(resLastUpdate != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    if (SECITEM_CompareItem(&(cert->derIssuer), &(crl->crl.derName)) != SECEqual) {
+        return(0);
+    }
+
+    /* skip CRLs that are not yet valid or have expired; this is not a
+     * verification failure, so out-of-window CRLs are skipped silently */
+    timeRet = xmlSecNssX509VerifyCRLTimeValidity(crl, keyInfoCtx, 0);
+    if(timeRet < 0) {
+        xmlSecInternalError("xmlSecNssX509VerifyCRLTimeValidity", NULL);
+        return(-1);
+    } else if(timeRet != 1) {
+        return(0);
+    }
+
+    /* get lastUpdate time */
+    rv = DER_DecodeTimeChoice(&lastUpdate, &(crl->crl.lastUpdate));
+    if((rv != SECSuccess) || (lastUpdate == 0)) {
+        xmlSecNssError("DER_DecodeTimeChoice(lastUpdate)", NULL);
+        return(-1);
+    }
+
+    /* use the latest CRL by the last update time */
+    if(((*res) == NULL) || (*resLastUpdate < lastUpdate)) {
+        (*res) = crl;
+        (*resLastUpdate) = lastUpdate;
+    }
+
+    /* good CRL */
+    return(1);
+}
+
+/* looks for the best matching CRL in the store's CRLs and in the
+ * @p keyInfoCrls (a NULL-terminated array or NULL) */
+static int
+xmlSecNssX509StoreFindBestCrl(
+    xmlSecNssX509StoreCtxPtr x509StoreCtx,
+    CERTCertificate* cert,
+    const CERTSignedCrl* const* keyInfoCrls,
+    const CERTSignedCrl** res,
+    xmlSecKeyInfoCtx* keyInfoCtx
+) {
+    xmlSecNssX509CrlNodePtr cur;
+    PRTime resLastUpdate = 0;
+    int ret;
+    int ii;
+
+    xmlSecAssert2(x509StoreCtx != NULL, -1);
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(res != NULL, -1);
+    xmlSecAssert2((*res) == NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    /* just in case */
+    (*res) = NULL;
+
+    /* find the best matching CRL in the store: if there are multiple, pick the one
+     * with the latest update time using resLastUpdate */
+    for(cur = x509StoreCtx->crlsList; cur != NULL; cur = cur->next) {
+        if(cur->crl == NULL) {
+            continue;
+        }
+        ret = xmlSecNssX509StoreConsiderCrl(cert, cur->crl, res, &resLastUpdate, keyInfoCtx);
+        if(ret < 0) {
+            return(-1);
+        }
+    }
+
+    /* find the best matching CRL among the keyInfo CRLs */
+    for(ii = 0; (keyInfoCrls != NULL) && (keyInfoCrls[ii] != NULL); ++ii) {
+        ret = xmlSecNssX509StoreConsiderCrl(cert, keyInfoCrls[ii], res, &resLastUpdate, keyInfoCtx);
+        if(ret < 0) {
+            return(-1);
+        }
+    }
+
+    /* done! */
+    return(0);
+}
+
+static int
+xmlSecNssX509StoreRemoveRevokedCerts(
+    xmlSecNssX509StoreCtxPtr x509StoreCtx,
+    CERTCertList* certs,
+    const CERTSignedCrl* const* keyInfoCrls,
+    CERTCertList** res,
+    xmlSecKeyInfoCtx* keyInfoCtx
+) {
+    CERTCertListNode* cur;
+    CERTCertificate* cert;
+    SECStatus rv;
+    int ret;
+
+    xmlSecAssert2(x509StoreCtx != NULL, -1);
+    xmlSecAssert2(certs != NULL, -1);
+    xmlSecAssert2(res != NULL, -1);
+    xmlSecAssert2((*res) == NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    (*res) = CERT_NewCertList();
+    if((*res) == NULL) {
+        xmlSecNssError("CERT_NewCertList", NULL);
+        return(-1);
+    }
+
+    for (cur = CERT_LIST_HEAD(certs); !CERT_LIST_END(cur, certs); cur = CERT_LIST_NEXT(cur)) {
+        const CERTSignedCrl* crl = NULL;
+
+        if(cur->cert == NULL) {
+            continue;
+        }
+
+        ret = xmlSecNssX509StoreFindBestCrl(x509StoreCtx, cur->cert, keyInfoCrls, &crl, keyInfoCtx);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssX509StoreFindBestCrl", NULL);
+            return(-1);
+        }
+        if(crl != NULL) {
+            ret = xmlSecNssX509StoreCheckIfCertIsRevoked(cur->cert, crl, keyInfoCtx);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecNssX509StoreCheckIfCertIsRevoked", NULL);
+                return(-1);
+            } else if(ret != 0) {
+                /* cert was revoked */
+                continue;
+            }
+        }
+
+        /* add to the output */
+        cert = CERT_DupCertificate(cur->cert);
+        if(cert == NULL) {
+            xmlSecNssError("CERT_DupCertificate", NULL);
+            return(-1);
+        }
+        rv = CERT_AddCertToListTail((*res),  cert);
+        if(rv != SECSuccess) {
+            xmlSecNssError("CERT_AddCertToListTail", NULL);
+            CERT_DestroyCertificate(cert);
+            return(-1);
+        }
+    }
+
+    /* done */
+    return(0);
+}
+
+static CERTCertificate *
+xmlSecNssX509StoreFindChildCert(CERTCertificate* cert, CERTCertList* certs) {
+    CERTCertListNode* cur;
+
+    xmlSecAssert2(cert != NULL, NULL);
+    xmlSecAssert2(certs != NULL, NULL);
+
+    for (cur = CERT_LIST_HEAD(certs); !CERT_LIST_END(cur, certs); cur = CERT_LIST_NEXT(cur)) {
+        if(cur->cert == NULL) {
+            continue;
+        }
+        /* allow self signed certs: skip the cert itself, whether it is the
+         * same object or a duplicate with identical DER */
+        if(cur->cert == cert) {
+            continue;
+        }
+        if(SECITEM_CompareItem(&(cur->cert->derCert), &(cert->derCert)) == SECEqual) {
+            continue;
+        }
+        if (SECITEM_CompareItem(&(cur->cert->derIssuer), &(cert->derSubject)) == SECEqual) {
+            return(cur->cert);
+        }
+    }
+    return(NULL);
+}
+
+static int64
+xmlSecNssX509StoreGetVerificationTime(xmlSecKeyInfoCtx* keyInfoCtx) {
+    xmlSecAssert2(keyInfoCtx != NULL, 0);
+
+    if(keyInfoCtx->certsVerificationTime > 0) {
+        /* convert the time since epoch in seconds to microseconds */
+        return (int64)keyInfoCtx->certsVerificationTime * PR_USEC_PER_SEC;
+    } else {
+        return PR_Now();
+    }
+}
+
+/* Checks every certificate in the chain resolved from @p cert (the leaf up to
+ * the root, including intermediate certificates that NSS pulled from the
+ * certificate database during chain building) against the store's CRLs and
+ * the @p keyInfoCrls (a NULL-terminated array or NULL).
+ * Returns 1 if none of the certificates is revoked, 0 if any of them is
+ * revoked, and a negative value if an error occurs. */
+static int
+xmlSecNssX509StoreVerifyChainAgainstCrls(
+    xmlSecNssX509StoreCtxPtr x509StoreCtx,
+    CERTCertificate* cert,
+    const CERTSignedCrl* const* keyInfoCrls,
+    xmlSecKeyInfoCtx* keyInfoCtx
+) {
+    CERTCertList* chain = NULL;
+    const CERTSignedCrl* crl;
+    int ret;
+    CERTCertListNode* node;
+    int64 verificationTime;
+    int res = 1;
+
+    xmlSecAssert2(x509StoreCtx != NULL, -1);
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    /* no CRLs in the store and no keyInfo CRLs, nothing to check */
+    if((x509StoreCtx->crlsList == NULL) && (keyInfoCrls == NULL)) {
+        return(1);
+    }
+
+    verificationTime = xmlSecNssX509StoreGetVerificationTime(keyInfoCtx);
+
+    /* CERT_GetCertChainFromCert takes the old SECCertUsage enum, not the new
+     * SECCertificateUsage bitfield */
+    chain = CERT_GetCertChainFromCert(cert, verificationTime, certUsageEmailSigner);
+    if(chain == NULL) {
+        xmlSecNssError("CERT_GetCertChainFromCert", NULL);
+        return(-1);
+    }
+
+    for(node = CERT_LIST_HEAD(chain); !CERT_LIST_END(node, chain); node = CERT_LIST_NEXT(node)) {
+        if(node->cert == NULL) {
+            continue;
+        }
+
+        crl = NULL; /* just in case */
+        ret = xmlSecNssX509StoreFindBestCrl(x509StoreCtx, node->cert, keyInfoCrls, &crl, keyInfoCtx);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssX509StoreFindBestCrl", NULL);
+            res = -1;
+            goto done;
+        }
+        if(crl == NULL) {
+            continue; /* no CRL found for this certificate */
+        }
+
+        ret = xmlSecNssX509StoreCheckIfCertIsRevoked(node->cert, crl, keyInfoCtx);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssX509StoreCheckIfCertIsRevoked", NULL);
+            res = -1;
+            goto done;
+        } else if(ret != 0) {
+            /* a certificate in the chain was revoked */
+            res = 0;
+            goto done;
+        }
+    }
+
+done:
+    CERT_DestroyCertList(chain);
+    return(res);
+}
+
+/* returns 1 if verified, 0 if not verified, and a value < 0 if an error occurs */
+static int
+xmlSecNssX509StoreVerifyCert(
+    CERTCertDBHandle *handle,
+    CERTCertificate* cert,
+    xmlSecKeyInfoCtxPtr keyInfoCtx,
+    SECCertificateUsage usage
+) {
+    int64 verificationTime;
+    SECStatus status;
+    PRErrorCode err;
+
+    xmlSecAssert2(handle != NULL, -1);
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    /* do we need to verify anything at all? */
+    if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_DONT_VERIFY_CERTS) != 0) {
+        return(1);
+    }
+
+    /* get verification time */
+    verificationTime = xmlSecNssX509StoreGetVerificationTime(keyInfoCtx);
+
+    /* it's important to set the usage here, otherwise no real verification
+     * is performed. */
+    status = CERT_VerifyCertificate(handle, cert, PR_TRUE,
+                usage,
+                verificationTime , NULL, NULL, NULL);
+    if(status == SECSuccess) {
+        return(1);
+    }
+
+    /* not verified, print an error and bail out */
+    err = PORT_GetError();
+    switch(err) {
+        case SEC_ERROR_EXPIRED_ISSUER_CERTIFICATE:
+        case SEC_ERROR_CA_CERT_INVALID:
+        case SEC_ERROR_UNKNOWN_SIGNER:
+            xmlSecOtherError2(XMLSEC_ERRORS_R_CERT_ISSUER_FAILED, NULL,
+                "subject=\"%s\"; reason=the issuer's cert is expired/invalid or not found",
+                xmlSecErrorsSafeString(cert != NULL ? cert->subjectName : NULL));
+            break;
+        case SEC_ERROR_EXPIRED_CERTIFICATE:
+            xmlSecOtherError2(XMLSEC_ERRORS_R_CERT_HAS_EXPIRED, NULL,
+                "subject=\"%s\"; reason=expired",
+                xmlSecErrorsSafeString(cert != NULL ? cert->subjectName : NULL));
+            break;
+        case SEC_ERROR_REVOKED_CERTIFICATE:
+            xmlSecOtherError2(XMLSEC_ERRORS_R_CERT_REVOKED, NULL,
+                "subject=\"%s\"; reason=revoked",
+                xmlSecErrorsSafeString(cert != NULL ? cert->subjectName : NULL));
+            break;
+        default:
+            xmlSecOtherError3(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED, NULL,
+                "subject=\"%s\"; reason=%d",
+                xmlSecErrorsSafeString(cert != NULL ? cert->subjectName : NULL),
+                err);
+            break;
+    }
+    return(0);
+}
+
+/**
+ * @brief Verifies @p key against the X509 store.
+ * @param store the pointer to X509 key data store.
+ * @param key the pointer to key.
+ * @param keyInfoCtx the key info context for verification.
+ *
+ * function:
+ * - Checks that key certificate is present
+ * - Checks that key certificate is valid
+ *
+ * @return 1 if key is verified, 0 otherwise, or a negative value if an error occurs.
+ */
+int
+xmlSecNssX509StoreVerifyKey(
+    xmlSecKeyDataStorePtr store,
+    xmlSecKeyPtr key,
+    xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
+    xmlSecNssX509StoreCtxPtr ctx;
+    xmlSecKeyDataPtr x509Data;
+    CERTCertificate* key_cert;
+    const CERTSignedCrl* const* keyInfoCrls = NULL;
+    int ret;
+    int res;
+
+    xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecNssX509StoreId), -1);
+    xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    ctx = xmlSecNssX509StoreGetCtx(store);
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->certDb != NULL, -1);
+
+    /* retrieve X509 data and get key cert, other certs and crls */
+    x509Data = xmlSecKeyGetData(key, xmlSecNssKeyDataX509Id);
+    if(x509Data == NULL) {
+        xmlSecInternalError("xmlSecKeyGetData(xmlSecNssKeyDataX509Id)", xmlSecKeyDataStoreGetName(store));
+        return(0); /* key cannot be verified w/o key cert */
+    }
+    key_cert = xmlSecNssKeyDataX509GetKeyCert(x509Data);
+    if(key_cert == NULL) {
+        xmlSecInternalError("xmlSecNssKeyDataX509GetKeyCert", xmlSecKeyDataStoreGetName(store));
+        return(0); /* key cannot be verified w/o key cert */
+    }
+
+    /* verify the key-info CRLs and keep the verified ones for the revocation
+     * checks below; the CRLs that fail verification are skipped */
+    ret = xmlSecNssX509DataVerifyAndCopyKeyInfoCrls(store, x509Data, keyInfoCtx, &keyInfoCrls);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509DataVerifyAndCopyKeyInfoCrls", xmlSecKeyDataStoreGetName(store));
+        return(-1);
+    }
+
+    ret = xmlSecNssX509StoreVerifyCert(ctx->certDb, key_cert, keyInfoCtx, certificateUsageEmailSigner);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509StoreVerifyCert", xmlSecKeyDataStoreGetName(store));
+        res = -1;
+        goto done;
+    } else if(ret != 1) {
+        res = 0; /* cert verification failed */
+        goto done;
+    }
+
+    /* make sure no certificate in the resolved chain (including intermediate
+     * certificates that NSS pulled from the certificate database) is revoked
+     * by a store or key-info CRL */
+    ret = xmlSecNssX509StoreVerifyChainAgainstCrls(ctx, key_cert, keyInfoCrls, keyInfoCtx);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509StoreVerifyChainAgainstCrls", xmlSecKeyDataStoreGetName(store));
+        res = -1;
+        goto done;
+    } else if(ret != 1) {
+        res = 0; /* a certificate in the chain was revoked */
+        goto done;
+    }
+
+    /* success */
+    res = 1;
+
+done:
+    if(keyInfoCrls != NULL) {
+        xmlFree((void*)keyInfoCrls);
+    }
+    return(res);
+}
+
+/**
+ * @brief Deprecated. Verifies @p certs list.
+ * @param store the pointer to X509 key data store.
+ * @param certs the untrusted certificates stack.
+ * @param keyInfoCtx the pointer to &lt;dsig:KeyInfo/&gt; element processing context.
+ * @return pointer to the first verified certificate from @p certs.
+ */
+CERTCertificate *
+xmlSecNssX509StoreVerify(
+    xmlSecKeyDataStorePtr store,
+    CERTCertList* certs,
+    xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
+    return(xmlSecNssX509StoreVerifyCerts(store, certs, NULL, keyInfoCtx));
 }
 
 
 /**
- * xmlSecNssX509StoreVerify:
- * @store:              the pointer to X509 key data store klass.
- * @certs:              the untrusted certificates stack.
- * @keyInfoCtx:         the pointer to <dsig:KeyInfo/> element processing context.
- *
- * Verifies @certs list.
- *
- * Returns: pointer to the first verified certificate from @certs.
+ * @brief Verifies @p certs list.
+ * @param store the pointer to X509 key data store.
+ * @param certs the untrusted certificates stack.
+ * @param crls an optional NULL-terminated array of additional CRLs (e.g. the
+ * verified CRLs from the key info) to use for the revocation checks; pass
+ * NULL if there are no additional CRLs. The caller keeps ownership of the
+ * CRLs.
+ * @param keyInfoCtx the pointer to &lt;dsig:KeyInfo/&gt; element processing context.
+ * @return pointer to the first verified certificate from @p certs.
  */
 CERTCertificate *
-xmlSecNssX509StoreVerify(xmlSecKeyDataStorePtr store, CERTCertList* certs,
-                         xmlSecKeyInfoCtx* keyInfoCtx) {
+xmlSecNssX509StoreVerifyCerts(
+    xmlSecKeyDataStorePtr store,
+    CERTCertList* certs,
+    const CERTSignedCrl* const* crls,
+    xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
     xmlSecNssX509StoreCtxPtr ctx;
-    CERTCertListNode*       head;
-    CERTCertificate*       cert = NULL;
-    CERTCertListNode*       head1;
-    CERTCertificate*       cert1 = NULL;
-    SECStatus status = SECFailure;
-    int64 timeboundary;
-    int64 tmp1, tmp2;
-    PRErrorCode err;
+    CERTCertListNode* cur;
+    CERTCertList* good_certs = NULL;
+    CERTCertificate* res = NULL;
+    int ret;
 
     xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecNssX509StoreId), NULL);
     xmlSecAssert2(certs != NULL, NULL);
@@ -223,106 +755,76 @@ xmlSecNssX509StoreVerify(xmlSecKeyDataStorePtr store, CERTCertList* certs,
 
     ctx = xmlSecNssX509StoreGetCtx(store);
     xmlSecAssert2(ctx != NULL, NULL);
+    xmlSecAssert2(ctx->certDb != NULL, NULL);
 
-    if(keyInfoCtx->certsVerificationTime > 0) {
-        /* convert the time since epoch in seconds to microseconds */
-        LL_UI2L(timeboundary, keyInfoCtx->certsVerificationTime);
-        tmp1 = (int64)PR_USEC_PER_SEC;
-        tmp2 = timeboundary;
-        LL_MUL(timeboundary, tmp1, tmp2);
+    /* do we need to verify anything at all? */
+    if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_DONT_VERIFY_CERTS) != 0) {
+        good_certs = certs;
     } else {
-        timeboundary = PR_Now();
+        /* look through the certs and remove all revoked certs */
+        ret = xmlSecNssX509StoreRemoveRevokedCerts(ctx, certs, crls, &good_certs, keyInfoCtx);
+        if((ret < 0) || (good_certs == NULL)) {
+            xmlSecInternalError("xmlSecNssX509StoreRemoveRevokedCerts", xmlSecKeyDataStoreGetName(store));
+            goto done;
+        }
     }
 
-    for (head = CERT_LIST_HEAD(certs);
-         !CERT_LIST_END(head, certs);
-         head = CERT_LIST_NEXT(head)) {
-        cert = head->cert;
+    /* now go through all good certs we have and try to verify them */
+    for (cur = CERT_LIST_HEAD(good_certs); (!CERT_LIST_END(cur, good_certs)) && (res == NULL); cur = CERT_LIST_NEXT(cur)) {
+        CERTCertificate* cert = cur->cert;
 
         /* if cert is the issuer of any other cert in the list, then it is
-         * to be skipped */
-        for (head1 = CERT_LIST_HEAD(certs);
-             !CERT_LIST_END(head1, certs);
-             head1 = CERT_LIST_NEXT(head1)) {
-
-            cert1 = head1->cert;
-            if (cert1 == cert) {
-                continue;
-            }
-
-            if (SECITEM_CompareItem(&cert1->derIssuer, &cert->derSubject)
-                                      == SECEqual) {
-                break;
-            }
-        }
-
-        if (!CERT_LIST_END(head1, certs)) {
+         * to be skipped (note that we are using the bigger "certs" list instead of good_certs!) */
+        if(xmlSecNssX509StoreFindChildCert(cert, certs) != NULL) {
+            /* found a child, skip */
             continue;
         }
 
-        if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_DONT_VERIFY_CERTS) == 0) {
-            /* it's important to set the usage here, otherwise no real verification
-             * is performed. */
-            status = CERT_VerifyCertificate(CERT_GetDefaultCertDB(),
-                                            cert, PR_FALSE,
-                                            certificateUsageEmailSigner,
-                                            timeboundary , NULL, NULL, NULL);
-            if(status == SECSuccess) {
-                break;
-            }
-        } else {
-            status = SECSuccess;
-            break;
+        ret = xmlSecNssX509StoreVerifyCert(ctx->certDb, cert, keyInfoCtx, certificateUsageEmailSigner);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssX509StoreVerifyCert", xmlSecKeyDataStoreGetName(store));
+            continue; /* ignore all errors and try other certs */
+        } else if(ret != 1) {
+            continue; /* ignore all errors and try other certs */
         }
+
+        /* the revocation check above only covered the caller-supplied certs;
+         * make sure no certificate in the resolved chain (including
+         * intermediate certificates that NSS pulled from the certificate
+         * database) is revoked by a store or key-info CRL */
+        ret = xmlSecNssX509StoreVerifyChainAgainstCrls(ctx, cert, crls, keyInfoCtx);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssX509StoreVerifyChainAgainstCrls", xmlSecKeyDataStoreGetName(store));
+            continue; /* ignore all errors and try other certs */
+        } else if(ret != 1) {
+            continue; /* a certificate in the chain was revoked */
+        }
+
+        /* DONE! */
+        res = cert;
     }
 
-    if (status == SECSuccess) {
-        return (cert);
-    }
 
-    err = PORT_GetError();
-    switch(err) {
-        case SEC_ERROR_EXPIRED_ISSUER_CERTIFICATE:
-        case SEC_ERROR_CA_CERT_INVALID:
-        case SEC_ERROR_UNKNOWN_SIGNER:
-            xmlSecOtherError2(XMLSEC_ERRORS_R_CERT_ISSUER_FAILED,
-                xmlSecKeyDataStoreGetName(store),
-                "subject=\"%s\"; reason=the issuer's cert is expired/invalid or not found",
-                xmlSecErrorsSafeString(cert->subjectName));
-            break;
-        case SEC_ERROR_EXPIRED_CERTIFICATE:
-            xmlSecOtherError2(XMLSEC_ERRORS_R_CERT_HAS_EXPIRED,
-                xmlSecKeyDataStoreGetName(store),
-                "subject=\"%s\"; reason=expired",
-                xmlSecErrorsSafeString(cert->subjectName));
-            break;
-        case SEC_ERROR_REVOKED_CERTIFICATE:
-            xmlSecOtherError2(XMLSEC_ERRORS_R_CERT_REVOKED,
-                xmlSecKeyDataStoreGetName(store),
-                "subject=\"%s\"; reason=revoked",
-                xmlSecErrorsSafeString(cert->subjectName));
-            break;
-        default:
-            xmlSecOtherError3(XMLSEC_ERRORS_R_CERT_VERIFY_FAILED,
-                xmlSecKeyDataStoreGetName(store),
-                "subject=\"%s\"; reason=%d",
-                xmlSecErrorsSafeString(cert->subjectName),
-                err);
-            break;
+done:
+    /* SMALL HACK: we are using the fact that NSS implements certs as ref counted objects
+     * and CERT_DupCertificate() simply bumps the counter. Otherwise, the "cert"
+     * might belong to good_certs and will be destroyed here. But exactly the
+     * same pointer is in certs as well so we are good. Otherwise we will need to find
+     * a certificates in "certs" that matches "cert" and return that pointer instead.
+     */
+    if((good_certs != certs) && (good_certs != NULL)) {
+        CERT_DestroyCertList(good_certs);
     }
-
-    return (NULL);
+    return(res);
 }
 
 /**
- * xmlSecNssX509StoreAdoptCert:
- * @store:              the pointer to X509 key data store klass.
- * @cert:               the pointer to NSS X509 certificate.
- * @type:               the certificate type (trusted/untrusted).
- *
- * Adds trusted (root) or untrusted certificate to the store.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Adds cert to the trusted or untrusted store.
+ * @details Adds trusted (root) or untrusted certificate to the store.
+ * @param store the pointer to X509 key data store.
+ * @param cert the pointer to NSS X509 certificate.
+ * @param type the certificate type (trusted/untrusted).
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecNssX509StoreAdoptCert(xmlSecKeyDataStorePtr store, CERTCertificate* cert, xmlSecKeyDataType type) {
@@ -334,6 +836,26 @@ xmlSecNssX509StoreAdoptCert(xmlSecKeyDataStorePtr store, CERTCertificate* cert, 
 
     ctx = xmlSecNssX509StoreGetCtx(store);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->certDb != NULL, -1);
+
+    if(type == xmlSecKeyDataTypeTrusted) {
+        SECStatus status;
+
+        /* if requested, mark the certificate as trusted; this is done before
+         * adding the cert to the list so that on failure the caller can still
+         * safely free the cert (the store does not hold a reference to it yet) */
+        CERTCertTrust trust;
+        status = CERT_DecodeTrustString(&trust, "TCu,Cu,Tu");
+        if(status != SECSuccess) {
+            xmlSecNssError("CERT_DecodeTrustString", xmlSecKeyDataStoreGetName(store));
+            return(-1);
+        }
+        status = CERT_ChangeCertTrust(ctx->certDb, cert, &trust);
+        if(status != SECSuccess) {
+            xmlSecNssError("CERT_ChangeCertTrust", xmlSecKeyDataStoreGetName(store));
+            return(-1);
+        }
+    }
 
     if(ctx->certsList == NULL) {
         ctx->certsList = CERT_NewCertList();
@@ -349,24 +871,247 @@ xmlSecNssX509StoreAdoptCert(xmlSecKeyDataStorePtr store, CERTCertificate* cert, 
         return(-1);
     }
 
-    if(type == xmlSecKeyDataTypeTrusted) {
-        SECStatus status;
+    /* success */
+    return(0);
+}
 
-        /* if requested, mark the certificate as trusted */
-        CERTCertTrust trust;
-        status = CERT_DecodeTrustString(&trust, "TCu,Cu,Tu");
-        if(status != SECSuccess) {
-            xmlSecNssError("CERT_DecodeTrustString", xmlSecKeyDataStoreGetName(store));
+
+/**
+ * @brief Adds CRL to the store.
+ * @details The store's revocation checking (xmlSecNssX509StoreVerify) only
+ * validates the CRL time range, not its signature. CRLs added here are assumed
+ * to have been verified beforehand; use xmlSecNssX509StoreVerifyCrl() to verify
+ * a CRL's signature and validity period before adopting it, otherwise a forged
+ * CRL could influence revocation decisions.
+ * @param store the pointer to X509 key data store.
+ * @param crl the pointer to NSS X509 CRL.
+ * @return 0 on success or a negative value if an error occurs.
+ */
+int
+xmlSecNssX509StoreAdoptCrl(xmlSecKeyDataStorePtr store, CERTSignedCrl * crl) {
+    xmlSecNssX509StoreCtxPtr ctx;
+    int ret;
+
+    xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecNssX509StoreId), -1);
+    xmlSecAssert2(crl != NULL, -1);
+
+    ctx = xmlSecNssX509StoreGetCtx(store);
+    xmlSecAssert2(ctx != NULL, -1);
+
+    ret = xmlSecNssX509CrlListAdoptCrl(&(ctx->crlsList), crl);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509CrlListAdoptCrl", xmlSecKeyDataStoreGetName(store));
+        return(-1);
+    }
+    return(0);
+}
+
+/* Helper function to verify CRL time validity.
+ * Returns 1 if the CRL is valid at the verification time, 0 if it is not yet
+ * valid or has expired (not an error: the caller skips the CRL or reports the
+ * verification outcome), and a negative value if an error occurs.
+ * The out-of-window outcomes are only reported when @p reportErrors is set;
+ * the best-CRL scan (xmlSecNssX509StoreConsiderCrl) passes zero, otherwise
+ * every out-of-window CRL in the store prints a misleading message.
+ * The XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_TIME_CHECKS flag skips the time
+ * window checks altogether (the CRL is then taken as valid). */
+static int
+xmlSecNssX509VerifyCRLTimeValidity(const CERTSignedCrl* crl, xmlSecKeyInfoCtxPtr keyInfoCtx, int reportErrors) {
+    PRTime verification_time;
+    PRTime thisUpdate = 0;
+    PRTime nextUpdate = 0;
+    SECStatus rv;
+
+    xmlSecAssert2(crl != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    /* honor the skip-time-checks flag: it covers the CRL time windows as well,
+     * the same way the openssl (X509_V_FLAG_NO_CHECK_TIME), gnutls and mscrypto
+     * backends skip the CRL time checks */
+    if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_TIME_CHECKS) != 0) {
+        return(1);
+    }
+
+    /* Get verification time */
+    if(keyInfoCtx->certsVerificationTime > 0) {
+        /* convert the time since epoch in seconds to microseconds */
+        verification_time = (PRTime)keyInfoCtx->certsVerificationTime * PR_USEC_PER_SEC;
+    } else {
+        verification_time = PR_Now();
+    }
+
+    /* Get thisUpdate: thisUpdate is a required field in a CRL (RFC 5280) */
+    if(crl->crl.lastUpdate.data == NULL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "CRL is missing the thisUpdate (lastUpdate) field");
+        return(-1);
+    }
+    rv = DER_DecodeTimeChoice(&thisUpdate, &(crl->crl.lastUpdate));
+    if(rv != SECSuccess) {
+        xmlSecNssError("DER_DecodeTimeChoice(thisUpdate)", NULL);
+        return(-1);
+    }
+
+    /* Verify thisUpdate <= verification_time */
+    if(thisUpdate > verification_time) {
+        /* CRL not yet valid: not an error, the caller skips this CRL */
+        if(reportErrors != 0) {
+            xmlSecOtherError(XMLSEC_ERRORS_R_CRL_NOT_YET_VALID, NULL, NULL);
+        }
+        return(0);
+    }
+
+    /* Get nextUpdate if present */
+    if(crl->crl.nextUpdate.data != NULL) {
+        rv = DER_DecodeTimeChoice(&nextUpdate, &(crl->crl.nextUpdate));
+        if(rv != SECSuccess) {
+            xmlSecNssError("DER_DecodeTimeChoice(nextUpdate)", NULL);
             return(-1);
         }
-        CERT_ChangeCertTrust(CERT_GetDefaultCertDB(), cert, &trust);
-        if(status != SECSuccess) {
-            xmlSecNssError("CERT_ChangeCertTrust", xmlSecKeyDataStoreGetName(store));
-            return(-1);
+
+        /* Verify verification_time <= nextUpdate */
+        if(verification_time > nextUpdate) {
+            /* CRL expired: not an error, the caller skips this CRL */
+            if(reportErrors != 0) {
+                xmlSecOtherError(XMLSEC_ERRORS_R_CRL_HAS_EXPIRED, NULL, NULL);
+            }
+            return(0);
         }
     }
 
-    return(0);
+    /* Success */
+    return(1);
+}
+
+/* Helper function to verify CRL signature */
+static int
+xmlSecNssX509VerifyCRLSignature(xmlSecNssX509StoreCtxPtr ctx, CERTSignedCrl* crl, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    CERTCertificate* issuer_cert = NULL;
+    SECStatus rv;
+    int64 verificationTime;
+    int ret;
+    int res = -1;
+
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->certDb != NULL, -1);
+    xmlSecAssert2(crl != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    /* Find the CRL issuer certificate in the store */
+    if((crl->crl.derName.data != NULL) && (crl->crl.derName.len > 0)) {
+        /* Search in the certs list */
+        if(ctx->certsList != NULL) {
+            CERTCertListNode* node;
+            for(node = CERT_LIST_HEAD(ctx->certsList); !CERT_LIST_END(node, ctx->certsList); node = CERT_LIST_NEXT(node)) {
+                if(node->cert != NULL) {
+                    /* Compare CRL issuer (derName) with certificate subject (derSubject) */
+                    if(SECITEM_CompareItem(&(crl->crl.derName), &(node->cert->derSubject)) == SECEqual) {
+                        issuer_cert = CERT_DupCertificate(node->cert);
+                        break;
+                    }
+                }
+            }
+        }
+
+        /* If not found in store, try to find in NSS database */
+        if(issuer_cert == NULL) {
+            issuer_cert = CERT_FindCertByName(ctx->certDb, &(crl->crl.derName));
+        }
+    }
+    if(issuer_cert == NULL) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_CERT_NOT_FOUND, NULL, "CRL issuer certificate not found");
+        goto done;
+    }
+
+    /* the issuer cert must be verified itself (chain and validity) before it
+     * can be used to verify the CRL signature; it is a CA cert, so use a CA
+     * usage that actually verifies the cert chain. certificateUsageVerifyCA
+     * must not be used here: NSS skips the key-usage, trust-anchor and chain
+     * checks for that usage and only runs the time-validity check, which would
+     * defeat this verification. */
+    ret = xmlSecNssX509StoreVerifyCert(ctx->certDb, issuer_cert, keyInfoCtx, certificateUsageSSLCA);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509StoreVerifyCert", NULL);
+        goto done;
+    } else if(ret != 1) {
+        /* the issuer cert is not verified, so the CRL signature cannot be verified */
+        res = 0;
+        goto done;
+    }
+
+    /* get verification time */
+    verificationTime = xmlSecNssX509StoreGetVerificationTime(keyInfoCtx);
+
+    /* Verify the CRL signature */
+    rv = CERT_VerifySignedData(&(crl->signatureWrap), issuer_cert, verificationTime, NULL);
+    if(rv != SECSuccess) {
+        xmlSecNssError("CERT_VerifySignedData", NULL);
+        /* Verification failed */
+        res = 0;
+        goto done;
+    }
+
+    /* Success: verified */
+    res = 1;
+
+done:
+    if(issuer_cert != NULL) {
+        CERT_DestroyCertificate(issuer_cert);
+    }
+    return(res);
+}
+
+/**
+ * @brief Verifies @p crl by checking its signature and validity period.
+ * @param store the pointer to X509 key data store.
+ * @param crl the CRL to verify.
+ * @param keyInfoCtx the key info context for verification parameters.
+ *
+ * 1. Signature is valid (signed by issuer cert in store)
+ * 2. thisUpdate <= verification_time <= nextUpdate
+ *
+ * @return 1 if verified, 0 if not verified, or a negative value on error.
+ */
+int
+xmlSecNssX509StoreVerifyCrl(xmlSecKeyDataStorePtr store, CERTSignedCrl* crl,
+    xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
+    xmlSecNssX509StoreCtxPtr ctx;
+    int ret;
+
+    xmlSecAssert2(xmlSecKeyDataStoreCheckId(store, xmlSecNssX509StoreId), -1);
+    xmlSecAssert2(crl != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    /* do we even need to verify the CRL? */
+    if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_DONT_VERIFY_CERTS) != 0) {
+        return(1);
+    }
+
+    ctx = xmlSecNssX509StoreGetCtx(store);
+    xmlSecAssert2(ctx != NULL, -1);
+
+    /* Verify time validity first (fast check) */
+    ret = xmlSecNssX509VerifyCRLTimeValidity(crl, keyInfoCtx, 1);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509VerifyCRLTimeValidity", xmlSecKeyDataStoreGetName(store));
+        return(-1);
+    } else if(ret != 1) {
+        /* Time validity check failed */
+        return(0);
+    }
+
+    /* Verify CRL signature (slower check) */
+    ret = xmlSecNssX509VerifyCRLSignature(ctx, crl, keyInfoCtx);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509VerifyCRLSignature", xmlSecKeyDataStoreGetName(store));
+        return(-1);
+    } else if(ret != 1) {
+        /* Signature verification failed */
+        return(0);
+    }
+
+    /* Success */
+    return(1);
 }
 
 static int
@@ -379,6 +1124,13 @@ xmlSecNssX509StoreInitialize(xmlSecKeyDataStorePtr store) {
 
     memset(ctx, 0, sizeof(xmlSecNssX509StoreCtx));
 
+    ctx->certDb = CERT_GetDefaultCertDB();
+    if(ctx->certDb == NULL) {
+        xmlSecNssError("CERT_GetDefaultCertDB", xmlSecKeyDataStoreGetName(store));
+        return(-1);
+    }
+
+    /* success */
     return(0);
 }
 
@@ -394,19 +1146,23 @@ xmlSecNssX509StoreFinalize(xmlSecKeyDataStorePtr store) {
         CERT_DestroyCertList(ctx->certsList);
         ctx->certsList = NULL;
     }
+    if (ctx->crlsList != NULL) {
+        xmlSecNssX509CrlListDestroy(ctx->crlsList);
+        ctx->crlsList = NULL;
+    }
 
     memset(ctx, 0, sizeof(xmlSecNssX509StoreCtx));
 }
 
 
-/*****************************************************************************
+/******************************************************************************
  *
  * Low-level x509 functions
  *
- *****************************************************************************/
+  *****************************************************************************/
 static CERTName *
 xmlSecNssGetCertName(const xmlChar * name) {
-    xmlChar *tmp, *name2;
+    xmlChar *name2;
     xmlChar *p;
     CERTName *res;
 
@@ -426,390 +1182,471 @@ xmlSecNssGetCertName(const xmlChar * name) {
         memcpy(p, "           E=", 13);
     }
 
-    tmp = xmlSecNssX509NameRead(name2);
-    if(tmp == NULL) {
-        xmlSecInternalError2("xmlSecNssX509NameRead", NULL,
-                             "name2=\"%s\"", xmlSecErrorsSafeString(name2));
-        xmlFree(name2);
-        return(NULL);
-    }
-
-    res = CERT_AsciiToName((char*)tmp);
+    res = CERT_AsciiToName((char*)name2);
     if (res == NULL) {
-        xmlSecNssError3("CERT_AsciiToName", NULL,
-                        "name2=\"%s\";tmp=\"%s\"",
-                        xmlSecErrorsSafeString((char*)name2),
-                        xmlSecErrorsSafeString((char*)tmp));
-        PORT_Free(tmp);
+        xmlSecNssError2("CERT_AsciiToName", NULL, "name2=\"%s\"", xmlSecErrorsSafeString((char*)name2));
         xmlFree(name2);
         return(NULL);
     }
 
-    PORT_Free(tmp);
     xmlFree(name2);
     return(res);
 }
 
 static CERTCertificate*
-xmlSecNssX509FindCert(CERTCertList* certsList, const xmlChar *subjectName,
-                      const xmlChar *issuerName, const xmlChar *issuerSerial,
-                      xmlSecByte * ski, xmlSecSize skiSize) {
-    CERTCertificate *cert = NULL;
-    CERTName *name = NULL;
-    SECItem *nameitem = NULL;
-    CERTCertListNode* head;
-    SECItem tmpitem;
-    SECStatus status;
-    PRArenaPool *arena = NULL;
-    int rv;
+xmlSecNssX509FindCert(CERTCertList* certsList, xmlSecNssX509FindCertCtxPtr findCertCtx) {
+    CERTCertificate * cert = NULL;
+    int ret;
 
     /* certsList can be NULL */
+    xmlSecAssert2(findCertCtx != NULL, NULL);
+    xmlSecAssert2(findCertCtx->certDb != NULL, NULL);
 
-    /* search by subject name if available */
-    if ((cert == NULL) && (subjectName != NULL)) {
-        name = xmlSecNssGetCertName(subjectName);
-        if (name == NULL) {
-            xmlSecInternalError2("xmlSecNssGetCertName", NULL,
-                                 "subject=%s",
-                                 xmlSecErrorsSafeString(subjectName));
-            goto done;
-        }
+    /* try to search in our list - NSS doesn't update its cache correctly
+     * when new certs are added https://bugzilla.mozilla.org/show_bug.cgi?id=211051
+     */
+    if(certsList != NULL) {
+        CERTCertListNode* curCertNode;
 
-        if(arena == NULL) {
-            arena = PORT_NewArena(DER_DEFAULT_CHUNKSIZE);
-            if (arena == NULL) {
-                xmlSecNssError("PORT_NewArena", NULL);
-                goto done;
+        for(curCertNode = CERT_LIST_HEAD(certsList);
+            (cert == NULL) && !CERT_LIST_END(curCertNode, certsList) &&
+            (curCertNode != NULL);
+            curCertNode = CERT_LIST_NEXT(curCertNode)
+        ) {
+            if(curCertNode->cert == NULL) {
+                continue;
+            }
+            ret = xmlSecNssX509FindCertCtxMatch(findCertCtx, curCertNode->cert);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecNssX509FindCertCtxMatch", NULL);
+                return(NULL);
+            } else if(ret == 1) {
+                cert = CERT_DupCertificate(curCertNode->cert);
+                if(cert == NULL) {
+                    xmlSecNssError("CERT_DupCertificate", NULL);
+                    return(NULL);
+                }
+                return(cert);
             }
         }
+    }
 
-        nameitem = SEC_ASN1EncodeItem(arena, NULL, (void *)name,
-                                      SEC_ASN1_GET(CERT_NameTemplate));
-        if (nameitem == NULL) {
-            xmlSecNssError("SEC_ASN1EncodeItem", NULL);
-            goto done;
-        }
+    /* search in the NSS DB */
 
-        cert = CERT_FindCertByName(CERT_GetDefaultCertDB(), nameitem);
+    /* search by subject name if available */
+    if ((cert == NULL) && (findCertCtx->subjectNameItem != NULL)) {
+        cert = CERT_FindCertByName(findCertCtx->certDb, findCertCtx->subjectNameItem);
     }
 
     /* search by issuer name+serial if available */
-    if((cert == NULL) && (issuerName != NULL) && (issuerSerial != NULL)) {
-        CERTIssuerAndSN issuerAndSN;
-        PRUint64 issuerSN = 0;
-
-        name = xmlSecNssGetCertName(issuerName);
-        if (name == NULL) {
-            xmlSecInternalError2("xmlSecNssGetCertName", NULL,
-                                 "issuer=%s",
-                                 xmlSecErrorsSafeString(issuerName));
-            goto done;
-        }
-
-        if(arena == NULL) {
-            arena = PORT_NewArena(DER_DEFAULT_CHUNKSIZE);
-            if (arena == NULL) {
-                xmlSecNssError("PORT_NewArena", NULL);
-                goto done;
-            }
-        }
-
-        nameitem = SEC_ASN1EncodeItem(arena, NULL, (void *)name,
-                                      SEC_ASN1_GET(CERT_NameTemplate));
-        if (nameitem == NULL) {
-            xmlSecNssError("SEC_ASN1EncodeItem", NULL);
-            goto done;
-        }
-
-        memset(&issuerAndSN, 0, sizeof(issuerAndSN));
-
-        issuerAndSN.derIssuer.data = nameitem->data;
-        issuerAndSN.derIssuer.len = nameitem->len;
-
-        /* TBD: serial num can be arbitrarily long */
-        if(PR_sscanf((char *)issuerSerial, "%llu", &issuerSN) != 1) {
-            xmlSecNssError("PR_sscanf(issuerSerial)", NULL);
-            SECITEM_FreeItem(&issuerAndSN.serialNumber, PR_FALSE);
-            goto done;
-        }
-
-        rv = xmlSecNssNumToItem(&issuerAndSN.serialNumber, issuerSN);
-        if(rv <= 0) {
-            xmlSecInternalError("xmlSecNssNumToItem(serialNumber)", NULL);
-            SECITEM_FreeItem(&issuerAndSN.serialNumber, PR_FALSE);
-            goto done;
-        }
-
-        cert = CERT_FindCertByIssuerAndSN(CERT_GetDefaultCertDB(), &issuerAndSN);
-        SECITEM_FreeItem(&issuerAndSN.serialNumber, PR_FALSE);
+    if((cert == NULL) && (findCertCtx->issuerAndSNInitialized == 1)) {
+        cert = CERT_FindCertByIssuerAndSN(findCertCtx->certDb, &(findCertCtx->issuerAndSN));
     }
 
     /* search by SKI if available */
-    if((cert == NULL) && (ski != NULL) && (skiSize > 0)) {
-        SECItem subjKeyID;
-
-        memset(&subjKeyID, 0, sizeof(subjKeyID));
-        subjKeyID.data = ski;
-        XMLSEC_SAFE_CAST_SIZE_TO_UINT(skiSize, subjKeyID.len, goto done, NULL);
-
-        cert = CERT_FindCertBySubjectKeyID(CERT_GetDefaultCertDB(),
-                                           &subjKeyID);
-
-        /* try to search in our list - NSS doesn't update it's cache correctly
-         * when new certs are added https://bugzilla.mozilla.org/show_bug.cgi?id=211051
-         */
-        if((cert == NULL) && (certsList != NULL)) {
-            for(head = CERT_LIST_HEAD(certsList);
-                (cert == NULL) && !CERT_LIST_END(head, certsList) &&
-                (head != NULL) && (head->cert != NULL);
-                head = CERT_LIST_NEXT(head)
-            ) {
-
-                memset(&tmpitem, 0, sizeof(tmpitem));
-                status = CERT_FindSubjectKeyIDExtension(head->cert, &tmpitem);
-                if (status != SECSuccess)  {
-                    xmlSecNssError("CERT_FindSubjectKeyIDExtension(ski)", NULL);
-                    SECITEM_FreeItem(&tmpitem, PR_FALSE);
-                    goto done;
-                }
-
-                if((tmpitem.len == subjKeyID.len) &&
-                   (memcmp(tmpitem.data, subjKeyID.data, subjKeyID.len) == 0)
-                ) {
-                    cert = CERT_DupCertificate(head->cert);
-                    if(cert == NULL) {
-                        xmlSecNssError("CERT_DupCertificate", NULL);
-                        SECITEM_FreeItem(&tmpitem, PR_FALSE);
-                        goto done;
-                    }
-                }
-                SECITEM_FreeItem(&tmpitem, PR_FALSE);
-            }
-        }
+    if((cert == NULL) && (findCertCtx->skiItem.data != NULL) && (findCertCtx->skiItem.len > 0)) {
+        cert = CERT_FindCertBySubjectKeyID(findCertCtx->certDb, &(findCertCtx->skiItem));
     }
 
-done:
-    if (arena != NULL) {
-        PORT_FreeArena(arena, PR_FALSE);
-    }
-    if (name != NULL) {
-        CERT_DestroyName(name);
-    }
-
+    /* done */
     return(cert);
 }
 
-static xmlSecByte *
-xmlSecNssX509NameRead(const xmlChar *str) {
-    xmlSecByte name[256];
-    xmlSecByte value[256];
-    xmlSecByte *retval = NULL;
-    xmlSecByte *p = NULL;
-    xmlSecSize strSize, nameSize, valueSize;
+xmlSecKeyPtr
+xmlSecNssX509FindKeyByValue(CERTCertDBHandle *certDb, xmlSecPtrListPtr keysList, xmlSecKeyX509DataValuePtr x509Value) {
+    xmlSecNssX509FindCertCtx findCertCtx;
+    xmlSecSize keysListSize, ii;
+    xmlSecKeyPtr res = NULL;
     int ret;
 
-    xmlSecAssert2(str != NULL, NULL);
+    xmlSecAssert2(certDb != NULL, NULL);
+    xmlSecAssert2(keysList != NULL, NULL);
+    xmlSecAssert2(x509Value != NULL, NULL);
 
-    /* return string should be no longer than input string */
-    strSize = xmlSecStrlen(str);
-    retval = (xmlSecByte *)PORT_Alloc(strSize + 1);
-    if(retval == NULL) {
-        xmlSecNssError2("PORT_Alloc", NULL, "size=" XMLSEC_SIZE_FMT, (strSize + 1));
+    ret = xmlSecNssX509FindCertCtxInitializeFromValue(&findCertCtx, certDb, x509Value);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509FindCertCtxInitializeFromValue", NULL);
+        xmlSecNssX509FindCertCtxFinalize(&findCertCtx);
         return(NULL);
     }
-    p = retval;
 
-    while(strSize > 0) {
-        /* skip spaces after comma or semicolon */
-        while((strSize > 0) && isspace(*str)) {
-            ++str; --strSize;
+    keysListSize = xmlSecPtrListGetSize(keysList);
+    for(ii = 0; ii < keysListSize; ++ii) {
+        xmlSecKeyPtr key;
+        xmlSecKeyDataPtr keyData;
+        CERTCertificate* keyCert;
+
+        /* get key's cert from x509 key data */
+        key = (xmlSecKeyPtr)xmlSecPtrListGetItem(keysList, ii);
+        if(key == NULL) {
+            continue;
+        }
+        keyData = xmlSecKeyGetData(key, xmlSecNssKeyDataX509Id);
+        if(keyData == NULL) {
+            continue;
+        }
+        keyCert = xmlSecNssKeyDataX509GetKeyCert(keyData);
+        if(keyCert == NULL) {
+            continue;
         }
 
-        nameSize = 0;
-        ret = xmlSecNssX509NameStringRead(&str, &strSize,
-            name, sizeof(name), &nameSize, '=', 0);
+        /* does it match? */
+        ret = xmlSecNssX509FindCertCtxMatch(&findCertCtx, keyCert);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecNssX509NameStringRead", NULL);
-            goto done;
-        }
-
-        memcpy(p, name, nameSize);
-        p += nameSize;
-        *(p++) = '=';
-
-        if(strSize > 0) {
-            ++str; --strSize;
-            if((*str) == '\"') {
-                valueSize = 0;
-                ret = xmlSecNssX509NameStringRead(&str, &strSize,
-                    value, sizeof(value), &valueSize, '"', 1);
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecNssX509NameStringRead", NULL);
-                    goto done;
-                }
-                *(p++) = '\"';
-                memcpy(p, value, valueSize);
-                p += valueSize;
-                *(p++) = '\"';
-
-                /* skip spaces before comma or semicolon */
-                while((strSize > 0) && isspace(*str)) {
-                    ++str; --strSize;
-                }
-                if((strSize > 0) && ((*str) != ',')) {
-                    xmlSecInvalidIntegerDataError("char", (*str), "comma ','", NULL);
-                    goto done;
-                }
-                if(strSize > 0) {
-                    ++str; --strSize;
-                }
-            } else if((*str) == '#') {
-                /* TODO: read octect values */
-                xmlSecNotImplementedError("reading octect values is not implemented yet");
-                goto done;
-            } else {
-                ret = xmlSecNssX509NameStringRead(&str, &strSize,
-                    value, sizeof(value), &valueSize, ',', 1);
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecNssX509NameStringRead", NULL);
-                    goto done;
-                }
-
-                memcpy(p, value, valueSize);
-                p += valueSize;
-                if (strSize > 0) {
-                    *(p++) = ',';
-                }
-            }
-        }
-        if(strSize > 0) {
-            ++str; --strSize;
-        }
-    }
-
-    *p = 0;
-    return(retval);
-
-done:
-    PORT_Free(retval);
-    return (NULL);
-}
-
-static int
-xmlSecNssX509NameStringRead(const xmlSecByte **in, xmlSecSize *inSize,
-                            xmlSecByte *out, xmlSecSize outSize,
-                            xmlSecSize *outWritten,
-                            xmlSecByte delim, int ingoreTrailingSpaces) {
-    xmlSecSize ii, jj, nonSpace;
-
-    xmlSecAssert2(in != NULL, -1);
-    xmlSecAssert2((*in) != NULL, -1);
-    xmlSecAssert2(inSize != NULL, -1);
-    xmlSecAssert2(out != NULL, -1);
-
-    ii = jj = nonSpace = 0;
-    while (ii < (*inSize)) {
-        xmlSecByte inCh, inCh2, outCh;
-
-        inCh = (*in)[ii];
-        if (inCh == delim) {
+            xmlSecInternalError("xmlSecNssX509FindCertCtxMatch", NULL);
+            xmlSecNssX509FindCertCtxFinalize(&findCertCtx);
+            return(NULL);
+        } else if(ret == 1) {
+            res = key;
             break;
         }
-        if (jj >= outSize) {
-            xmlSecInvalidSizeOtherError("output buffer is too small", NULL);
-            return(-1);
-        }
-
-        if (inCh == '\\') {
-            /* try to move to next char after \\ */
-            ++ii;
-            if (ii >= (*inSize)) {
-                break;
-            }
-            inCh = (*in)[ii];
-
-            /* if next char after \\ is a hex then we expect \\XX, otherwise we just remove \\ */
-            if (xmlSecIsHex(inCh)) {
-                /* try to move to next char after \\X */
-                ++ii;
-                if (ii >= (*inSize)) {
-                    xmlSecInvalidDataError("two hex digits expected", NULL);
-                    return(-1);
-                }
-                inCh2 = (*in)[ii];
-                if (!xmlSecIsHex(inCh2)) {
-                    xmlSecInvalidDataError("two hex digits expected", NULL);
-                    return(-1);
-                }
-                outCh = (xmlSecByte)(xmlSecGetHex(inCh) * 16 + xmlSecGetHex(inCh2));
-            } else {
-                outCh = inCh;
-            }
-        } else {
-            outCh = inCh;
-        }
-
-        out[jj] = outCh;
-        ++ii;
-        ++jj;
-
-        if (ingoreTrailingSpaces && !isspace(outCh)) {
-            nonSpace = jj;
-        }
     }
 
-    (*inSize) -= ii;
-    (*in) += ii;
+    /* done */
+    xmlSecNssX509FindCertCtxFinalize(&findCertCtx);
+    return(res);
+}
 
-    if (ingoreTrailingSpaces) {
-        (*outWritten) = nonSpace;
-    } else {
-        (*outWritten) = (jj);
+/******************************************************************************
+ *
+ * xmlSecNssX509FindCertCtx
+ *
+  *****************************************************************************/
+static int
+xmlSecNssX509SerialNumberRead(const xmlChar *str, SECItem *res, PLArenaPool *arena) {
+    xmlSecByte buf[XMLSEC_X509_MAX_SERIAL_NUMBER_BYTES];
+    xmlSecSize written = 0;
+    unsigned int uwritten;
+    int ret;
+
+    xmlSecAssert2(str != NULL, -1);
+    xmlSecAssert2(res != NULL, -1);
+    xmlSecAssert2(arena != NULL, -1);
+
+    ret = xmlSecX509SerialNumberRead(str, buf, sizeof(buf), &written);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecX509SerialNumberRead", NULL);
+        return(-1);
     }
+    xmlSecAssert2(written > 0, -1);
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(written, uwritten, return(-1), NULL);
+
+    res->data = (unsigned char *)PORT_ArenaAlloc(arena, uwritten);
+    if(res->data == NULL) {
+        xmlSecNssError("PORT_ArenaAlloc", NULL);
+        return(-1);
+    }
+
+    memcpy(res->data, buf, written);
+    res->len = uwritten;
+    res->type = siBuffer;
     return(0);
 }
 
-/* code lifted from NSS */
-static int
-xmlSecNssNumToItem(SECItem *it, PRUint64 ui)
-{
-    unsigned char bb[9];
-    unsigned int bb_len, zeros_len;
-    int res;
+int xmlSecNssX509FindCertCtxInitialize(
+    xmlSecNssX509FindCertCtxPtr ctx,
+    CERTCertDBHandle *certDb,
+    const xmlChar *subjectName,
+    const xmlChar *issuerName, const xmlChar *issuerSerial,
+    xmlSecByte * ski, xmlSecSize skiSize
+) {
+    int ret;
 
-    xmlSecAssert2(it != NULL, -1);
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(certDb != NULL, -1);
 
-    bb[0] = 0; /* important: we should have 0 at the beginning! */
-    bb[1] = (unsigned char) (ui >> 56);
-    bb[2] = (unsigned char) (ui >> 48);
-    bb[3] = (unsigned char) (ui >> 40);
-    bb[4] = (unsigned char) (ui >> 32);
-    bb[5] = (unsigned char) (ui >> 24);
-    bb[6] = (unsigned char) (ui >> 16);
-    bb[7] = (unsigned char) (ui >> 8);
-    bb[8] = (unsigned char) (ui);
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->certDb = certDb;
 
-    /*
-    ** Small integers are encoded in a single byte. Larger integers
-    ** require progressively more space. Start from 1 because byte at
-    ** position 0 is zero
-    */
-    bb_len = sizeof(bb) / sizeof(bb[0]);
-    for(zeros_len = 1; (zeros_len < bb_len) && (bb[zeros_len] == 0); ++zeros_len) {
+    /* ski (easy first) */
+    if((ski != NULL) && (skiSize > 0)) {
+        ctx->skiItem.type = siBuffer;
+        ctx->skiItem.data = ski;
+        XMLSEC_SAFE_CAST_SIZE_TO_UINT(skiSize, ctx->skiItem.len, return(-1), NULL);
     }
 
-    it->len = bb_len - (zeros_len - 1);
-    it->data = (unsigned char *)PORT_Alloc(it->len * sizeof(bb[0]));
-    if (it->data == NULL) {
-        it->len = 0;
-        return (-1);
+    ctx->arena = PORT_NewArena(DER_DEFAULT_CHUNKSIZE);
+    if (ctx->arena == NULL) {
+        xmlSecNssError("PORT_NewArena", NULL);
+        xmlSecNssX509FindCertCtxFinalize(ctx);
+        return(-1);
     }
 
-    PORT_Memcpy(it->data, bb + (zeros_len - 1), it->len);
-    XMLSEC_SAFE_CAST_UINT_TO_INT(it->len, res, return(-1), NULL);
+    /* subject name */
+    if(subjectName != NULL) {
+        ctx->subjectName = xmlSecNssGetCertName(subjectName);
+        if(ctx->subjectName == NULL) {
+            xmlSecInternalError2("xmlSecNssGetCertName", NULL,
+                "subjectName=%s", xmlSecErrorsSafeString(subjectName));
+            xmlSecNssX509FindCertCtxFinalize(ctx);
+            return(-1);
+        }
+        ctx->subjectNameItem = SEC_ASN1EncodeItem(ctx->arena, NULL, (void *)ctx->subjectName , SEC_ASN1_GET(CERT_NameTemplate));
+        if (ctx->subjectNameItem == NULL) {
+            xmlSecNssError2("SEC_ASN1EncodeItem(subjectName)", NULL,
+                "subjectName=%s", xmlSecErrorsSafeString(subjectName));
+            xmlSecNssX509FindCertCtxFinalize(ctx);
+            return(-1);
+        }
+    }
 
-    return(res);
+    /* issuer name + serial  */
+    if((issuerName != NULL) && (issuerSerial != NULL)) {
+        memset(&ctx->issuerAndSN, 0, sizeof(ctx->issuerAndSN));
+
+        ctx->issuerName = xmlSecNssGetCertName(issuerName);
+        if(ctx->issuerName == NULL) {
+            xmlSecInternalError2("xmlSecNssGetCertName", NULL,
+                "issuerName=%s", xmlSecErrorsSafeString(issuerName));
+            xmlSecNssX509FindCertCtxFinalize(ctx);
+            return(-1);
+        }
+        ctx->issuerNameItem = SEC_ASN1EncodeItem(ctx->arena, NULL, (void *)ctx->issuerName , SEC_ASN1_GET(CERT_NameTemplate));
+        if (ctx->issuerNameItem == NULL) {
+            xmlSecNssError2("SEC_ASN1EncodeItem(issuerName)", NULL,
+                "issuerName=%s", xmlSecErrorsSafeString(issuerName));
+            xmlSecNssX509FindCertCtxFinalize(ctx);
+            return(-1);
+        }
+        ctx->issuerAndSN.derIssuer.type = ctx->issuerNameItem->type;
+        ctx->issuerAndSN.derIssuer.data = ctx->issuerNameItem->data;
+        ctx->issuerAndSN.derIssuer.len  = ctx->issuerNameItem->len;
+
+        ret = xmlSecNssX509SerialNumberRead(issuerSerial, &(ctx->issuerAndSN.serialNumber), ctx->arena);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssX509SerialNumberRead", NULL);
+            xmlSecNssX509FindCertCtxFinalize(ctx);
+            return(-1);
+        }
+        ctx->issuerAndSNInitialized = 1;
+    }
+
+    /* done! */
+    return(0);
 }
+
+int
+xmlSecNssX509FindCertCtxInitializeFromValue(
+    xmlSecNssX509FindCertCtxPtr ctx,
+    CERTCertDBHandle *certDb,
+    xmlSecKeyX509DataValuePtr x509Value
+) {
+    int ret;
+
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(certDb != NULL, -1);
+    xmlSecAssert2(x509Value != NULL, -1);
+
+    ret = xmlSecNssX509FindCertCtxInitialize(ctx,
+                certDb,
+                x509Value->subject,
+                x509Value->issuerName, x509Value->issuerSerial,
+                xmlSecBufferGetData(&(x509Value->ski)), xmlSecBufferGetSize(&(x509Value->ski))
+    );
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509FindCertCtxInitialize", NULL);
+        xmlSecNssX509FindCertCtxFinalize(ctx);
+        return(-1);
+    }
+
+    if((!xmlSecBufferIsEmpty(&(x509Value->digest))) && (x509Value->digestAlgorithm != NULL)) {
+        xmlSecSize digestSize;
+
+        ctx->digestValue = xmlSecBufferGetData(&(x509Value->digest));
+        digestSize = xmlSecBufferGetSize(&(x509Value->digest));
+        XMLSEC_SAFE_CAST_SIZE_TO_UINT(digestSize, ctx->digestLen, { xmlSecNssX509FindCertCtxFinalize(ctx); return(-1); }, NULL);
+
+        ctx->digestAlg = xmlSecNssGetDigestFromHref(x509Value->digestAlgorithm);
+        if(ctx->digestAlg == SEC_OID_UNKNOWN) {
+            xmlSecInternalError("xmlSecNssGetDigestFromHref", NULL);
+            xmlSecNssX509FindCertCtxFinalize(ctx);
+            return(-1);
+        }
+    }
+
+    return(0);
+}
+
+void
+xmlSecNssX509FindCertCtxFinalize(xmlSecNssX509FindCertCtxPtr ctx) {
+    xmlSecAssert(ctx != NULL);
+
+    if(ctx->subjectName != NULL) {
+        CERT_DestroyName(ctx->subjectName);
+    }
+    if(ctx->issuerName != NULL) {
+        CERT_DestroyName(ctx->issuerName);
+    }
+    if (ctx->arena != NULL) {
+        PORT_FreeArena(ctx->arena, PR_FALSE);
+    }
+    memset(ctx, 0, sizeof(*ctx));
+}
+
+/* returns 1 for match, 0 for no match (or the criterion is not set), and a negative value if an error occurs */
+static int
+xmlSecNssX509MatchBySubjectName(xmlSecNssX509FindCertCtxPtr ctx, CERTCertificate* cert) {
+    xmlSecAssert2(cert != NULL, -1);
+
+    if(ctx->subjectNameItem == NULL) {
+        /* the criterion is not set */
+        return(0);
+    }
+
+    if(SECITEM_ItemsAreEqual(&(cert->derSubject), ctx->subjectNameItem)) {
+        /* found a match */
+        return(1);
+    }
+
+    /* no match */
+    return(0);
+}
+
+/* returns 1 for match, 0 for no match (or the criterion is not set), and a negative value if an error occurs */
+static int
+xmlSecNssX509MatchByIssuer(xmlSecNssX509FindCertCtxPtr ctx, CERTCertificate* cert) {
+    xmlSecAssert2(cert != NULL, -1);
+
+    if(ctx->issuerAndSNInitialized == 0) {
+        /* the criterion is not set */
+        return(0);
+    }
+
+    if (
+        SECITEM_ItemsAreEqual(&(cert->derIssuer),  &(ctx->issuerAndSN.derIssuer)) &&
+        SECITEM_ItemsAreEqual(&(cert->serialNumber),  &(ctx->issuerAndSN.serialNumber))
+    ) {
+        /* found a match */
+        return(1);
+    }
+
+    /* no match */
+    return(0);
+}
+
+/* returns 1 for match, 0 for no match (or the criterion is not set), and a negative value if an error occurs */
+static int
+xmlSecNssX509MatchBySki(xmlSecNssX509FindCertCtxPtr ctx, CERTCertificate* cert) {
+    SECStatus status;
+    SECItem tmpitem;
+
+    xmlSecAssert2(cert != NULL, -1);
+
+    if( (ctx->skiItem.data == NULL) || (ctx->skiItem.len <= 0)) {
+        /* the criterion is not set */
+        return(0);
+    }
+
+    memset(&tmpitem, 0, sizeof(tmpitem));
+    status = CERT_FindSubjectKeyIDExtension(cert, &tmpitem);
+    if(status != SECSuccess) {
+        /* the certificate has no SubjectKeyIdentifier extension, so it cannot match */
+        return(0);
+    }
+
+    if((tmpitem.len != ctx->skiItem.len) || (memcmp(tmpitem.data, ctx->skiItem.data, ctx->skiItem.len) != 0)) {
+        /* no match */
+        SECITEM_FreeItem(&tmpitem, PR_FALSE);
+        return(0);
+    }
+    SECITEM_FreeItem(&tmpitem, PR_FALSE);
+
+    /* found a match */
+    return(1);
+}
+
+/* returns 1 for match, 0 for no match (or the criterion is not set), and a negative value if an error occurs */
+static int
+xmlSecNssX509MatchByDigest(xmlSecNssX509FindCertCtxPtr ctx, CERTCertificate* cert) {
+    xmlSecByte digest[XMLSEC_NSS_MAX_DIGEST_SIZE];
+    unsigned int digestLen;
+    SECStatus status;
+
+    xmlSecAssert2(cert != NULL, -1);
+
+    if(
+        (ctx->digestAlg == SEC_OID_UNKNOWN) || (ctx->digestValue == NULL) || (ctx->digestLen <= 0) ||
+        (cert->derCert.type != siBuffer) || (cert->derCert.data == NULL) || (cert->derCert.len <= 0)
+    ) {
+        /* the criterion is not set or the certificate DER is not available */
+        return(0);
+    }
+
+    digestLen = HASH_ResultLenByOidTag(ctx->digestAlg);
+    if((digestLen == 0) || (digestLen > sizeof(digest))) {
+        xmlSecNssError3("HASH_ResultLenByOidTag", NULL,
+            "digestAlgOid=%d; len=%u", (int)ctx->digestAlg, digestLen);
+        return(-1);
+    }
+    status = PK11_HashBuf(ctx->digestAlg, digest, cert->derCert.data, (PRInt32)cert->derCert.len);
+    if (status != SECSuccess) {
+        xmlSecNssError2("PK11_HashBuf(cert->derCert)", NULL,
+            "digestAlgOid=%d", (int)ctx->digestAlg);
+        return(-1);
+    }
+
+    if((digestLen != ctx->digestLen) || (memcmp(digest, ctx->digestValue, ctx->digestLen) != 0)) {
+        /* no match */
+        return(0);
+    }
+
+    /* found a match */
+    return(1);
+}
+
+/* returns 1 for match, 0 for no match, and a negative value if an error occurs */
+int
+xmlSecNssX509FindCertCtxMatch(xmlSecNssX509FindCertCtxPtr ctx, CERTCertificate* cert) {
+    int ret;
+
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(cert != NULL, -1);
+
+    /* try all criteria and match on any one of them */
+
+    ret = xmlSecNssX509MatchBySubjectName(ctx, cert);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509MatchBySubjectName", NULL);
+        return(-1);
+    } else if(ret == 1) {
+        /* found a match */
+        return(1);
+    }
+
+    ret = xmlSecNssX509MatchByIssuer(ctx, cert);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509MatchByIssuer", NULL);
+        return(-1);
+    } else if(ret == 1) {
+        /* found a match */
+        return(1);
+    }
+
+    ret = xmlSecNssX509MatchBySki(ctx, cert);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509MatchBySki", NULL);
+        return(-1);
+    } else if(ret == 1) {
+        /* found a match */
+        return(1);
+    }
+
+    ret = xmlSecNssX509MatchByDigest(ctx, cert);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509MatchByDigest", NULL);
+        return(-1);
+    } else if(ret == 1) {
+        /* found a match */
+        return(1);
+    }
+
+    /* not found */
+    return(0);
+}
+
+#else /* XMLSEC_NO_X509 */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
+
 #endif /* XMLSEC_NO_X509 */
-
-

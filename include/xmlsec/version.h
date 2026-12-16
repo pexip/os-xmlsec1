@@ -1,66 +1,45 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-/**
- * SECTION:version
- * @Short_description: Version macros.
- * @Stability: Stable
- *
- */
-#ifndef __XMLSEC_VERSION_H__
-#define __XMLSEC_VERSION_H__
+#ifndef XMLSEC_VERSION_H
+#define XMLSEC_VERSION_H
 
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */
 
 /**
- * XMLSEC_VERSION:
- *
- * The library version string in the format
- * "$major_number.$minor_number.$sub_minor_number".
+ * @brief The library version string in the format "$major_number.$minor_number.$sub_minor_number".
  */
-#define XMLSEC_VERSION            "1.2.41"
+#define XMLSEC_VERSION          "1.3.13"
 
 /**
- * XMLSEC_VERSION_MAJOR:
- *
- * The library major version number.
+ * @brief The library major version number.
  */
-#define XMLSEC_VERSION_MAJOR        1
+#define XMLSEC_VERSION_MAJOR    1
 
 /**
- * XMLSEC_VERSION_MINOR:
- *
- * The library minor version number.
+ * @brief The library minor version number.
  */
-#define XMLSEC_VERSION_MINOR        2
+#define XMLSEC_VERSION_MINOR    3
 
 /**
- * XMLSEC_VERSION_SUBMINOR:
- *
- * The library sub-minor version number.
+ * @brief The library sub-minor version number.
  */
-#define XMLSEC_VERSION_SUBMINOR        41
+#define XMLSEC_VERSION_SUBMINOR 13
 
 /**
- * XMLSEC_VERSION_INFO:
- *
- * The library version info string in the format
- * "$major_number+$minor_number:$sub_minor_number:$minor_number".
+ * @brief The library version info string in the libtool "$current:$revision:$age" format,
+ *         where current = 10000*major + 100*minor + subminor.
  */
-#define XMLSEC_VERSION_INFO        "3:41:2"
-
+#define XMLSEC_VERSION_INFO     "10313:0:0"
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_VERSION_H__ */
-
+#endif /* XMLSEC_VERSION_H */

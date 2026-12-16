@@ -1,53 +1,42 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:xmlsec
- * @Short_description: Utility functions.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_core_helpers
+ * @brief Utility functions.
+ * Various utility functions.
  */
-
 #include "globals.h"
 
-#include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
 
 #include <libxml/tree.h>
 
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/xmltree.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
-#include <xmlsec/app.h>
+#include <xmlsec/dl.h>
 #include <xmlsec/io.h>
 #include <xmlsec/errors.h>
 
 #include "cast_helpers.h"
 
+
+/* default external entity loader, pointer saved during xmlInit */
+static xmlExternalEntityLoader xmlSecDefaultExternalEntityLoader = NULL;
+
+/* new parser option XML_PARSE_NO_XXE available since 2.13.0 */
+#if LIBXML_VERSION < 21300
 /*
  * Custom external entity handler, denies all files except the initial
- * document we're parsing (input_id == 1)
- */
-/* default external entity loader, pointer saved during xmlInit */
-static xmlExternalEntityLoader
-xmlSecDefaultExternalEntityLoader = NULL;
-
-/*
- * xmlSecNoXxeExternalEntityLoader:
- * @URL:        the URL for the entity to load
- * @ID:         public ID for the entity to load
- * @ctxt:       XML parser context, or NULL
- *
- * See libxml2's xmlLoadExternalEntity and xmlNoNetExternalEntityLoader.
- * This function prevents any external (file or network) entities from being loaded.
+ * document we're parsing. The initial document is loaded before any input
+ * is pushed on the parser context (ctxt->input == NULL), while external
+ * entities and DTD subsets are loaded while the document input is already
+ * on the stack (ctxt->input != NULL) and/or ctxt->inputNr > 0.
  */
 static xmlParserInputPtr
 xmlSecNoXxeExternalEntityLoader(const char *URL, const char *ID,
@@ -55,42 +44,63 @@ xmlSecNoXxeExternalEntityLoader(const char *URL, const char *ID,
     if (ctxt == NULL) {
         return(NULL);
     }
-    if (ctxt->input_id == 1) {
-        return xmlSecDefaultExternalEntityLoader((const char *) URL, ID, ctxt);
+    if ((ctxt->input == NULL) || (ctxt->inputNr == 0)) {
+        if (xmlSecDefaultExternalEntityLoader == NULL) {
+            xmlSecXmlError("xmlSecNoXxeExternalEntityLoader", NULL);
+            return(NULL);
+        }
+        return xmlSecDefaultExternalEntityLoader(URL, ID, ctxt);
     }
     xmlSecXmlError2("xmlSecNoXxeExternalEntityLoader", NULL,
                     "illegal external entity='%s'", xmlSecErrorsSafeString(URL));
     return(NULL);
 }
 
-/*
- * xmlSecSetExternalEntityLoader:
- * @entityLoader:       the new entity resolver function, or NULL to restore
- *                      libxml2's default handler
- *
- * Wrapper for xmlSetExternalEntityLoader.
+#endif /* LIBXML_VERSION < 21300 */
+
+/**
+ * @brief Wrapper for xmlSetExternalEntityLoader.
+ * @param entityLoader the new entity resolver function, or NULL to restore the loader
+ * that was in effect when the library was initialized
  */
 void
 xmlSecSetExternalEntityLoader(xmlExternalEntityLoader entityLoader) {
-    if (entityLoader == NULL) {
-        entityLoader = xmlSecDefaultExternalEntityLoader;
+    if (entityLoader != NULL) {
+        xmlSetExternalEntityLoader(entityLoader);
+    } else if (xmlSecDefaultExternalEntityLoader != NULL) {
+        xmlSetExternalEntityLoader(xmlSecDefaultExternalEntityLoader);
+    } else {
+        /* log an error but ignore it (non critical) */
+        xmlSecXmlError("xmlSecSetExternalEntityLoader", NULL);
     }
-    xmlSetExternalEntityLoader(entityLoader);
 }
 
 
 /**
- * xmlSecInit:
+ * @brief Initializes XML Security Library.
+ * @details Initializes XML Security Library. The dependent libraries
+ * (LibXML and LibXSLT) must be initialized before calling this function.
  *
- * Initializes XML Security Library. The depended libraries
- * (LibXML and LibXSLT) must be initialized before.
+ * Note: The application SHOULD NOT initialize the XML Security Library
+ * more than once per process. Re-initialization is not supported: a second
+ * call re-runs the sub-initialization routines, which re-initialize the
+ * global lists (IO callbacks, key data, transforms) and orphan the
+ * first-generation data (the dynamically allocated xmlSecIOCallbacks
+ * structs are never freed), resulting in a bounded one-time memory leak.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * Note: in case of failure the library is left partially
+ * initialized and this state is not recoverable.
+ *
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecInit(void) {
     xmlSecErrorsInit();
-    xmlSecIOInit();
+
+    if(xmlSecIOInit() < 0) {
+        xmlSecInternalError("xmlSecIOInit", NULL);
+        return(-1);
+    }
 
 #ifndef XMLSEC_NO_CRYPTO_DYNAMIC_LOADING
     if(xmlSecCryptoDLInit() < 0) {
@@ -109,24 +119,29 @@ xmlSecInit(void) {
         return(-1);
     }
 
-    /* initialise safe external entity loader */
+    /* initialize safe external entity loader */
     if (!xmlSecDefaultExternalEntityLoader) {
         xmlSecDefaultExternalEntityLoader = xmlGetExternalEntityLoader();
     }
+
+    /* new parser option XML_PARSE_NO_XXE available since 2.13.0 and is
+     * set as a default option for parsers */
+#if LIBXML_VERSION < 21300
     xmlSetExternalEntityLoader(xmlSecNoXxeExternalEntityLoader);
+#endif /* LIBXML_VERSION < 21300 */
 
-
-    /* we use rand() function to generate id attributes */
-    srand((unsigned int)time(NULL));
+    /* success */
     return(0);
 }
 
 /**
- * xmlSecShutdown:
+ * @brief Cleans up the XML Security Library.
+ * @details Cleans up the XML Security Library.
  *
- * Clean ups the XML Security Library.
+ * Note: Once this function has been called it might be
+ * impossible to reinitialize the library correctly.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecShutdown(void) {
@@ -149,40 +164,45 @@ xmlSecShutdown(void) {
 done:
 #endif /* XMLSEC_NO_CRYPTO_DYNAMIC_LOADING */
 
+#if LIBXML_VERSION < 21300
+    /* restore the original external entity loader */
+    if (xmlSecDefaultExternalEntityLoader != NULL) {
+        xmlSetExternalEntityLoader(xmlSecDefaultExternalEntityLoader);
+    }
+#endif /* LIBXML_VERSION < 21300 */
+
     xmlSecIOShutdown();
     xmlSecErrorsShutdown();
     return(res);
 }
 
 /**
- * xmlSecShutdown:
+ * @brief Gets the default crypto engine for the XML Security Library.
+ * @details Gets the default crypto engine ("openssl", "nss", etc.) for the XML Security Library.
  *
- * Gets the default crypto engine ("openssl", "nss", etc.) for the XML Security Library.
- *
- * Returns: the default crypto engine ("openssl", "nss", etc.).
+ * @return the default crypto engine ("openssl", "nss", etc.).
  */
-const xmlChar * xmlSecGetDefaultCrypto(void) {
+const xmlChar*
+xmlSecGetDefaultCrypto(void) {
     return BAD_CAST XMLSEC_DEFAULT_CRYPTO;
 }
 
 /**
- * xmlSecCheckVersionExt:
- * @major:              the major version number.
- * @minor:              the minor version number.
- * @subminor:           the subminor version number.
- * @mode:               the version check mode.
+ * @brief Checks if the loaded version of xmlsec library could be used.
+ * @param major the major version number.
+ * @param minor the minor version number.
+ * @param subminor the subminor version number.
+ * @param mode the version check mode.
  *
- * Checks if the loaded version of xmlsec library could be used.
- *
- * Returns: 1 if the loaded xmlsec library version is OK to use
- * 0 if it is not or a negative value if an error occurs.
+ * @return 1 if the loaded xmlsec library version is OK to use,
+ * 0 if it is not.
  */
 int
 xmlSecCheckVersionExt(int major, int minor, int subminor, xmlSecCheckVersionMode mode) {
     /* we always want to have a match for major version number */
     if(major != XMLSEC_VERSION_MAJOR) {
         xmlSecOtherError3(XMLSEC_ERRORS_R_INVALID_VERSION, NULL,
-                "expected major version=%d;real major version=%d",
+                "library major version=%d;required major version=%d",
                 XMLSEC_VERSION_MAJOR, major);
         return(0);
     }
@@ -191,7 +211,7 @@ xmlSecCheckVersionExt(int major, int minor, int subminor, xmlSecCheckVersionMode
     case xmlSecCheckVersionExactMatch:
         if((minor != XMLSEC_VERSION_MINOR) || (subminor != XMLSEC_VERSION_SUBMINOR)) {
             xmlSecOtherError5(XMLSEC_ERRORS_R_INVALID_VERSION, NULL,
-                    "mode=exact;expected minor version=%d;real minor version=%d;expected subminor version=%d;real subminor version=%d",
+                    "mode=exact;library minor version=%d;required minor version=%d;library subminor version=%d;required subminor version=%d",
                     XMLSEC_VERSION_MINOR, minor, XMLSEC_VERSION_SUBMINOR, subminor);
             return(0);
         }
@@ -200,33 +220,29 @@ xmlSecCheckVersionExt(int major, int minor, int subminor, xmlSecCheckVersionMode
         if((minor > XMLSEC_VERSION_MINOR) || ((minor == XMLSEC_VERSION_MINOR) &&
                 (subminor > XMLSEC_VERSION_SUBMINOR))) {
             xmlSecOtherError5(XMLSEC_ERRORS_R_INVALID_VERSION, NULL,
-                    "mode=abi compatible;expected minor version=%d;real minor version=%d;expected subminor version=%d;real subminor version=%d",
+                    "mode=abi compatible;library minor version=%d;required minor version=%d;library subminor version=%d;required subminor version=%d",
                     XMLSEC_VERSION_MINOR, minor, XMLSEC_VERSION_SUBMINOR, subminor);
             return(0);
         }
         break;
+    default:
+        xmlSecUnsupportedEnumValueError("mode", mode, NULL);
+        return(0);
     }
 
     return(1);
 }
 
 /**
- * xmlSecStrlen:
- * @str:                the string.
+ * @brief Calculates the length of the string.
+ * @param str the string.
  *
- * Calcaulates the lenght of the string.
- *
- * Returns: the length of the string.
+ * @return the length of the string.
  */
 xmlSecSize
 xmlSecStrlen(const xmlChar* str) {
-    size_t len;
-    xmlSecSize res;
-
     if (str == NULL) {
         return(0);
     }
-    len = strlen((const char*)str);
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(len, res, return(0), NULL);
-    return(res);
+    return(strlen((const char*)str));
 }

@@ -1,19 +1,14 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:parser
- * @Short_description: XML parser functions and the XML parser transform implementation.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_core_parser
+ * @brief XML parser functions and the XML parser transform implementation.
  */
-
 #include "globals.h"
 
 #include <stdlib.h>
@@ -25,31 +20,35 @@
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/xmltree.h>
-#include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/parser.h>
 #include <xmlsec/errors.h>
 
 #include "cast_helpers.h"
 
-/**************************************************************************
+/* inputPush was renamed into xmlCtxtPushInput in libxml2 2.15.0 */
+#if (LIBXML_VERSION < 21500)
+#define xmlCtxtPushInput    inputPush
+#endif /* (LIBXML_VERSION < 21500) */
+
+/******************************************************************************
  *
  * Internal parser
  *
- *****************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecParserCtx                                 xmlSecParserCtx,
                                                                 *xmlSecParserCtxPtr;
 struct _xmlSecParserCtx {
     xmlParserCtxtPtr    parserCtx;
 };
 
-/**************************************************************************
+/******************************************************************************
  *
  * XML Parser transform
  *
  * xmlSecTransform + xmlSecParserCtx
  *
- ***************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(Parser, xmlSecParserCtx)
 #define xmlSecParserSize XMLSEC_TRANSFORM_SIZE(Parser)
 
@@ -79,12 +78,12 @@ static xmlSecTransformKlass xmlSecParserKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecParserPushBin,                /* xmlSecTransformPushBinMethod pushBin; */
+    xmlSecParserPushBin,                        /* xmlSecTransformPushBinMethod pushBin; */
     NULL,                                       /* xmlSecTransformPopBinMethod popBin; */
     NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    xmlSecParserPopXml,         /* xmlSecTransformPopXmlMethod popXml; */
+    xmlSecParserPopXml,                         /* xmlSecTransformPopXmlMethod popXml; */
     NULL,                                       /* xmlSecTransformExecuteMethod execute; */
 
     NULL,                                       /* void* reserved0; */
@@ -93,11 +92,8 @@ static xmlSecTransformKlass xmlSecParserKlass = {
 
 
 /**
- * xmlSecTransformXmlParserGetKlass:
- *
- * The XML parser transform.
- *
- * Returns: XML parser transform klass.
+ * @brief The XML parser transform.
+ * @return XML parser transform klass.
  */
 xmlSecTransformId
 xmlSecTransformXmlParserGetKlass(void) {
@@ -132,7 +128,7 @@ xmlSecParserFinalize(xmlSecTransformPtr transform) {
     if(ctx->parserCtx != NULL) {
         if(ctx->parserCtx->myDoc != NULL) {
             xmlFreeDoc(ctx->parserCtx->myDoc);
-        ctx->parserCtx->myDoc = NULL;
+            ctx->parserCtx->myDoc = NULL;
         }
         xmlFreeParserCtxt(ctx->parserCtx);
     }
@@ -164,9 +160,13 @@ xmlSecParserPushBin(xmlSecTransformPtr transform, const xmlSecByte* data,
 
         transform->status = xmlSecTransformStatusWorking;
     } else if(transform->status == xmlSecTransformStatusFinished) {
+        if((data != NULL) && (dataSize > 0)) {
+            xmlSecInvalidTransformStatusError2(transform, "data pushed after transform finished");
+            return(-1);
+        }
         return(0);
     } else if(transform->status != xmlSecTransformStatusWorking) {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     xmlSecAssert2(transform->status == xmlSecTransformStatusWorking, -1);
@@ -189,14 +189,26 @@ xmlSecParserPushBin(xmlSecTransformPtr transform, const xmlSecByte* data,
     if(final != 0) {
         ret = xmlParseChunk(ctx->parserCtx, NULL, 0, 1);
         if((ret != 0) || (ctx->parserCtx->myDoc == NULL)) {
-            xmlSecXmlParserError("xmlParseChunk", ctx->parserCtx,
-                xmlSecTransformGetName(transform));
+            xmlSecXmlParserError("xmlParseChunk", ctx->parserCtx, xmlSecTransformGetName(transform));
             return(-1);
         }
 
-        /* todo: check that document is well formed? */
-        transform->outNodes = xmlSecNodeSetCreate(ctx->parserCtx->myDoc,
-                                                  NULL, xmlSecNodeSetTree);
+        /* not all supported versions of libxml2 signal malformed documents through
+         * the xmlParseChunk() return value; check the wellFormed flag explicitly
+         * (same contract as xmlSecParseFile and xmlSecParseMemory) */
+        if(!(ctx->parserCtx->wellFormed)) {
+            xmlSecInternalError("document is not well formed", NULL);
+            return(-1);
+        }
+
+        /* defensive: the node set owns its document; release any set left over
+         * from a previous final push before replacing it */
+        if(transform->outNodes != NULL) {
+            xmlSecNodeSetDestroy(transform->outNodes);
+            transform->outNodes = NULL;
+        }
+
+        transform->outNodes = xmlSecNodeSetCreate(ctx->parserCtx->myDoc, NULL, xmlSecNodeSetTree);
         if(transform->outNodes == NULL) {
             xmlSecInternalError("xmlSecNodeSetCreate", xmlSecTransformGetName(transform));
             xmlFreeDoc(ctx->parserCtx->myDoc);
@@ -206,7 +218,7 @@ xmlSecParserPushBin(xmlSecTransformPtr transform, const xmlSecByte* data,
         xmlSecNodeSetDocDestroy(transform->outNodes); /* this node set "owns" the doc pointer */
         ctx->parserCtx->myDoc = NULL;
 
-        /* push result to the next transform (if exist) */
+        /* push result to the next transform (if it exists) */
         if(transform->next != NULL) {
             ret = xmlSecTransformPushXml(transform->next, transform->outNodes, transformCtx);
             if(ret < 0) {
@@ -222,8 +234,7 @@ xmlSecParserPushBin(xmlSecTransformPtr transform, const xmlSecByte* data,
 }
 
 static int
-xmlSecParserPopXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr* nodes,
-                               xmlSecTransformCtxPtr transformCtx) {
+xmlSecParserPopXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr* nodes, xmlSecTransformCtxPtr transformCtx) {
     xmlSecParserCtxPtr ctx;
     xmlParserInputBufferPtr buf;
     xmlParserInputPtr input;
@@ -247,33 +258,30 @@ xmlSecParserPopXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr* nodes,
         /* just do nothing */
         break;
     case xmlSecTransformStatusFinished:
-        (*nodes) = NULL;
-        return(0);
+        xmlSecInvalidTransformStatusError2(transform, "data popped after transform finished");
+        return(-1);
     default:
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     xmlSecAssert2(transform->status == xmlSecTransformStatusWorking, -1);
 
     /* prepare parser context */
     if(transform->prev == NULL) {
-        xmlSecInvalidTransfromError2(transform,
-                                     "prev transform=\"%s\"",
-                                     xmlSecErrorsSafeString(transform->prev));
+        /* report status for debugging */
+        xmlSecInvalidTransformError2(transform, "transform has no previous transform: status=%d", (int)transform->status);
         return(-1);
     }
 
     buf = xmlSecTransformCreateInputBuffer(transform->prev, transformCtx);
     if(buf == NULL) {
-        xmlSecInternalError("xmlSecTransformCreateInputBuffer",
-                            xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecTransformCreateInputBuffer", xmlSecTransformGetName(transform));
         return(-1);
     }
 
     ctxt = xmlNewParserCtxt();
     if (ctxt == NULL) {
-        xmlSecXmlError("xmlNewParserCtxt",
-                       xmlSecTransformGetName(transform));
+        xmlSecXmlError("xmlNewParserCtxt", xmlSecTransformGetName(transform));
         xmlFreeParserInputBuffer(buf);
         return(-1);
     }
@@ -281,17 +289,18 @@ xmlSecParserPopXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr* nodes,
 
     input = xmlNewIOInputStream(ctxt, buf, XML_CHAR_ENCODING_NONE);
     if(input == NULL) {
-        xmlSecXmlParserError("xmlNewParserCtxt", ctxt,
-                             xmlSecTransformGetName(transform));
+        xmlSecXmlParserError("xmlNewIOInputStream", ctxt, xmlSecTransformGetName(transform));
         xmlFreeParserCtxt(ctxt);
+#if (LIBXML_VERSION < 21300)
+        /* libxml2 >= 2.13 frees the buffer itself on failure */
         xmlFreeParserInputBuffer(buf);
+#endif /* (LIBXML_VERSION < 21300) */
         return(-1);
     }
 
-    ret = inputPush(ctxt, input);
+    ret = xmlCtxtPushInput(ctxt, input);
     if(ret < 0) {
-        xmlSecXmlParserError("inputPush", ctxt,
-                             xmlSecTransformGetName(transform));
+        xmlSecXmlParserError("xmlCtxtPushInput", ctxt, xmlSecTransformGetName(transform));
         xmlFreeInputStream(input);
         if(ctxt->myDoc != NULL) {
             xmlFreeDoc(ctxt->myDoc);
@@ -301,11 +310,10 @@ xmlSecParserPopXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr* nodes,
         return(-1);
     }
 
-    /* finaly do the parsing */
+    /* finally do the parsing */
     ret = xmlParseDocument(ctxt);
-    if(ret < 0) {
-        xmlSecXmlParserError("xmlParseDocument", ctxt,
-                             xmlSecTransformGetName(transform));
+    if((ret < 0) || (ctxt->myDoc == NULL)) {
+        xmlSecXmlParserError("xmlParseDocument", ctxt, xmlSecTransformGetName(transform));
         if(ctxt->myDoc != NULL) {
             xmlFreeDoc(ctxt->myDoc);
             ctxt->myDoc = NULL;
@@ -322,8 +330,7 @@ xmlSecParserPopXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr* nodes,
     /* return result to the caller */
     (*nodes) = xmlSecNodeSetCreate(doc, NULL, xmlSecNodeSetTree);
     if((*nodes) == NULL) {
-        xmlSecInternalError("xmlSecNodeSetCreate",
-                            xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecNodeSetCreate", xmlSecTransformGetName(transform));
         xmlFreeDoc(doc);
         return(-1);
     }
@@ -332,28 +339,17 @@ xmlSecParserPopXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr* nodes,
     return(0);
 }
 
-/**************************************************************************
+/******************************************************************************
  *
  * XML Parser functions
  *
- *************************************************************************/
-typedef struct _xmlSecExtMemoryParserCtx {
-    const xmlSecByte    *prefix;
-    xmlSecSize                  prefixSize;
-    const xmlSecByte    *buffer;
-    xmlSecSize                  bufferSize;
-    const xmlSecByte    *postfix;
-    xmlSecSize                  postfixSize;
-} xmlSecExtMemoryParserCtx, *xmlSecExtMemoryParserCtxPtr;
-
+  *****************************************************************************/
 /**
- * xmlSecParseFile:
- * @filename:           the filename.
- *
- * Loads XML Doc from file @filename. We need a special version because of
- * c14n issue. The code is copied from xmlSAXParseFileWithData() function.
- *
- * Returns: pointer to the loaded XML document or NULL if an error occurs.
+ * @brief Loads an XML document from a file.
+ * @details Loads an XML document from the file @p filename. The caller owns
+ * the returned document and must free it with xmlFreeDoc().
+ * @param filename the filename.
+ * @return pointer to the loaded XML document or NULL if an error occurs.
  */
 xmlDocPtr
 xmlSecParseFile(const char *filename) {
@@ -363,36 +359,30 @@ xmlSecParseFile(const char *filename) {
 
     xmlSecAssert2(filename != NULL, NULL);
 
-    xmlInitParser();
     ctxt = xmlCreateFileParserCtxt(filename);
     if (ctxt == NULL) {
-        xmlSecXmlError2("xmlCreateFileParserCtxt", NULL,
-                        "filename=%s", xmlSecErrorsSafeString(filename));
+        xmlSecXmlError2("xmlCreateFileParserCtxt", NULL, "filename=%s", xmlSecErrorsSafeString(filename));
         goto done;
     }
     xmlSecParsePrepareCtxt(ctxt);
 
-    /* todo: set directories from current doc? */
     if (ctxt->directory == NULL) {
         ctxt->directory = xmlParserGetDirectory(filename);
         if(ctxt->directory == NULL) {
-            xmlSecXmlError2("xmlParserGetDirectory", NULL,
-                "filename=%s", xmlSecErrorsSafeString(filename));
+            xmlSecXmlError2("xmlParserGetDirectory", NULL, "filename=%s", xmlSecErrorsSafeString(filename));
             goto done;
         }
     }
 
     ret = xmlParseDocument(ctxt);
     if(ret < 0) {
-        xmlSecXmlParserError2("xmlParseDocument", ctxt, NULL,
-            "filename=%s",
-            xmlSecErrorsSafeString(filename));
+        xmlSecXmlParserError2("xmlParseDocument", ctxt, NULL, "filename=%s", xmlSecErrorsSafeString(filename));
         goto done;
     }
 
     if(!ctxt->wellFormed) {
-       xmlSecInternalError("document is not well formed", NULL);
-       goto done;
+        xmlSecInternalError("document is not well formed", NULL);
+        goto done;
     }
 
     /* success */
@@ -413,17 +403,16 @@ done:
 }
 
 /**
- * xmlSecParseMemoryExt:
- * @prefix:             the first part of the input.
- * @prefixSize:         the size of the first part of the input.
- * @buffer:             the second part of the input.
- * @bufferSize:         the size of the second part of the input.
- * @postfix:            the third part of the input.
- * @postfixSize:        the size of the third part of the input.
- *
- * Loads XML Doc from 3 chunks of memory: @prefix, @buffer and @postfix.
- *
- * Returns: pointer to the loaded XML document or NULL if an error occurs.
+ * @brief Loads an XML document from 3 memory chunks.
+ * @details Loads an XML document from 3 chunks of memory: @p prefix, @p buffer and @p postfix.
+ * The caller owns the returned document and must free it with xmlFreeDoc().
+ * @param prefix the first part of the input.
+ * @param prefixSize the size of the first part of the input.
+ * @param buffer the second part of the input.
+ * @param bufferSize the size of the second part of the input.
+ * @param postfix the third part of the input.
+ * @param postfixSize the size of the third part of the input.
+ * @return pointer to the loaded XML document or NULL if an error occurs.
  */
 xmlDocPtr
 xmlSecParseMemoryExt(const xmlSecByte *prefix, xmlSecSize prefixSize,
@@ -448,8 +437,7 @@ xmlSecParseMemoryExt(const xmlSecByte *prefix, xmlSecSize prefixSize,
         XMLSEC_SAFE_CAST_SIZE_TO_INT(prefixSize, prefixLen, goto done, NULL);
         ret = xmlParseChunk(ctxt, (const char*)prefix, prefixLen, 0);
         if(ret != 0) {
-            xmlSecXmlParserError2("xmlParseChunk", ctxt, NULL,
-                "chunkSize=%d", prefixLen);
+            xmlSecXmlParserError2("xmlParseChunk", ctxt, NULL, "chunkSize=%d", prefixLen);
             goto done;
         }
     }
@@ -461,8 +449,7 @@ xmlSecParseMemoryExt(const xmlSecByte *prefix, xmlSecSize prefixSize,
         XMLSEC_SAFE_CAST_SIZE_TO_INT(bufferSize, bufferLen, goto done, NULL);
         ret = xmlParseChunk(ctxt, (const char*)buffer, bufferLen, 0);
         if(ret != 0) {
-            xmlSecXmlParserError2("xmlParseChunk", ctxt, NULL,
-                "chunkSize=%d", bufferLen);
+            xmlSecXmlParserError2("xmlParseChunk", ctxt, NULL, "chunkSize=%d", bufferLen);
             goto done;
         }
     }
@@ -474,8 +461,7 @@ xmlSecParseMemoryExt(const xmlSecByte *prefix, xmlSecSize prefixSize,
         XMLSEC_SAFE_CAST_SIZE_TO_INT(postfixSize, postfixLen, goto done, NULL);
         ret = xmlParseChunk(ctxt, (const char*)postfix, postfixLen, 0);
         if(ret != 0) {
-            xmlSecXmlParserError2("xmlParseChunk", ctxt, NULL,
-                "chunkSize=%d", postfixLen);
+            xmlSecXmlParserError2("xmlParseChunk", ctxt, NULL, "chunkSize=%d", postfixLen);
             goto done;
         }
     }
@@ -486,6 +472,15 @@ xmlSecParseMemoryExt(const xmlSecByte *prefix, xmlSecSize prefixSize,
         xmlSecXmlParserError("xmlParseChunk", ctxt, NULL);
         goto done;
     }
+
+    /* not all supported versions of libxml2 signal malformed documents through
+     * the xmlParseChunk() return value; check the wellFormed flag explicitly
+     * (same contract as xmlSecParseFile and xmlSecParseMemory) */
+    if(!(ctxt->wellFormed)) {
+        xmlSecInternalError("document is not well formed", NULL);
+        goto done;
+    }
+
     doc = ctxt->myDoc;
     ctxt->myDoc = NULL;
 
@@ -502,15 +497,13 @@ done:
 
 
 /**
- * xmlSecParseMemory:
- * @buffer:             the input buffer.
- * @size:               the input buffer size.
- * @recovery:           the flag.
- *
- * Loads XML Doc from memory. We need a special version because of
- * c14n issue. The code is copied from xmlSAXParseMemory() function.
- *
- * Returns: pointer to the loaded XML document or NULL if an error occurs.
+ * @brief Loads an XML document from memory.
+ * @details Loads an XML document from the memory @p buffer. The caller owns
+ * the returned document and must free it with xmlFreeDoc().
+ * @param buffer the input buffer.
+ * @param size the input buffer size.
+ * @param recovery the recovery flag.
+ * @return pointer to the loaded XML document or NULL if an error occurs.
  */
 xmlDocPtr
 xmlSecParseMemory(const xmlSecByte *buffer, xmlSecSize size, int recovery) {
@@ -529,8 +522,25 @@ xmlSecParseMemory(const xmlSecByte *buffer, xmlSecSize size, int recovery) {
     }
     xmlSecParsePrepareCtxt(ctxt);
 
+    /* enable recovery mode */
+    if(recovery != 0) {
+#if LIBXML_VERSION < 21300
+        ctxt->recovery = 1;
+#else  /* LIBXML_VERSION < 21300 */
+        xmlCtxtSetOptions(ctxt, xmlSecParserGetDefaultOptions() | XML_PARSE_RECOVER);
+#endif /* LIBXML_VERSION < 21300 */
+    }
+
     ret = xmlParseDocument(ctxt);
     if(ret < 0) {
+        /* in recovery mode xmlParseDocument() returns -1 even when a (partial)
+         * document was recovered; accept the recovered document if present */
+        if((recovery != 0) && (ctxt->myDoc != NULL)) {
+            res = ctxt->myDoc;
+            ctxt->myDoc = NULL;
+            xmlFreeParserCtxt(ctxt);
+            return(res);
+        }
         xmlSecXmlParserError("xmlParseDocument", ctxt, NULL);
         if(ctxt->myDoc != NULL) {
             xmlFreeDoc(ctxt->myDoc);
@@ -558,35 +568,71 @@ xmlSecParseMemory(const xmlSecByte *buffer, xmlSecSize size, int recovery) {
 }
 
 /**
- * xmlSecParsePrepareCtxt:
- * @ctxt:               the parser context
- *
- * Prepares parser context for parsing XML for XMLSec.
+ * @brief Prepares parser context for XML parsing.
+ * @details Prepares parser context for parsing XML for XMLSec.
+ * @param ctxt the parser context
  */
 void
 xmlSecParsePrepareCtxt(xmlParserCtxtPtr ctxt) {
     xmlSecAssert(ctxt != NULL);
 
+#if LIBXML_VERSION < 21300
     /* required for c14n! */
     ctxt->loadsubset = XML_DETECT_IDS | XML_COMPLETE_ATTRS;
     ctxt->replaceEntities = 1;
-
     xmlCtxtUseOptions(ctxt, xmlSecParserGetDefaultOptions());
+#else  /* LIBXML_VERSION < 21300 */
+    xmlCtxtSetOptions(ctxt, xmlSecParserGetDefaultOptions());
+#endif /* LIBXML_VERSION < 21300 */
+
 }
 
-/*
- * XML_PARSE_NONET  to support c14n
- * XML_PARSE_NODICT to avoid problems with moving nodes around
- * XML_PARSE_HUGE   to enable parsing of XML documents with large text nodes
- */
-static int g_xmlsec_parser_default_options = XML_PARSE_NONET | XML_PARSE_NODICT | XML_PARSE_HUGE;
 
+/*
+ * To block network access and loading of external entities:
+ * - XML_PARSE_NO_XXE: disable loading of external content (available >= 2.13.0),
+ *   it disables XML_PARSE_DTDLOAD | XML_PARSE_DTDATTR but we keep those in defaults
+ *   to make it work if XML_PARSE_NO_XXE is disabled (e.g. with --xxe option)
+ * - XML_PARSE_NONET: forbid network access
+ *
+ * To support c14n:
+ * - XML_PARSE_NOENT: substitute entities
+ * - XML_PARSE_DTDLOAD: load the external subset (disabled with XML_PARSE_NO_XXE)
+ * - XML_PARSE_DTDATTR: default DTD attributes (disabled with XML_PARSE_NO_XXE)
+ *
+ * Misc:
+ * XML_PARSE_NODICT: do not reuse the context dictionary (to avoid problems with moving nodes around)
+ * XML_PARSE_HUGE: relax any hardcoded limit from the parser (to enable parsing of XML documents with large text nodes)
+ *
+ * Note: for libxml2 < 2.13 (which lacks XML_PARSE_NO_XXE), XXE is mitigated by
+ * the custom external entity loader installed by xmlSecInit() (see xmlsec.c,
+ * xmlSecNoXxeExternalEntityLoader), not by XML_PARSE_NONET alone. libxml2
+ * routes every external entity/DTD load through the process-wide loader set by
+ * xmlSetExternalEntityLoader() (xmlLoadExternalEntity() in xmlIO.c), and that
+ * loader only allows the initial document load: it happens before any input
+ * is pushed on the parser context (ctxt->input == NULL), while external
+ * entities and DTD subsets are loaded while the document input is already on
+ * the stack (ctxt->input != NULL) and are denied. Checking ctxt->input
+ * instead of ctxt->input_id also makes the loader work with reused parser
+ * contexts: xmlCtxtReset() does not reset input_id, so on a second parse of
+ * a reused context (e.g. a second xmlCtxtReadFile()) input_id would be > 1
+ * and the initial document load would be incorrectly denied. As a result
+ * file://, https:// and any other external entities/DTDs cannot be loaded.
+ * XML_PARSE_NONET is kept as a secondary defense; note that in
+ * libxml2 2.12.x it only blocks http:// and ftp:// (via
+ * xmlNoNetExternalEntityLoader in xmlIO.c), so by itself it would not stop
+ * file:// or https:// external entity loads.
+ */
+#if LIBXML_VERSION < 21300
+static int g_xmlsec_parser_default_options = XML_PARSE_NONET | XML_PARSE_NOENT | XML_PARSE_DTDLOAD | XML_PARSE_DTDATTR | XML_PARSE_NODICT | XML_PARSE_HUGE;
+#else  /* LIBXML_VERSION < 21300 */
+static int g_xmlsec_parser_default_options = XML_PARSE_NO_XXE | XML_PARSE_NONET | XML_PARSE_NOENT | XML_PARSE_DTDLOAD | XML_PARSE_DTDATTR | XML_PARSE_NODICT | XML_PARSE_HUGE;
+#endif /* LIBXML_VERSION < 21300 */
 /**
- * xmlSecParserGetDefaultOptions:
- *
- * Gets default LibXML2 parser options.
- *
- * Returns: the current default LibXML2 parser options.
+ * @brief Gets default LibXML2 parser options.
+ * @note Not thread-safe: the value is a process-wide global, set it before
+ * concurrent use of the XML parsing APIs (see xmlSecParserSetDefaultOptions).
+ * @return the current default LibXML2 parser options.
  */
 int
 xmlSecParserGetDefaultOptions(void) {
@@ -594,10 +640,12 @@ xmlSecParserGetDefaultOptions(void) {
 }
 
 /**
- * xmlSecParserSetDefaultOptions:
- * @options:            the new parser options.
- *
- * Sets default LibXML2 parser options.
+ * @brief Sets default LibXML2 parser options.
+ * @note Not thread-safe: the value is a process-wide global. Call this
+ * function before any concurrent use of the XML parsing APIs
+ * (e.g. during application initialization) and do not change it while other
+ * threads may be parsing.
+ * @param options the new parser options.
  */
 void xmlSecParserSetDefaultOptions(int options) {
     g_xmlsec_parser_default_options = options;

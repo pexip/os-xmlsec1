@@ -1,91 +1,112 @@
 #!/bin/sh
+set -e
 #
 # Usage: build_release.sh <version> [<release-candidate-tag>]
 #
+# Note: the temporary build area under /tmp ($build_root, created at the
+# start of the run) is intentionally left in place when the script finishes,
+# so that the cloned source and the built artifacts can be inspected;
+# remove it manually when it is no longer needed, e.g. with
+# 'rm -rf /tmp/xmlsec-build-area-<date-time>'.
+#
 
 
-# config
+# Configuration.
 version=$1
 rc=$2
 cur_pwd=`pwd`
 today=`date +%F-%H-%M-%S`
-
-git_uri=git@github.com:lsh123/xmlsec.git
-rpm_root=/usr/src/redhat
-build_root="/tmp/xmlsec-build-area-$today"
-tar_file="xmlsec1-$version.tar.gz"
-sig_file="xmlsec1-$version.sig"
-rc_tar_file="xmlsec1-$version-$rc.tar.gz"
-rc_sig_file="xmlsec1-$version-$rc.sig"
-git_1_2_x_branch="xmlsec-1_2_x"
-git_release_branch=`echo "xmlsec-$version" | sed 's/\./_/g'`
-git_version_tag=`echo $version | sed 's/\./_/g'`
 
 if [ x"$version" = x ]; then
     echo "Usage: $0 <version> [<release-candidate-tag>]"
     exit 1
 fi
 
+if [ x"$rc" = x ]; then
+    full_version="$version"
+    website_symlink_path="current"
+else
+    full_version="$version-$rc"
+    website_symlink_path="rc"
+fi
+
+git_uri=git@github.com:lsh123/xmlsec.git
+build_root="/tmp/xmlsec-build-area-$today"
+build_tar_file="xmlsec1-${version}.tar.gz"
+tar_file="xmlsec1-${full_version}.tar.gz"
+sig_file="xmlsec1-${full_version}.sig"
+git_version_tag=`echo "${full_version}" | sed 's/\./_/g'`
+
 echo "============== Creating build area $build_root for building xmlsec1-$version"
 rm -rf "$build_root"
 mkdir -p "$build_root"
 cd "$build_root"
 
-echo "============== Checking out the module '$git_url'"
-git clone $git_uri
+echo "============== Checking out the module '$git_uri'"
+git clone "$git_uri"
 cd xmlsec
-if [ x"$rc" != x ]; then
-    echo "============== Switching to release branch '$git_release_branch' for RC build '$rc'"
-    git checkout $git_release_branch
-else
-    echo "============== Switching to 1.2.x branch '$git_1_2_x_branch'"
-    git checkout $git_1_2_x_branch
-fi
-find . -name ".git" | xargs rm -r
+# Remember the commit the tarball will be built from, so we can later verify
+# that the local repository (where the release tags are created) matches it.
+clone_commit=$(git rev-parse HEAD)
+find . -name .git -exec rm -rf {} +
 
-echo "============== Building xmlsec1-$version"
-./autogen.sh --prefix=/usr --sysconfdir=/etc
+ac_version=`awk -F'[][]' '/^AC_INIT/ {print $4; exit}' configure.ac`
+if [ "x$ac_version" != "x$version" ]; then
+    echo "ERROR: requested version '$version' does not match the configure.ac version '$ac_version'"
+    exit 1
+fi
+
+echo "============== Building xmlsec1-${full_version}"
+autoreconf -i -f
+mkdir build.dir
+cd build.dir
+../configure --prefix=/usr --sysconfdir=/etc
 make tar-release
-# can't build rpm on ubuntu
-# make rpm-release
 
 echo "============== Moving tar file"
-if [ x"$rc" = x ]; then
-     mv "$tar_file" "$cur_pwd/"
-else
-     mv "$tar_file" "$cur_pwd/$rc_tar_file"
-fi
+mv "${build_tar_file}" "${cur_pwd}/${tar_file}"
 cd "$cur_pwd"
 
 echo "============== Signing tar file"
-if [ x"$rc" = x ]; then
-    gpg --output "$sig_file" --detach-sig "$tar_file"
-else
-    gpg --output "$rc_sig_file" --detach-sig "$rc_tar_file"
+gpg --output "${sig_file}" --detach-sig "${tar_file}"
+# verify the signature to make sure the signing succeeded; the script
+# aborts on failure due to 'set -e'
+gpg --batch --yes --verify "${sig_file}" "${tar_file}"
+
+echo "============== Creating local tags for release ${full_version}"
+# Verify the local repository (where the tags are created) is at the same
+# commit as the clone that was actually built; otherwise the tag would point
+# to a different source than the packaged tarball.
+local_commit=$(git rev-parse HEAD)
+if [ "$clone_commit" != "$local_commit" ]; then
+    echo "ERROR: local repository commit ($local_commit) does not match the built clone ($clone_commit); refusing to tag"
+    exit 1
 fi
+git tag -a "${full_version}" -f -m "XMLSec release ${full_version}"
+git tag -a "xmlsec_${git_version_tag}" -f -m "XMLSec release ${full_version}"
+echo "RUN MANUALLY: git push --follow-tags"
 
-if [ x"$rc" = x ]; then
-     echo "============== Tagging the release $version in the github"
-     echo "RUN MANUALLY: git tag -a "xmlsec-$git_version_tag" -m 'XMLSec release $version'"
-     echo "RUN MANUALLY: git push --follow-tags"
-fi
+echo "======== Publish the release docs to the github wiki:"
+echo "RUN MANUALLY: ./scripts/gen-github-wiki.py ../xmlsec.wiki/"
+echo "RUN MANUALLY: cd ../xmlsec.wiki/ && git add . && git commit -m 'Update wiki for release ${full_version}' && git push"
 
-echo "======== Publish release to website:"
-if [ x"$rc" = x ]; then
-    echo "RUN MANUALLY: scp $tar_file $sig_file smtp.aleksey.com:"
-    echo "ssh to smtp.aleksey.com, run the ./bin/push-xmlsec-docs.sh $version"
-    echo "then switch symlink for /home/apps/www/aleksey.com/xmlsec/current"
-else
-    echo "RUN MANUALLY: scp $rc_tar_file $rc_sig_file smtp.aleksey.com:"
-    echo "ssh to smtp.aleksey.com, run the ./bin/push-xmlsec-docs.sh $version-$rc"
-    echo "then switch symlink for /home/apps/www/aleksey.com/xmlsec/rc/"
-fi
+echo "======== Publish the release to the website:"
+echo "RUN MANUALLY: scp ${tar_file} ${sig_file} smtp.aleksey.com:"
+echo "RUN MANUALLY: ssh smtp.aleksey.com"
+echo "RUN MANUALLY (smtp): ./bin/push-xmlsec-docs.sh ${full_version}"
+echo "RUN MANUALLY (smtp): cd /home/apps/www/aleksey.com/xmlsec/ && sudo ln -sfn xmlsec1-${full_version} ${website_symlink_path}"
 
-echo "========= Publish release to github:"
-echo "Download release from website, go to github releases, use newly created tag and "
-echo "tarball to publish release; after that create announcement about the release in the "
-echo "github dicussions"
+echo "Verify that the website is working correctly."
+echo "Check the Windows build script, build the Windows version, and upload it to smtp.aleksey.com:"
+echo "RUN MANUALLY (Windows): scp d:\home\aleksey\distro.release\xmlsec1-${full_version}-win64.zip smtp.aleksey.com:"
+echo "RUN MANUALLY (smtp): sudo cp ~/xmlsec1-${full_version}-win64.zip /home/apps/www/aleksey.com/xmlsec/download/win64/"
+echo "RUN MANUALLY (smtp): cd /home/apps/www/aleksey.com/xmlsec/download/"
+echo "Move old versions to the 'older-releases' folder"
 
+echo "========= Publish the release to GitHub:"
+echo "Download the release from the website, open GitHub Releases, and use the newly created tag and "
+echo "tarball to publish the release; after that create an announcement about the release in "
+echo "GitHub discussions."
 
 echo "============== Cleanup"
 #rm -rf "$build_root"

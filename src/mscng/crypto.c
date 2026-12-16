@@ -1,27 +1,18 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
 /**
- * SECTION:crypto
- * @Short_description: Crypto transforms implementation for Microsoft Cryptography API: Next Generation (CNG).
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_mscng_crypto
+ * @brief Crypto transforms implementation for Microsoft Cryptography API: Next Generation (CNG).
  */
-
 #include "globals.h"
 
 #include <string.h>
-
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
@@ -36,15 +27,68 @@
 #include <xmlsec/mscng/x509.h>
 
 #include "../cast_helpers.h"
+#include "private.h"
 
 static xmlSecCryptoDLFunctionsPtr gXmlSecMSCngFunctions = NULL;
 
+/* Close the algorithm provider handle opened by the support probe. The probe
+ * outcome is already decided when this is called, so a close failure is logged
+ * and ignored; at most one handle per probe can leak during the one-time
+ * initialization, which is an accepted cost for a startup probe. */
+static void
+xmlSecMSCngCloseProbeAlgorithmProvider(BCRYPT_ALG_HANDLE hAlg) {
+    NTSTATUS status = BCryptCloseAlgorithmProvider(hAlg, 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptCloseAlgorithmProvider", NULL, status);
+    }
+}
+
+/* Probe at runtime whether BCrypt supports a given algorithm. */
+static int
+xmlSecMSCngIsAlgorithmSupported(LPCWSTR pszAlgId, DWORD dwMinLength, LPCWSTR curveName) {
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    NTSTATUS status;
+
+    /* check if the algorithm is supported */
+    status = BCryptOpenAlgorithmProvider(&hAlg, pszAlgId, NULL, 0);
+    if(status != STATUS_SUCCESS) {
+        return(0);
+    }
+
+    /* check supported lengths if needed */
+    if(dwMinLength > 0) {
+        BCRYPT_KEY_LENGTHS_STRUCT keyLengths;
+        DWORD cbResult = 0;
+
+        status = BCryptGetProperty(hAlg, BCRYPT_KEY_LENGTHS, (PBYTE)&keyLengths, sizeof(keyLengths), &cbResult, 0);
+        if(status != STATUS_SUCCESS) {
+            xmlSecMSCngCloseProbeAlgorithmProvider(hAlg);
+            return(0);
+        }
+        if(keyLengths.dwMaxLength < dwMinLength) {
+            xmlSecMSCngCloseProbeAlgorithmProvider(hAlg);
+            return(0);
+        }
+    }
+
+    /* check curve name if needed */
+    if(curveName != NULL) {
+        DWORD cbCurveName = (DWORD)((wcslen(curveName) + 1) * sizeof(WCHAR));
+        status = BCryptSetProperty(hAlg, BCRYPT_ECC_CURVE_NAME, (PUCHAR)curveName, cbCurveName, 0);
+        if(status != STATUS_SUCCESS) {
+            xmlSecMSCngCloseProbeAlgorithmProvider(hAlg);
+            return(0);
+        }
+    }
+
+    /* done */
+    xmlSecMSCngCloseProbeAlgorithmProvider(hAlg);
+    return(1);
+}
+
 /**
- * xmlSecCryptoGetFunctions_mscng:
- *
- * Gets the pointer to xmlsec-mscng functions table.
- *
- * Returns: the xmlsec-mscng functions table or NULL if an error occurs.
+ * @brief Gets the pointer to xmlsec-mscng functions table.
+ * @return the xmlsec-mscng functions table.
  */
 xmlSecCryptoDLFunctionsPtr
 xmlSecCryptoGetFunctions_mscng(void) {
@@ -54,26 +98,83 @@ xmlSecCryptoGetFunctions_mscng(void) {
         return(gXmlSecMSCngFunctions);
     }
 
+    /* DSA-SHA256 requires Windows 8 / Windows Server 2012+. Per FIPS 186-4 a 256-bit
+     * (SHA-256) DSA hash is only valid with 2048- or 3072-bit keys (1024-bit DSA pairs
+     * with SHA-1 only), so DSA-SHA256 is usable only when the CNG DSA provider supports
+     * 2048-bit keys; the probe detects that via the provider's maximum key length
+     * (>= 2048). The CNG DSA provider exists only on Windows 8+ (BCryptOpenAlgorithmProvider
+     * fails on older systems) and supports up to 3072 bits there, so the probe passes
+     * exactly when DSA-SHA256 works. Observed on Windows 11 (build 26200): the maximum
+     * key length is 3072, a 2048-bit key signs a SHA-256 hash, and a 1024-bit key rejects
+     * a SHA-256 hash with STATUS_INVALID_PARAMETER; this is a point-in-time observation on
+     * one OS build, not a guarantee for future releases. The runtime probe above is
+     * authoritative: if a future OS build changes the provider's capabilities, the probe
+     * result follows it. (xmlsec does not support Windows 7, so no Win7-specific handling
+     * is required.) */
+#if !defined(XMLSEC_NO_DSA) && !defined(XMLSEC_NO_SHA256)
+    int isDsaSha256Supported = xmlSecMSCngIsAlgorithmSupported(BCRYPT_DSA_ALGORITHM, 2048, NULL);
+#endif /* !defined(XMLSEC_NO_DSA) && !defined(XMLSEC_NO_SHA256) */
+
+    /* ConcatKDF (SP800-56A) requires Windows 8 / Windows Server 2012+. */
+#ifndef XMLSEC_NO_CONCATKDF
+    int isConcatKdfSupported = xmlSecMSCngIsAlgorithmSupported(BCRYPT_SP80056A_CONCAT_ALGORITHM, 0, NULL);
+#endif /* XMLSEC_NO_CONCATKDF */
+
+    /* PBKDF2 requires Windows 8 / Windows Server 2012+. */
+#ifndef XMLSEC_NO_PBKDF2
+    int isPbkdf2Supported = xmlSecMSCngIsAlgorithmSupported(BCRYPT_PBKDF2_ALGORITHM, 0, NULL);
+#endif /* XMLSEC_NO_PBKDF2 */
+
+    /* HKDF requires Windows 10 1709+ (Redstone 3). */
+#ifndef XMLSEC_NO_HKDF
+    int isHkdfSupported = xmlSecMSCngIsAlgorithmSupported(BCRYPT_HKDF_ALGORITHM, 0, NULL);
+#endif /* XMLSEC_NO_HKDF */
+
+    /* SHA3 support requires Windows 11 24H2+ or Windows Server 2025. */
+#ifndef XMLSEC_NO_SHA3
+    int isSha3Supported = xmlSecMSCngIsAlgorithmSupported(BCRYPT_SHA3_256_ALGORITHM, 0, NULL);
+#endif /* XMLSEC_NO_SHA3 */
+
+    /* DH key agreement is available on Windows Vista+. */
+#ifndef XMLSEC_NO_DH
+    int isDhSupported = xmlSecMSCngIsAlgorithmSupported(BCRYPT_DH_ALGORITHM, 0, NULL);
+#endif /* XMLSEC_NO_DH */
+
+    /* X25519 (Curve25519 ECDH) requires Windows 10 1709+ (Fall Creators Update). */
+#ifndef XMLSEC_NO_XDH
+    int isX25519Supported = xmlSecMSCngIsAlgorithmSupported(BCRYPT_ECDH_ALGORITHM, 0, BCRYPT_ECC_CURVE_25519);
+#endif /* XMLSEC_NO_XDH */
+
+    /* Publish the (zeroed) table before populating it. This matches the pattern used by
+     * every other backend: the table is filled during one-time initialization, and xmlsec
+     * initialization is not re-entrant, so a concurrent first-time caller cannot observe
+     * a partially populated table in practice. */
     memset(&functions, 0, sizeof(functions));
     gXmlSecMSCngFunctions = &functions;
 
-    /********************************************************************
+    /******************************************************************************
      *
      * Crypto Init/shutdown
      *
-     ********************************************************************/
+      *****************************************************************************/
     gXmlSecMSCngFunctions->cryptoInit                   = xmlSecMSCngInit;
     gXmlSecMSCngFunctions->cryptoShutdown               = xmlSecMSCngShutdown;
     gXmlSecMSCngFunctions->cryptoKeysMngrInit           = xmlSecMSCngKeysMngrInit;
 
-    /********************************************************************
+    /******************************************************************************
      *
      * Key data ids
      *
-     ********************************************************************/
+      *****************************************************************************/
 #ifndef XMLSEC_NO_AES
     gXmlSecMSCngFunctions->keyDataAesGetKlass           = xmlSecMSCngKeyDataAesGetKlass;
 #endif /* XMLSEC_NO_AES */
+
+#ifndef XMLSEC_NO_CONCATKDF
+    if(isConcatKdfSupported != 0) {
+        gXmlSecMSCngFunctions->keyDataConcatKdfGetKlass = xmlSecMSCngKeyDataConcatKdfGetKlass;
+    }
+#endif /* XMLSEC_NO_CONCATKDF */
 
 #ifndef XMLSEC_NO_DES
     gXmlSecMSCngFunctions->keyDataDesGetKlass           = xmlSecMSCngKeyDataDesGetKlass;
@@ -83,44 +184,65 @@ xmlSecCryptoGetFunctions_mscng(void) {
     gXmlSecMSCngFunctions->keyDataDsaGetKlass           = xmlSecMSCngKeyDataDsaGetKlass;
 #endif /* XMLSEC_NO_DSA */
 
-#ifndef XMLSEC_NO_ECDSA
-    gXmlSecMSCngFunctions->keyDataEcdsaGetKlass         = xmlSecMSCngKeyDataEcdsaGetKlass;
-#endif /* XMLSEC_NO_ECDSA */
+#ifndef XMLSEC_NO_EC
+    gXmlSecMSCngFunctions->keyDataEcGetKlass            = xmlSecMSCngKeyDataEcGetKlass;
+#endif /* XMLSEC_NO_EC */
 
-#ifdef XMLSEC_MSCNG_TODO
-    gXmlSecMSCngFunctions->keyDataGost2001GetKlass      = xmlSecMSCngKeyDataGost2001GetKlass;
-    gXmlSecMSCngFunctions->keyDataGostR3410_2012GetKlass = xmlSecMSCngKeyDataGostR3410_2012GetKlass;
-#endif /* XMLSEC_NO_GOST */
+#ifndef XMLSEC_NO_DH
+    if(isDhSupported != 0) {
+        gXmlSecMSCngFunctions->keyDataDhGetKlass        = xmlSecMSCngKeyDataDhGetKlass;
+    }
+#endif /* XMLSEC_NO_DH */
+
+#ifndef XMLSEC_NO_XDH
+    if(isX25519Supported != 0) {
+        gXmlSecMSCngFunctions->keyDataXdhGetKlass       = xmlSecMSCngKeyDataXdhGetKlass;
+    }
+#endif /* XMLSEC_NO_XDH */
 
 #ifndef XMLSEC_NO_HMAC
     gXmlSecMSCngFunctions->keyDataHmacGetKlass          = xmlSecMSCngKeyDataHmacGetKlass;
 #endif /* XMLSEC_NO_HMAC */
+
+#ifndef XMLSEC_NO_PBKDF2
+    if(isPbkdf2Supported != 0) {
+        gXmlSecMSCngFunctions->keyDataPbkdf2GetKlass    = xmlSecMSCngKeyDataPbkdf2GetKlass;
+    }
+#endif /* XMLSEC_NO_PBKDF2 */
+
+#ifndef XMLSEC_NO_HKDF
+    if(isHkdfSupported != 0) {
+        gXmlSecMSCngFunctions->keyDataHkdfGetKlass      = xmlSecMSCngKeyDataHkdfGetKlass;
+    }
+#endif /* XMLSEC_NO_HKDF */
 
 #ifndef XMLSEC_NO_RSA
     gXmlSecMSCngFunctions->keyDataRsaGetKlass           = xmlSecMSCngKeyDataRsaGetKlass;
 #endif /* XMLSEC_NO_RSA */
 
 #ifndef XMLSEC_NO_X509
-    gXmlSecMSCngFunctions->keyDataX509GetKlass                  = xmlSecMSCngKeyDataX509GetKlass;
-    gXmlSecMSCngFunctions->keyDataRawX509CertGetKlass           = xmlSecMSCngKeyDataRawX509CertGetKlass;
+    gXmlSecMSCngFunctions->keyDataX509GetKlass          = xmlSecMSCngKeyDataX509GetKlass;
+    gXmlSecMSCngFunctions->keyDataRawX509CertGetKlass   = xmlSecMSCngKeyDataRawX509CertGetKlass;
 #endif /* XMLSEC_NO_X509 */
 
-    /********************************************************************
+    gXmlSecMSCngFunctions->keyDataDEREncodedKeyValueGetKlass = xmlSecMSCngKeyDataDEREncodedKeyValueGetKlass;
+
+    /******************************************************************************
      *
      * Key data store ids
      *
-     ********************************************************************/
+      *****************************************************************************/
 #ifndef XMLSEC_NO_X509
-    gXmlSecMSCngFunctions->x509StoreGetKlass                    = xmlSecMSCngX509StoreGetKlass;
+    gXmlSecMSCngFunctions->x509StoreGetKlass            = xmlSecMSCngX509StoreGetKlass;
 #endif /* XMLSEC_NO_X509 */
 
-    /********************************************************************
+    /******************************************************************************
      *
      * Crypto transforms ids
      *
-     ********************************************************************/
+      *****************************************************************************/
 
-    /******************************* AES ********************************/
+    /* AES */
 #ifndef XMLSEC_NO_AES
     gXmlSecMSCngFunctions->transformAes128CbcGetKlass           = xmlSecMSCngTransformAes128CbcGetKlass;
     gXmlSecMSCngFunctions->transformAes192CbcGetKlass           = xmlSecMSCngTransformAes192CbcGetKlass;
@@ -133,35 +255,40 @@ xmlSecCryptoGetFunctions_mscng(void) {
     gXmlSecMSCngFunctions->transformKWAes256GetKlass            = xmlSecMSCngTransformKWAes256GetKlass;
 #endif /* XMLSEC_NO_AES */
 
-    /******************************* DES ********************************/
+    /* ConcatKDF */
+#ifndef XMLSEC_NO_CONCATKDF
+    if(isConcatKdfSupported != 0) {
+        gXmlSecMSCngFunctions->transformConcatKdfGetKlass       = xmlSecMSCngTransformConcatKdfGetKlass;
+    }
+#endif /* XMLSEC_NO_CONCATKDF */
+
+    /* DES */
 #ifndef XMLSEC_NO_DES
     gXmlSecMSCngFunctions->transformDes3CbcGetKlass             = xmlSecMSCngTransformDes3CbcGetKlass;
     gXmlSecMSCngFunctions->transformKWDes3GetKlass              = xmlSecMSCngTransformKWDes3GetKlass;
 #endif /* XMLSEC_NO_DES */
 
-    /******************************* DSA ********************************/
+    /* DSA */
 #ifndef XMLSEC_NO_DSA
 
 #ifndef XMLSEC_NO_SHA1
     gXmlSecMSCngFunctions->transformDsaSha1GetKlass             = xmlSecMSCngTransformDsaSha1GetKlass;
 #endif /* XMLSEC_NO_SHA1 */
 
-#ifdef XMLSEC_MSCNG_TODO
-    gXmlSecMSCngFunctions->transformDsaSha256GetKlass           = xmlSecMSCngTransformDsaSha256GetKlass;
+#ifndef XMLSEC_NO_SHA256
+    if(isDsaSha256Supported != 0) {
+        gXmlSecMSCngFunctions->transformDsaSha256GetKlass       = xmlSecMSCngTransformDsaSha256GetKlass;
+    }
 #endif /* XMLSEC_NO_SHA256 */
 
 #endif /* XMLSEC_NO_DSA */
 
-    /******************************* ECDSA ********************************/
-#ifndef XMLSEC_NO_ECDSA
+    /* ECDSA */
+#ifndef XMLSEC_NO_EC
 
 #ifndef XMLSEC_NO_SHA1
     gXmlSecMSCngFunctions->transformEcdsaSha1GetKlass           = xmlSecMSCngTransformEcdsaSha1GetKlass;
 #endif /* XMLSEC_NO_SHA1 */
-
-#ifdef XMLSEC_MSCNG_TODO
-    gXmlSecMSCngFunctions->transformEcdsaSha224GetKlass         = xmlSecMSCngTransformEcdsaSha224GetKlass;
-#endif /* XMLSEC_NO_SHA224 */
 
 #ifndef XMLSEC_NO_SHA256
     gXmlSecMSCngFunctions->transformEcdsaSha256GetKlass         = xmlSecMSCngTransformEcdsaSha256GetKlass;
@@ -175,22 +302,32 @@ xmlSecCryptoGetFunctions_mscng(void) {
     gXmlSecMSCngFunctions->transformEcdsaSha512GetKlass         = xmlSecMSCngTransformEcdsaSha512GetKlass;
 #endif /* XMLSEC_NO_SHA512 */
 
-#endif /* XMLSEC_NO_ECDSA */
+#ifndef XMLSEC_NO_SHA3
+    if(isSha3Supported != 0) {
+        gXmlSecMSCngFunctions->transformEcdsaSha3_256GetKlass   = xmlSecMSCngTransformEcdsaSha3_256GetKlass;
+        gXmlSecMSCngFunctions->transformEcdsaSha3_384GetKlass   = xmlSecMSCngTransformEcdsaSha3_384GetKlass;
+        gXmlSecMSCngFunctions->transformEcdsaSha3_512GetKlass   = xmlSecMSCngTransformEcdsaSha3_512GetKlass;
+    }
+#endif /* XMLSEC_NO_SHA3 */
 
-    /******************************* GOST ********************************/
-#ifdef XMLSEC_MSCNG_TODO
-    gXmlSecMSCngFunctions->transformGost2001GostR3411_94GetKlass                = xmlSecMSCngTransformGost2001GostR3411_94GetKlass;
-    gXmlSecMSCngFunctions->transformGostR3410_2012GostR3411_2012_256GetKlass    = xmlSecMSCngTransformGostR3410_2012GostR3411_2012_256GetKlass;
-    gXmlSecMSCngFunctions->transformGostR3410_2012GostR3411_2012_512GetKlass    = xmlSecMSCngTransformGostR3410_2012GostR3411_2012_512GetKlass;
-#endif /* XMLSEC_NO_GOST */
+    gXmlSecMSCngFunctions->transformEcdhGetKlass                = xmlSecMSCngTransformEcdhGetKlass;
 
-#ifdef XMLSEC_MSCNG_TODO
-    gXmlSecMSCngFunctions->transformGostR3411_94GetKlass                = xmlSecMSCngTransformGostR3411_94GetKlass;
-    gXmlSecMSCngFunctions->transformGostR3411_2012_256GetKlass          = xmlSecMSCngTransformGostR3411_2012_256GetKlass;
-    gXmlSecMSCngFunctions->transformGostR3411_2012_512GetKlass          = xmlSecMSCngTransformGostR3411_2012_512GetKlass;
-#endif /* XMLSEC_NO_GOST */
+#endif /* XMLSEC_NO_EC */
 
-    /******************************* HMAC ********************************/
+    /* DH-ES */
+#ifndef XMLSEC_NO_DH
+    if(isDhSupported != 0) {
+        gXmlSecMSCngFunctions->transformDhEsGetKlass            = xmlSecMSCngTransformDhEsGetKlass;
+    }
+#endif /* XMLSEC_NO_DH */
+
+#ifndef XMLSEC_NO_XDH
+    if(isX25519Supported != 0) {
+        gXmlSecMSCngFunctions->transformX25519GetKlass          = xmlSecMSCngTransformX25519GetKlass;
+    }
+#endif /* XMLSEC_NO_XDH */
+
+    /* HMAC */
 #ifndef XMLSEC_NO_HMAC
 
 #ifndef XMLSEC_NO_MD5
@@ -213,26 +350,27 @@ xmlSecCryptoGetFunctions_mscng(void) {
     gXmlSecMSCngFunctions->transformHmacSha512GetKlass          = xmlSecMSCngTransformHmacSha512GetKlass;
 #endif /* XMLSEC_NO_SHA512 */
 
-#ifdef XMLSEC_MSCNG_TODO
-    gXmlSecMSCngFunctions->transformHmacRipemd160GetKlass       = xmlSecMSCngTransformHmacRipemd160GetKlass;
-#endif /* XMLSEC_NO_RIPEMD160 */
-
-#ifdef XMLSEC_MSCNG_TODO
-    gXmlSecMSCngFunctions->transformHmacMd5GetKlass             = xmlSecMSCngTransformHmacMd5GetKlass;
-#endif /* XMLSEC_NO_MD5 */
-
 #endif /* XMLSEC_NO_HMAC */
 
-    /******************************* RIPEMD160 ********************************/
-#ifdef XMLSEC_MSCNG_TODO
-    gXmlSecMSCngFunctions->transformRipemd160GetKlass           = xmlSecMSCngTransformRipemd160GetKlass;
-#endif /* XMLSEC_NO_RIPEMD160 */
+    /* PBKDF2 */
+#ifndef XMLSEC_NO_PBKDF2
+    if(isPbkdf2Supported != 0) {
+        gXmlSecMSCngFunctions->transformPbkdf2GetKlass          = xmlSecMSCngTransformPbkdf2GetKlass;
+    }
+#endif /* XMLSEC_NO_PBKDF2 */
 
-    /******************************* RSA ********************************/
+    /* HKDF */
+#ifndef XMLSEC_NO_HKDF
+    if(isHkdfSupported != 0) {
+        gXmlSecMSCngFunctions->transformHkdfGetKlass            = xmlSecMSCngTransformHkdfGetKlass;
+    }
+#endif /* XMLSEC_NO_HKDF */
+
+    /* RSA */
 #ifndef XMLSEC_NO_RSA
 
 #ifndef XMLSEC_NO_MD5
-    gXmlSecMSCngFunctions->transformRsaMd5GetKlass             = xmlSecMSCngTransformRsaMd5GetKlass;
+    gXmlSecMSCngFunctions->transformRsaMd5GetKlass              = xmlSecMSCngTransformRsaMd5GetKlass;
 #endif /* XMLSEC_NO_MD5 */
 
 #ifndef XMLSEC_NO_SHA1
@@ -240,27 +378,57 @@ xmlSecCryptoGetFunctions_mscng(void) {
 #endif /* XMLSEC_NO_SHA1 */
 
 #ifndef XMLSEC_NO_SHA256
-    gXmlSecMSCngFunctions->transformRsaSha256GetKlass       = xmlSecMSCngTransformRsaSha256GetKlass;
+    gXmlSecMSCngFunctions->transformRsaSha256GetKlass           = xmlSecMSCngTransformRsaSha256GetKlass;
 #endif /* XMLSEC_NO_SHA256 */
 
 #ifndef XMLSEC_NO_SHA384
-    gXmlSecMSCngFunctions->transformRsaSha384GetKlass       = xmlSecMSCngTransformRsaSha384GetKlass;
+    gXmlSecMSCngFunctions->transformRsaSha384GetKlass           = xmlSecMSCngTransformRsaSha384GetKlass;
 #endif /* XMLSEC_NO_SHA384 */
 
 #ifndef XMLSEC_NO_SHA512
-    gXmlSecMSCngFunctions->transformRsaSha512GetKlass       = xmlSecMSCngTransformRsaSha512GetKlass;
+    gXmlSecMSCngFunctions->transformRsaSha512GetKlass           = xmlSecMSCngTransformRsaSha512GetKlass;
 #endif /* XMLSEC_NO_SHA512 */
 
+#ifndef XMLSEC_NO_SHA1
+    gXmlSecMSCngFunctions->transformRsaPssSha1GetKlass          = xmlSecMSCngTransformRsaPssSha1GetKlass;
+#endif /* XMLSEC_NO_SHA1 */
+
+#ifndef XMLSEC_NO_SHA256
+    gXmlSecMSCngFunctions->transformRsaPssSha256GetKlass        = xmlSecMSCngTransformRsaPssSha256GetKlass;
+#endif /* XMLSEC_NO_SHA256 */
+
+#ifndef XMLSEC_NO_SHA384
+    gXmlSecMSCngFunctions->transformRsaPssSha384GetKlass        = xmlSecMSCngTransformRsaPssSha384GetKlass;
+#endif /* XMLSEC_NO_SHA384 */
+
+#ifndef XMLSEC_NO_SHA512
+    gXmlSecMSCngFunctions->transformRsaPssSha512GetKlass        = xmlSecMSCngTransformRsaPssSha512GetKlass;
+#endif /* XMLSEC_NO_SHA512 */
+
+#ifndef XMLSEC_NO_SHA3
+    if(isSha3Supported != 0) {
+        gXmlSecMSCngFunctions->transformRsaPssSha3_256GetKlass  = xmlSecMSCngTransformRsaPssSha3_256GetKlass;
+        gXmlSecMSCngFunctions->transformRsaPssSha3_384GetKlass  = xmlSecMSCngTransformRsaPssSha3_384GetKlass;
+        gXmlSecMSCngFunctions->transformRsaPssSha3_512GetKlass  = xmlSecMSCngTransformRsaPssSha3_512GetKlass;
+    }
+#endif /* XMLSEC_NO_SHA3 */
+
+#ifndef XMLSEC_NO_RSA_PKCS15
     gXmlSecMSCngFunctions->transformRsaPkcs1GetKlass            = xmlSecMSCngTransformRsaPkcs1GetKlass;
+#endif /* XMLSEC_NO_RSA_PKCS15 */
+
+#ifndef XMLSEC_NO_RSA_OAEP
     gXmlSecMSCngFunctions->transformRsaOaepGetKlass             = xmlSecMSCngTransformRsaOaepGetKlass;
+    gXmlSecMSCngFunctions->transformRsaOaepEnc11GetKlass        = xmlSecMSCngTransformRsaOaepEnc11GetKlass;
+#endif /* XMLSEC_NO_RSA_OAEP */
 
 #endif /* XMLSEC_NO_RSA */
 
 #ifndef XMLSEC_NO_MD5
-    gXmlSecMSCngFunctions->transformMd5GetKlass                = xmlSecMSCngTransformMd5GetKlass;
+    gXmlSecMSCngFunctions->transformMd5GetKlass                 = xmlSecMSCngTransformMd5GetKlass;
 #endif /* XMLSEC_NO_MD5 */
 
-    /******************************* SHA1 ********************************/
+    /* SHA */
 #ifndef XMLSEC_NO_SHA1
     gXmlSecMSCngFunctions->transformSha1GetKlass                = xmlSecMSCngTransformSha1GetKlass;
 #endif /* XMLSEC_NO_SHA1 */
@@ -274,42 +442,52 @@ xmlSecCryptoGetFunctions_mscng(void) {
     gXmlSecMSCngFunctions->transformSha512GetKlass              = xmlSecMSCngTransformSha512GetKlass;
 #endif /* XMLSEC_NO_SHA512 */
 
-    /********************************************************************
+#ifndef XMLSEC_NO_SHA3
+    if(isSha3Supported != 0) {
+        gXmlSecMSCngFunctions->transformSha3_256GetKlass        = xmlSecMSCngTransformSha3_256GetKlass;
+        gXmlSecMSCngFunctions->transformSha3_384GetKlass        = xmlSecMSCngTransformSha3_384GetKlass;
+        gXmlSecMSCngFunctions->transformSha3_512GetKlass        = xmlSecMSCngTransformSha3_512GetKlass;
+    }
+#endif /* XMLSEC_NO_SHA3 */
+
+    /******************************************************************************
      *
-     * High level routines form xmlsec command line utility
+     * High-level routines for the xmlsec command-line utility
      *
-     ********************************************************************/
+      *****************************************************************************/
     gXmlSecMSCngFunctions->cryptoAppInit                        = xmlSecMSCngAppInit;
     gXmlSecMSCngFunctions->cryptoAppShutdown                    = xmlSecMSCngAppShutdown;
     gXmlSecMSCngFunctions->cryptoAppDefaultKeysMngrInit         = xmlSecMSCngAppDefaultKeysMngrInit;
     gXmlSecMSCngFunctions->cryptoAppDefaultKeysMngrAdoptKey     = xmlSecMSCngAppDefaultKeysMngrAdoptKey;
+    gXmlSecMSCngFunctions->cryptoAppDefaultKeysMngrVerifyKey    = xmlSecMSCngAppDefaultKeysMngrVerifyKey;
     gXmlSecMSCngFunctions->cryptoAppDefaultKeysMngrLoad         = xmlSecMSCngAppDefaultKeysMngrLoad;
     gXmlSecMSCngFunctions->cryptoAppDefaultKeysMngrSave         = xmlSecMSCngAppDefaultKeysMngrSave;
 #ifndef XMLSEC_NO_X509
     gXmlSecMSCngFunctions->cryptoAppKeysMngrCertLoad            = xmlSecMSCngAppKeysMngrCertLoad;
     gXmlSecMSCngFunctions->cryptoAppKeysMngrCertLoadMemory      = xmlSecMSCngAppKeysMngrCertLoadMemory;
+    gXmlSecMSCngFunctions->cryptoAppKeysMngrCrlLoad             = xmlSecMSCngAppKeysMngrCrlLoad;
+    gXmlSecMSCngFunctions->cryptoAppKeysMngrCrlLoadAndVerify    = xmlSecMSCngAppKeysMngrCrlLoadAndVerify;
+    gXmlSecMSCngFunctions->cryptoAppKeysMngrCrlLoadMemory       = xmlSecMSCngAppKeysMngrCrlLoadMemory;
     gXmlSecMSCngFunctions->cryptoAppPkcs12Load                  = xmlSecMSCngAppPkcs12Load;
     gXmlSecMSCngFunctions->cryptoAppPkcs12LoadMemory            = xmlSecMSCngAppPkcs12LoadMemory;
     gXmlSecMSCngFunctions->cryptoAppKeyCertLoad                 = xmlSecMSCngAppKeyCertLoad;
     gXmlSecMSCngFunctions->cryptoAppKeyCertLoadMemory           = xmlSecMSCngAppKeyCertLoadMemory;
 #endif /* XMLSEC_NO_X509 */
-    gXmlSecMSCngFunctions->cryptoAppKeyLoad                     = xmlSecMSCngAppKeyLoad;
+    gXmlSecMSCngFunctions->cryptoAppKeyLoadEx                   = xmlSecMSCngAppKeyLoadEx;
     gXmlSecMSCngFunctions->cryptoAppKeyLoadMemory               = xmlSecMSCngAppKeyLoadMemory;
-    gXmlSecMSCngFunctions->cryptoAppDefaultPwdCallback          = (void*)xmlSecMSCngAppGetDefaultPwdCallback();
+    gXmlSecMSCngFunctions->cryptoAppDefaultPwdCallback          = xmlSecMSCngAppGetDefaultPwdCallback();
 
     return(gXmlSecMSCngFunctions);
 }
 
 
 /**
- * xmlSecMSCngInit:
- *
- * XMLSec library specific crypto engine initialization.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Initializes the MSCng crypto engine.
+ * @details XMLSec library specific crypto engine initialization.
+ * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecMSCngInit (void)  {
+xmlSecMSCngInit(void) {
     /* Check loaded xmlsec library version */
     if(xmlSecCheckVersionExact() != 1) {
         xmlSecInternalError("xmlSecCheckVersionExact", NULL);
@@ -322,35 +500,30 @@ xmlSecMSCngInit (void)  {
         return(-1);
     }
     return(0);
-
-    /* TODO: if necessary do, additional initialization here */
 }
 
 /**
- * xmlSecMSCngShutdown:
- *
- * XMLSec library specific crypto engine shutdown.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief XMLSec library specific crypto engine shutdown.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCngShutdown(void) {
-    /* TODO: if necessary, do additional shutdown here */
+    /* Nothing to do: the klasses registered by xmlSecMSCngInit() are not
+     * unregistered here; none of the backends unregisters klasses on shutdown,
+     * so registration is process-lifetime by design. */
     return(0);
 }
 
 /**
- * xmlSecMSCngGenerateRandom:
- * @buffer:             the destination buffer.
- * @size:               the numer of bytes to generate.
- *
- * Generates @size random bytes and puts result in @buffer
- * (not implemented yet).
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Generates @p size random bytes into @p buffer.
+ * @details Generates @p size random bytes and puts result in @p buffer.
+ * @param buffer the destination buffer.
+ * @param size the number of bytes to generate.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCngGenerateRandom(xmlSecBufferPtr buffer, xmlSecSize size) {
+    xmlSecByte* data;
     NTSTATUS status;
     DWORD dwSize;
     int ret;
@@ -360,14 +533,17 @@ xmlSecMSCngGenerateRandom(xmlSecBufferPtr buffer, xmlSecSize size) {
 
     ret = xmlSecBufferSetSize(buffer, size);
     if(ret < 0) {
-    xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, size);
+        xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, size);
         return(-1);
     }
+
+    data = xmlSecBufferGetData(buffer);
+    xmlSecAssert2(data != NULL, -1);
 
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(size, dwSize, return(-1), NULL);
     status = BCryptGenRandom(
         NULL,
-        (PBYTE)xmlSecBufferGetData(buffer),
+        (PBYTE)data,
         dwSize,
         BCRYPT_USE_SYSTEM_PREFERRED_RNG);
     if(status != STATUS_SUCCESS) {
@@ -379,19 +555,18 @@ xmlSecMSCngGenerateRandom(xmlSecBufferPtr buffer, xmlSecSize size) {
 }
 
 /**
- * xmlSecMSCngKeysMngrInit:
- * @mngr:               the pointer to keys manager.
- *
- * Adds MSCng specific key data stores in keys manager.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Adds MSCng specific key data stores.
+ * @details Adds MSCng specific key data stores in keys manager.
+ * @param mngr the pointer to keys manager.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCngKeysMngrInit(xmlSecKeysMngrPtr mngr) {
+#ifndef XMLSEC_NO_X509
     int ret;
+
     xmlSecAssert2(mngr != NULL, -1);
 
-#ifndef XMLSEC_NO_X509
     /* create x509 store if needed */
     if(xmlSecKeysMngrGetDataStore(mngr, xmlSecMSCngX509StoreId) == NULL) {
         xmlSecKeyDataStorePtr x509Store;
@@ -409,59 +584,12 @@ xmlSecMSCngKeysMngrInit(xmlSecKeysMngrPtr mngr) {
             return(-1);
         }
     }
+#else /* XMLSEC_NO_X509 */
+    xmlSecAssert2(mngr != NULL, -1);
+
+    /* do nothing */
 #endif /* XMLSEC_NO_X509 */
 
+    /* done */
     return(0);
-}
-
-/**
- * xmlSecMSCngConvertUtf8ToTstr:
- * @str:         the string to convert.
- *
- * Converts input string from UTF8 to TSTR (locale or Unicode).
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-LPTSTR
-xmlSecMSCngConvertUtf8ToTstr(const xmlChar* str) {
-    return(xmlSecWin32ConvertUtf8ToTstr(str));
-}
-
-/**
- * xmlSecMSCngConvertTstrToUtf8:
- * @str:         the string to convert.
- *
- * Converts input string from TSTR (locale or Unicode) to UTF8.
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-xmlChar*
-xmlSecMSCngConvertTstrToUtf8(LPCTSTR str) {
-    return(xmlSecWin32ConvertTstrToUtf8(str));
-}
-
-/**
- * xmlSecMSCngConvertUnicodeToUtf8:
- * @str:         the string to convert.
- *
- * Converts input string from Unicode to UTF8.
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-xmlChar*
-xmlSecMSCngConvertUnicodeToUtf8(LPCWSTR str) {
-    return(xmlSecWin32ConvertUnicodeToUtf8(str));
-}
-
-/**
- * xmlSecMSCngConvertUtf8ToUnicode:
- * @str:         the string to convert.
- *
- * Converts input string from UTF8 to Unicode.
- *
- * Returns: a pointer to newly allocated string (must be freed with xmlFree) or NULL if an error occurs.
- */
-LPWSTR
-xmlSecMSCngConvertUtf8ToUnicode(const xmlChar* str) {
-    return(xmlSecWin32ConvertUtf8ToUnicode(str));
 }

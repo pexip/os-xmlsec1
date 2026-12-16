@@ -1,107 +1,1449 @@
 diff --git a/tests/testDSig.sh b/tests/testDSig.sh
-index 9ad9d77..99166f9 100755
+index 167a785..5e76d7e 100755
 --- a/tests/testDSig.sh
 +++ b/tests/testDSig.sh
-@@ -151,15 +151,6 @@ execDSigTest $res_success \
-     "$priv_key_option $topfolder/keys/largersakey$priv_key_suffix.$priv_key_format --pwd secret123" \
-     "--untrusted-$cert_format $topfolder/keys/largersacert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+@@ -953,1502 +953,6 @@ if [ "z$xmlsec_feature_nssdb_lookup" = "zyes" ] ; then
+         "$topfolder/keys/nssdb"
+ fi
  
 -execDSigTest $res_success \
 -    "" \
 -    "aleksey-xmldsig-01/signature-two-keynames" \
 -    "sha1 rsa-sha1" \
 -    "rsa x509" \
--    "$priv_key_option:key2 $topfolder/keys/rsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2018" \
--    "$priv_key_option:key2 $topfolder/keys/rsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2018" \
--    "$priv_key_option:key2 $topfolder/keys/rsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2018"
+-    "--enabled-reference-uris any $pub_key_option:key2  $topfolder/keys/rsa/rsa-2048-pubkey$rsa_pub_key_suffix.$pub_key_format $url_map_xml_stylesheet_2018" \
+-    "--enabled-reference-uris any $priv_key_option:key2 $topfolder/keys/rsa/rsa-2048-key.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2018" \
+-    "--enabled-reference-uris any $pub_key_option:key2  $topfolder/keys/rsa/rsa-2048-pubkey$rsa_pub_key_suffix.$pub_key_format $url_map_xml_stylesheet_2018"
 -
- execDSigTest $res_success \
-     "" \
-     "aleksey-xmldsig-01/enveloping-dsa-x509chain" \
-@@ -561,143 +552,6 @@ execDSigTest $res_success \
-     "$priv_key_option $topfolder/keys/rsakey.$priv_key_format --pwd secret123" \
-     " "
- 
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-dsa-x509chain" \
+-    "sha1 dsa-sha1" \
+-    "dsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-x509chain" \
+-    "sha1 rsa-sha1" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-md5-hmac-md5" \
+-    "md5 hmac-md5" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-md5-hmac-md5-64" \
+-    "md5 hmac-md5" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-ripemd160-hmac-ripemd160" \
+-    "ripemd160 hmac-ripemd160" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-ripemd160-hmac-ripemd160-64" \
+-    "ripemd160 hmac-ripemd160" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/xpointer-hmac" \
+-    "xpointer sha1 hmac-sha1" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha1-hmac-sha1" \
+-    "sha1 hmac-sha1" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha1-hmac-sha1-64" \
+-    "sha1 hmac-sha1" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha224-hmac-sha224" \
+-    "sha224 hmac-sha224" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha224-hmac-sha224-64" \
+-    "sha224 hmac-sha224" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-hmac-sha256" \
+-    "sha256 hmac-sha256" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-hmac-sha256-64" \
+-    "sha256 hmac-sha256" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha384-hmac-sha384" \
+-    "sha384 hmac-sha384" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha384-hmac-sha384-64" \
+-    "sha384 hmac-sha384" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha512-hmac-sha512" \
+-    "sha512 hmac-sha512" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha512-hmac-sha512-64" \
+-    "sha512 hmac-sha512" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-md5-rsa-md5" \
+-    "md5 rsa-md5" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-ripemd160-rsa-ripemd160" \
+-    "ripemd160 rsa-ripemd160" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha1-rsa-sha1" \
+-    "sha1 rsa-sha1" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha224-rsa-sha224" \
+-    "sha224 rsa-sha224" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-rsa-sha256" \
+-    "sha256 rsa-sha256" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256-relationship" \
+-    "sha256 rsa-sha256 relationship" \
+-    "rsa x509" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# Relationship transform: whitespace/text nodes between elements must be dropped (spec step 3).
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256-relationship-whitespace" \
+-    "sha256 rsa-sha256 relationship" \
+-    "rsa x509" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# Relationship transform: attribute values containing & and " must be escaped (well-formed output).
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256-relationship-attr-escape" \
+-    "sha256 rsa-sha256 relationship" \
+-    "rsa x509" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# Relationship transform: MCE/versioning attributes and ignorable foreign attributes must be removed.
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256-relationship-mce-attr" \
+-    "sha256 rsa-sha256 relationship" \
+-    "rsa x509" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# Relationship transform: foreign namespace declarations must be removed (spec step 2.1).
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256-relationship-ns" \
+-    "sha256 rsa-sha256 relationship" \
+-    "rsa x509" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# Relationship transform: ignorable foreign elements must be removed before sorting/filtering.
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256-relationship-foreign" \
+-    "sha256 rsa-sha256 relationship" \
+-    "rsa x509" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# Relationship transform: any contents of the Relationship element must be removed (spec step 3.2).
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256-relationship-content" \
+-    "sha256 rsa-sha256 relationship" \
+-    "rsa x509" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# XPath2 (xmldsig-filter2) transform with a relative expression: per the xmldsig-filter2
+-# REC (sec 3.3) the expression is evaluated with the document root node (the document node
+-# itself) as the context node, context position and size 1. Without the context node the
+-# relative expression "descendant::data" resolves to an empty node set and the stored
+-# reference digest no longer matches.
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/filter2-relative-sha256-rsa-sha256" \
+-    "xpath2 c14n sha256 rsa-sha256" \
+-    "key-value rsa" \
+-    "--enabled-key-data key-value,rsa" \
+-    "--enabled-key-data key-value,key-name,rsa $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--enabled-key-data key-value,rsa"
+-
+-# Relationship transform (legacy mode): with --relationship-legacy the old behaviour is restored,
+-# so text/comment nodes are serialized as spurious elements instead of being removed.
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256-relationship-whitespace-legacy" \
+-    "sha256 rsa-sha256 relationship" \
+-    "rsa x509" \
+-    "--relationship-legacy --enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "--relationship-legacy --enabled-reference-uris any $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--relationship-legacy --enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# Relationship transform (legacy mode): with --relationship-legacy the old behaviour is restored,
+-# so foreign namespace declarations are written as a single unprefixed xmlns="..." instead of being removed.
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256-relationship-ns-legacy" \
+-    "sha256 rsa-sha256 relationship" \
+-    "rsa x509" \
+-    "--relationship-legacy --enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "--relationship-legacy --enabled-reference-uris any $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--relationship-legacy --enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha384-rsa-sha384" \
+-    "sha384 rsa-sha384" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha512-rsa-sha512" \
+-    "sha512 rsa-sha512" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha224-rsa-pss-sha224" \
+-    "sha224 rsa-pss-sha224" \
+-    "rsa" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha256-rsa-pss-sha256" \
+-    "sha256 rsa-pss-sha256" \
+-    "rsa" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha384-rsa-pss-sha384" \
+-    "sha384 rsa-pss-sha384" \
+-    "rsa" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-rsa-pss-sha512" \
+-    "sha512 rsa-pss-sha512" \
+-    "rsa" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha3_224-rsa-pss-sha3_224" \
+-    "sha3-224 rsa-pss-sha3-224" \
+-    "rsa" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha3_256-rsa-pss-sha3_256" \
+-    "sha3-256 rsa-pss-sha3-256" \
+-    "rsa" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha3_384-rsa-pss-sha3_384" \
+-    "sha3-384 rsa-pss-sha3-384" \
+-    "rsa" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha3_512-rsa-pss-sha3_512" \
+-    "sha3-512 rsa-pss-sha3-512" \
+-    "rsa" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-pss-sha1" \
+-    "sha1 rsa-pss-sha1" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-pss-sha224" \
+-    "sha224 rsa-pss-sha224" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-pss-sha256" \
+-    "sha256 rsa-pss-sha256" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-pss-sha384" \
+-    "sha384 rsa-pss-sha384" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-pss-sha512" \
+-    "sha512 rsa-pss-sha512" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-pss-sha3_224" \
+-    "sha3-224 rsa-pss-sha3-224" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-pss-sha3_256" \
+-    "sha3-256 rsa-pss-sha3-256" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-pss-sha3_384" \
+-    "sha3-384 rsa-pss-sha3-384" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-rsa-pss-sha3_512" \
+-    "sha3-512 rsa-pss-sha3-512" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-dsa2048-sha256" \
+-    "sha256 dsa-sha256" \
+-    "dsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-dsa-2048 $topfolder/keys/dsa/dsa-2048-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-dsa3072-sha256" \
+-    "sha256 dsa-sha256" \
+-    "dsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-dsa-3072 $topfolder/keys/dsa/dsa-3072-key$priv_key_suffix.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha1-dsa-sha1" \
+-    "sha1 dsa-sha1" \
+-    "" \
+-    "$pub_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-pubkey.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha1-ecdsa-sha1" \
+-    "sha1 ecdsa-sha1" \
+-    "" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-ripemd160-ecdsa-ripemd160" \
+-    "ripemd160 ecdsa-ripemd160" \
+-    "ec" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha1-rsa-sha1" \
+-    "sha1 rsa-sha1" \
+-    "" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-
+-if [ "z$xmlsec_feature_nssdb_lookup" = "zyes" ] ; then
+-    # this test expects "rsa-4096-key" in the NSS DB
+-    extra_message="Lookup key in NSS DB"
+-    execDSigTestWithCryptoConfig $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha1-rsa-sha1" \
+-        "sha1 rsa-sha1" \
+-        "" \
+-        "" \
+-        "--enabled-key-data key-name,rsa" \
+-        "--enabled-key-data key-name,rsa" \
+-        "$topfolder/keys/nssdb"
+-fi
+-
+-# verify that XML debug output is correct and contains the expected elements and values
+-execDSigPrintXmlDebugTest \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha1-rsa-sha1" \
+-    "sha1 rsa-sha1" \
+-    "" \
+-    "$pub_key_option:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-pubkey$rsa_pub_key_suffix.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha224-ecdsa-sha224" \
+-    "sha224 ecdsa-sha224" \
+-    "ec" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha256-ecdsa-sha256" \
+-    "sha256 ecdsa-sha256" \
+-    "ec" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha384-ecdsa-sha384" \
+-    "sha384 ecdsa-sha384" \
+-    "ec" \
+-    "$pub_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-pubkey.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-ecdsa-sha512" \
+-    "sha512 ecdsa-sha512" \
+-    "ec" \
+-    "$pub_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-pubkey.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha3_224-ecdsa-sha3_224" \
+-    "sha3-224 ecdsa-sha3-224" \
+-    "ec" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha3_256-ecdsa-sha3_256" \
+-    "sha3-256 ecdsa-sha3-256" \
+-    "ec" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha3_384-ecdsa-sha3_384" \
+-    "sha3-384 ecdsa-sha3-384" \
+-    "ec" \
+-    "$pub_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-pubkey.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha3_512-ecdsa-sha3_512" \
+-    "sha3-512 ecdsa-sha3-512" \
+-    "ec" \
+-    "$pub_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-pubkey.$pub_key_format"
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha1-ecdsa-sha1" \
+-    "sha1 ecdsa-sha1" \
+-    "ec x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-ecdsa-sha256" \
+-    "sha256 ecdsa-sha256" \
+-    "ec x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha384-ecdsa-sha384" \
+-    "sha384 ecdsa-sha384" \
+-    "ec x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha512-ecdsa-sha512" \
+-    "sha512 ecdsa-sha512" \
+-    "ec x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# see issue https://github.com/lsh123/xmlsec/issues/228
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-ecdsa-java-bug" \
+-    "sha512 ecdsa-sha512" \
+-    "ec x509" \
+-    "--trusted-$cert_format $topfolder/keys/enveloped-ecdsa-java-bug-cert.$cert_format --enabled-key-data x509 --verification-gmt-time 2019-01-01+00:00:00"
+-
+-# see issue https://github.com/lsh123/xmlsec/issues/941 (another java bug)
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-ecdsa-sha256_padded" \
+-    "sha256 ecdsa-sha256" \
+-    "ec x509" \
+-    "--insecure --enabled-key-data x509"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/x509data-test" \
+-    "xpath2 sha1 rsa-sha1" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format" \
+-    "$priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format"
+-
+-# verify that XML debug output is correct and contains the expected elements and values
+-execDSigPrintXmlDebugTest \
+-    "" \
+-    "aleksey-xmldsig-01/x509data-test" \
+-    "xpath2 sha1 rsa-sha1" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/x509data-sn-test" \
+-    "xpath2 sha1 rsa-sha1" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format  --untrusted-$cert_format $topfolder/keys/rsa/rsa-2048-cert.$cert_format --enabled-key-data x509" \
+-    "$priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key.$priv_key_format --pwd secret123" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format  --untrusted-$cert_format $topfolder/keys/rsa/rsa-2048-cert.$cert_format --enabled-key-data x509"
+-
+-if [ "z$xmlsec_feature_asn1_signatures" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha256-ecdsa-sha256-with-asn1" \
+-        "sha256 ecdsa-sha256" \
+-        "ec" \
+-        "--enable-asn1-signatures-hack $pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format" \
+-        "--enable-asn1-signatures-hack $priv_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-key.$priv_key_format --pwd secret123" \
+-        "--enable-asn1-signatures-hack $pub_key_option:TestKeyName-ec-prime256v1 $topfolder/keys/ec/ec-prime256v1-pubkey.$pub_key_format"
+-
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloping-sha512-ecdsa-sha512-with-asn1" \
+-        "sha512 ecdsa-sha512" \
+-        "ec x509" \
+-        "--enable-asn1-signatures-hack --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509" \
+-        "--enable-asn1-signatures-hack $priv_key_option:TestKeyName-ec-prime521v1 $topfolder/keys/ec/ec-prime521v1-key.$priv_key_format --pwd secret123" \
+-        "--enable-asn1-signatures-hack --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-fi
+-
+-### ML-DSA
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-mldsa44" \
+-    "sha512 ml-dsa-44" \
+-    "ml-dsa" \
+-    "$pub_key_option:TestKeyName-ml-dsa-44 $topfolder/keys/ml-dsa/ml-dsa-44-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ml-dsa-44 $topfolder/keys/ml-dsa/ml-dsa-44-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ml-dsa-44 $topfolder/keys/ml-dsa/ml-dsa-44-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha512-mldsa44-with-context-string" \
+-        "sha512 ml-dsa-44" \
+-        "ml-dsa" \
+-        "$pub_key_option:TestKeyName-ml-dsa-44 $topfolder/keys/ml-dsa/ml-dsa-44-pubkey.$pub_key_format" \
+-        "$priv_key_option:TestKeyName-ml-dsa-44 $topfolder/keys/ml-dsa/ml-dsa-44-key.$priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-ml-dsa-44 $topfolder/keys/ml-dsa/ml-dsa-44-pubkey.$pub_key_format"
+-fi
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-mldsa65" \
+-    "sha512 ml-dsa-65" \
+-    "ml-dsa" \
+-    "$pub_key_option:TestKeyName-ml-dsa-65 $topfolder/keys/ml-dsa/ml-dsa-65-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ml-dsa-65 $topfolder/keys/ml-dsa/ml-dsa-65-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ml-dsa-65 $topfolder/keys/ml-dsa/ml-dsa-65-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha512-mldsa65-with-context-string" \
+-        "sha512 ml-dsa-65" \
+-        "ml-dsa" \
+-        "$pub_key_option:TestKeyName-ml-dsa-65 $topfolder/keys/ml-dsa/ml-dsa-65-pubkey.$pub_key_format" \
+-        "$priv_key_option:TestKeyName-ml-dsa-65 $topfolder/keys/ml-dsa/ml-dsa-65-key.$priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-ml-dsa-65 $topfolder/keys/ml-dsa/ml-dsa-65-pubkey.$pub_key_format"
+-fi
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-mldsa87" \
+-    "sha512 ml-dsa-87" \
+-    "ml-dsa" \
+-    "$pub_key_option:TestKeyName-ml-dsa-87 $topfolder/keys/ml-dsa/ml-dsa-87-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-ml-dsa-87 $topfolder/keys/ml-dsa/ml-dsa-87-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-ml-dsa-87 $topfolder/keys/ml-dsa/ml-dsa-87-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha512-mldsa87-with-context-string" \
+-        "sha512 ml-dsa-87" \
+-        "ml-dsa" \
+-        "$pub_key_option:TestKeyName-ml-dsa-87 $topfolder/keys/ml-dsa/ml-dsa-87-pubkey.$pub_key_format" \
+-        "$priv_key_option:TestKeyName-ml-dsa-87 $topfolder/keys/ml-dsa/ml-dsa-87-key.$priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-ml-dsa-87 $topfolder/keys/ml-dsa/ml-dsa-87-pubkey.$pub_key_format"
+-fi
+-
+-
+-## SLH-DSA
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-128f" \
+-    "sha512 slh-dsa-sha2-128f" \
+-    "slh-dsa" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-128f $topfolder/keys/slh-dsa/slh-dsa-sha2-128f-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-slh-dsa-sha2-128f $topfolder/keys/slh-dsa/slh-dsa-sha2-128f-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-128f $topfolder/keys/slh-dsa/slh-dsa-sha2-128f-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-128f-with-context-string" \
+-        "sha512 slh-dsa-sha2-128f" \
+-        "slh-dsa" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-128f $topfolder/keys/slh-dsa/slh-dsa-sha2-128f-pubkey.$pub_key_format" \
+-        "$priv_key_option:TestKeyName-slh-dsa-sha2-128f $topfolder/keys/slh-dsa/slh-dsa-sha2-128f-key.$priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-128f $topfolder/keys/slh-dsa/slh-dsa-sha2-128f-pubkey.$pub_key_format"
+-fi
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-128s" \
+-    "sha512 slh-dsa-sha2-128s" \
+-    "slh-dsa" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-128s $topfolder/keys/slh-dsa/slh-dsa-sha2-128s-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-slh-dsa-sha2-128s $topfolder/keys/slh-dsa/slh-dsa-sha2-128s-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-128s $topfolder/keys/slh-dsa/slh-dsa-sha2-128s-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-128s-with-context-string" \
+-        "sha512 slh-dsa-sha2-128s" \
+-        "slh-dsa" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-128s $topfolder/keys/slh-dsa/slh-dsa-sha2-128s-pubkey.$pub_key_format" \
+-        "$priv_key_option:TestKeyName-slh-dsa-sha2-128s $topfolder/keys/slh-dsa/slh-dsa-sha2-128s-key.$priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-128s $topfolder/keys/slh-dsa/slh-dsa-sha2-128s-pubkey.$pub_key_format"
+-fi
+-
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-192f" \
+-    "sha512 slh-dsa-sha2-192f" \
+-    "slh-dsa" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-192f $topfolder/keys/slh-dsa/slh-dsa-sha2-192f-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-slh-dsa-sha2-192f $topfolder/keys/slh-dsa/slh-dsa-sha2-192f-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-192f $topfolder/keys/slh-dsa/slh-dsa-sha2-192f-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-192f-with-context-string" \
+-        "sha512 slh-dsa-sha2-192f" \
+-        "slh-dsa" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-192f $topfolder/keys/slh-dsa/slh-dsa-sha2-192f-pubkey.$pub_key_format" \
+-        "$priv_key_option:TestKeyName-slh-dsa-sha2-192f $topfolder/keys/slh-dsa/slh-dsa-sha2-192f-key.$priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-192f $topfolder/keys/slh-dsa/slh-dsa-sha2-192f-pubkey.$pub_key_format"
+-fi
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-192s" \
+-    "sha512 slh-dsa-sha2-192s" \
+-    "slh-dsa" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-192s $topfolder/keys/slh-dsa/slh-dsa-sha2-192s-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-slh-dsa-sha2-192s $topfolder/keys/slh-dsa/slh-dsa-sha2-192s-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-192s $topfolder/keys/slh-dsa/slh-dsa-sha2-192s-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-192s-with-context-string" \
+-        "sha512 slh-dsa-sha2-192s" \
+-        "slh-dsa" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-192s $topfolder/keys/slh-dsa/slh-dsa-sha2-192s-pubkey.$pub_key_format" \
+-        "$priv_key_option:TestKeyName-slh-dsa-sha2-192s $topfolder/keys/slh-dsa/slh-dsa-sha2-192s-key.$priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-192s $topfolder/keys/slh-dsa/slh-dsa-sha2-192s-pubkey.$pub_key_format"
+-fi
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-256f" \
+-    "sha512 slh-dsa-sha2-256f" \
+-    "slh-dsa" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-256f $topfolder/keys/slh-dsa/slh-dsa-sha2-256f-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-slh-dsa-sha2-256f $topfolder/keys/slh-dsa/slh-dsa-sha2-256f-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-256f $topfolder/keys/slh-dsa/slh-dsa-sha2-256f-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-256f-with-context-string" \
+-        "sha512 slh-dsa-sha2-256f" \
+-        "slh-dsa" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-256f $topfolder/keys/slh-dsa/slh-dsa-sha2-256f-pubkey.$pub_key_format" \
+-        "$priv_key_option:TestKeyName-slh-dsa-sha2-256f $topfolder/keys/slh-dsa/slh-dsa-sha2-256f-key.$priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-256f $topfolder/keys/slh-dsa/slh-dsa-sha2-256f-pubkey.$pub_key_format"
+-fi
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-256s" \
+-    "sha512 slh-dsa-sha2-256s" \
+-    "slh-dsa" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-256s $topfolder/keys/slh-dsa/slh-dsa-sha2-256s-pubkey.$pub_key_format" \
+-    "$priv_key_option:TestKeyName-slh-dsa-sha2-256s $topfolder/keys/slh-dsa/slh-dsa-sha2-256s-key.$priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-slh-dsa-sha2-256s $topfolder/keys/slh-dsa/slh-dsa-sha2-256s-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha512-slhdsa-sha2-256s-with-context-string" \
+-        "sha512 slh-dsa-sha2-256s" \
+-        "slh-dsa" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-256s $topfolder/keys/slh-dsa/slh-dsa-sha2-256s-pubkey.$pub_key_format" \
+-        "$priv_key_option:TestKeyName-slh-dsa-sha2-256s $topfolder/keys/slh-dsa/slh-dsa-sha2-256s-key.$priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-slh-dsa-sha2-256s $topfolder/keys/slh-dsa/slh-dsa-sha2-256s-pubkey.$pub_key_format"
+-fi
+-
+-
+-## ML-KEM (HMAC signature with encapsulated key)
+-if [ "z$xmlsec_feature_ml_kem" = "zyes" ] ; then
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-hmac-sha256-em-ml-kem-512" \
+-    "sha256 hmac-sha256 ml-kem-512" \
+-    "hmac ml-kem" \
+-    "$mlkem_priv_key_option:TestKeyName-ml-kem-512 $topfolder/keys/ml-kem/ml-kem-512-key.$mlkem_priv_key_format --pwd secret123 --enabled-key-data key-name,encapsulation-mechanism" \
+-    "$mlkem_pub_key_option:TestKeyName-ml-kem-512 $topfolder/keys/ml-kem/ml-kem-512-pubkey.$mlkem_pub_key_format --enabled-key-data key-name,encapsulation-mechanism" \
+-    "$mlkem_priv_key_option:TestKeyName-ml-kem-512 $topfolder/keys/ml-kem/ml-kem-512-key.$mlkem_priv_key_format --pwd secret123 --enabled-key-data key-name,encapsulation-mechanism"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-hmac-sha256-em-ml-kem-768" \
+-    "sha256 hmac-sha256 ml-kem-768" \
+-    "hmac ml-kem" \
+-    "$mlkem_priv_key_option:TestKeyName-ml-kem-768 $topfolder/keys/ml-kem/ml-kem-768-key.$mlkem_priv_key_format --pwd secret123 --enabled-key-data key-name,encapsulation-mechanism" \
+-    "$mlkem_pub_key_option:TestKeyName-ml-kem-768 $topfolder/keys/ml-kem/ml-kem-768-pubkey.$mlkem_pub_key_format --enabled-key-data key-name,encapsulation-mechanism" \
+-    "$mlkem_priv_key_option:TestKeyName-ml-kem-768 $topfolder/keys/ml-kem/ml-kem-768-key.$mlkem_priv_key_format --pwd secret123 --enabled-key-data key-name,encapsulation-mechanism"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-sha256-hmac-sha256-em-ml-kem-1024" \
+-    "sha256 hmac-sha256 ml-kem-1024" \
+-    "hmac ml-kem" \
+-    "$mlkem_priv_key_option:TestKeyName-ml-kem-1024 $topfolder/keys/ml-kem/ml-kem-1024-key.$mlkem_priv_key_format --pwd secret123 --enabled-key-data key-name,encapsulation-mechanism" \
+-    "$mlkem_pub_key_option:TestKeyName-ml-kem-1024 $topfolder/keys/ml-kem/ml-kem-1024-pubkey.$mlkem_pub_key_format --enabled-key-data key-name,encapsulation-mechanism" \
+-    "$mlkem_priv_key_option:TestKeyName-ml-kem-1024 $topfolder/keys/ml-kem/ml-kem-1024-key.$mlkem_priv_key_format --pwd secret123 --enabled-key-data key-name,encapsulation-mechanism"
+-fi # xmlsec_feature_ml_kem
+-
+-
+-## EdDSA
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha256-eddsa-ed25519" \
+-    "sha256 eddsa-ed25519" \
+-    "eddsa" \
+-    "$pub_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-pubkey.$pub_key_format" \
+-    "$eddsa_priv_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-key.$eddsa_priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-pubkey.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha256-eddsa-ed25519ph" \
+-    "sha256 eddsa-ed25519ph" \
+-    "eddsa" \
+-    "$pub_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-pubkey.$pub_key_format" \
+-    "$eddsa_priv_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-key.$eddsa_priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-pubkey.$pub_key_format"
+-
+-# context string is required for Ed25519ctx so no point in checking feature flag
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha256-eddsa-ed25519ctx-with-context-string" \
+-    "sha256 eddsa-ed25519ctx" \
+-    "eddsa" \
+-    "$pub_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-pubkey.$pub_key_format" \
+-    "$eddsa_priv_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-key.$eddsa_priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha256-eddsa-ed25519ph-with-context-string" \
+-        "sha256 eddsa-ed25519ph" \
+-        "eddsa" \
+-        "$pub_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-pubkey.$pub_key_format" \
+-        "$eddsa_priv_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-key.$eddsa_priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-eddsa-ed25519 $topfolder/keys/eddsa/eddsa-ed25519-pubkey.$pub_key_format"
+-fi
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha256-eddsa-ed448" \
+-    "sha256 eddsa-ed448" \
+-    "eddsa" \
+-    "$pub_key_option:TestKeyName-eddsa-ed448 $topfolder/keys/eddsa/eddsa-ed448-pubkey.$pub_key_format" \
+-    "$eddsa_priv_key_option:TestKeyName-eddsa-ed448 $topfolder/keys/eddsa/eddsa-ed448-key.$eddsa_priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-eddsa-ed448 $topfolder/keys/eddsa/eddsa-ed448-pubkey.$pub_key_format"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-sha256-eddsa-ed448ph" \
+-    "sha256 eddsa-ed448ph" \
+-    "eddsa" \
+-    "$pub_key_option:TestKeyName-eddsa-ed448 $topfolder/keys/eddsa/eddsa-ed448-pubkey.$pub_key_format" \
+-    "$eddsa_priv_key_option:TestKeyName-eddsa-ed448 $topfolder/keys/eddsa/eddsa-ed448-key.$eddsa_priv_key_format --pwd secret123" \
+-    "$pub_key_option:TestKeyName-eddsa-ed448 $topfolder/keys/eddsa/eddsa-ed448-pubkey.$pub_key_format"
+-
+-if [ "z$xmlsec_feature_context_string" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha256-eddsa-ed448ph-with-context-string" \
+-        "sha256 eddsa-ed448ph" \
+-        "eddsa" \
+-        "$pub_key_option:TestKeyName-eddsa-ed448 $topfolder/keys/eddsa/eddsa-ed448-pubkey.$pub_key_format" \
+-        "$eddsa_priv_key_option:TestKeyName-eddsa-ed448 $topfolder/keys/eddsa/eddsa-ed448-key.$eddsa_priv_key_format --pwd secret123" \
+-        "$pub_key_option:TestKeyName-eddsa-ed448 $topfolder/keys/eddsa/eddsa-ed448-pubkey.$pub_key_format"
+-fi
+-
+-
+-##########################################################################
+-##########################################################################
+-##########################################################################
+-echo "--------- Certificate verification testing ----------"
+-
+-#
+-# To generate output with an expired cert run the following command
+-#
+-# xmlsec1 sign --pkcs12 ./tests/keys/rsa/rsa-expired-key.p12 --pwd secret123 --output ./tests/aleksey-xmldsig-01/enveloping-expired-cert.xml ./tests/aleksey-xmldsig-01/enveloping-expired-cert.tmpl
+-#
+-
+-# This should fail: expired cert
+-extra_message="Negative test: expired cert"
+-execDSigTest $res_fail \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-expired-cert" \
+-    "sha1 rsa-sha1" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# Expired cert but there is verification time overwrite
+-extra_message="Expired cert but there is verification timestamp overwrite"
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloping-expired-cert" \
+-    "sha1 rsa-sha1" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509 --verification-gmt-time 2026-03-15+00:00:00"
+-
+-if [ "z$xmlsec_feature_cert_check_skip_time" = "zyes" ] ; then
+-    extra_message="Expired cert but we skip timestamp checks"
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloping-expired-cert" \
+-        "sha1 rsa-sha1" \
+-        "rsa x509" \
+-        "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509 --X509-skip-time-checks"
+-fi
+-
+-# 'Verify existing signature' MUST fail here, as --trusted-... is not passed.
+-# If this passes, that's a bug. Note that we need to cleanup NSS certs DB
+-# since it automatically stores trusted certs
+-extra_message="Missing trusted cert "
+-execDSigTest $res_fail \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256" \
+-    "sha256 rsa-sha256" \
+-    "rsa x509" \
+-    "--enabled-key-data x509"
+-
+-# This is the same, but due to --insecure it must pass.
+-# If this fails, that means avoiding the certificate verification doesn't
+-# happen correctly
+-extra_message="Negative test: missing trusted cert but there is --insecure bypass"
+-execDSigTest $res_success \
+-    "aleksey-xmldsig-01" \
+-    "enveloping-sha256-rsa-sha256" \
+-    "sha256 rsa-sha256" \
+-    "rsa x509" \
+-    "--enabled-key-data x509 --insecure"
+-
+-
+-
+-# Test was created using the following command:
+-# xmlsec1 sign --crypto openssl  --lax-key-search --privkey-pem tests/keys/same-subj-key1.pem,tests/keys/same-subj-cert1.pem --output tests/aleksey-xmldsig-01/enveloped-x509-same-subj-cert.xml tests/aleksey-xmldsig-01/enveloped-x509-same-subj-cert.tmpl
+-
+-# this should succeed with good cert
+-extra_message="Cert chain is good"
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-x509-same-subj-cert" \
+-    "sha256 rsa-sha256" \
+-    "x509" \
+-    "--trusted-$cert_format $topfolder/keys/same-subj-cert1.$cert_format --enabled-key-data x509"
+-
+-# this should fail: Same subject but wrong cert
+-extra_message="Negative test: Same subject but wrong cert"
+-execDSigTest $res_fail \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-x509-same-subj-cert" \
+-    "sha256 rsa-sha256" \
+-    "x509" \
+-    "--trusted-$cert_format $topfolder/keys/same-subj-cert2.$cert_format --enabled-key-data x509"
+-
+-# this should succeed with both good (cert1) and bad (cert2) certs present (simulating key rotation)
+-extra_message="Cert chain is good: both good (cert1) and bad (cert2) certs present"
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-x509-same-subj-cert" \
+-    "sha256 rsa-sha256" \
+-    "x509" \
+-    "--trusted-$cert_format $topfolder/keys/same-subj-cert1.$cert_format --trusted-$cert_format $topfolder/keys/same-subj-cert2.$cert_format --enabled-key-data x509"
+-
+-# this should succeed with both bad (cert2) and good (cert1) certs present (simulating key rotation)
+-extra_message="Cert chain is good: both bad (cert2) and good (cert1) certs present"
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-x509-same-subj-cert" \
+-    "sha256 rsa-sha256" \
+-    "x509" \
+-    "--trusted-$cert_format $topfolder/keys/same-subj-cert2.$cert_format --trusted-$cert_format $topfolder/keys/same-subj-cert1.$cert_format --enabled-key-data x509"
+-
+-
+-# Test was created using the following command:
+-# xmlsec1 sign --lax-key-search --privkey-pem tests/keys/rsa/rsa-2048-key.pem,tests/keys/rsa/rsa-2048-cert.pem --output tests/aleksey-xmldsig-01/enveloped-x509-missing-cert.xml tests/aleksey-xmldsig-01/enveloped-x509-missing-cert.tmpl
+-#
+-
+-# this should succeed with both intermediate and trusted certs provided
+-extra_message="Cert chain is good: both intermediate and trusted certs provided"
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-x509-missing-cert" \
+-    "sha256 rsa-sha256" \
+-    "x509" \
+-    "--untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# this should succeed too because we bypass all cert checks with --insecure mode
+-extra_message="Cert chain is missing but there is --insecure bypass"
+-execDSigTest $res_success \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-x509-missing-cert" \
+-    "sha256 rsa-sha256" \
+-    "x509" \
+-    "--insecure --enabled-key-data x509"
+-
+-# this should fail: missing intermediate cert (ca2cert)
+-extra_message="Negative test: Missing intermediate cert"
+-execDSigTest $res_fail \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-x509-missing-cert" \
+-    "sha256 rsa-sha256" \
+-    "x509" \
+-    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-# this should fail: wrong trusted cert (rsa-4096-cert)
+-extra_message="Negative test: Wrong trusted cert"
+-execDSigTest $res_fail \
+-    "" \
+-    "aleksey-xmldsig-01/enveloped-x509-missing-cert" \
+-    "sha256 rsa-sha256" \
+-    "x509" \
+-    "--untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/rsa/rsa-4096-cert.$cert_format --enabled-key-data x509"
+-
+-if [ "z$xmlsec_feature_crl_load" = "zyes" ] ; then
+-    # this should fail because there is a CRL for the cert used for signing
+-    extra_message="Negative test: CRL present"
+-    execDSigTest $res_fail \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-x509-missing-cert" \
+-        "sha256 rsa-sha256" \
+-        "x509" \
+-        "--verification-gmt-time 2026-04-01+00:00:00 --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --crl-$cert_format $topfolder/keys/rsa/rsa-2048-cert-revoked-crl.$cert_format --enabled-key-data x509"
+-
+-    # NSS doesn't allow CRL verification by time (https://github.com/lsh123/xmlsec/issues/579)
+-    if [ "z$xmlsec_feature_crl_check_skip_time" = "zyes" ] ; then
+-        # this should succeed because CRL is not valid yet
+-        extra_message="CRL is not valid yet"
+-        execDSigTest $res_success \
+-            "" \
+-            "aleksey-xmldsig-01/enveloped-x509-missing-cert" \
+-            "sha256 rsa-sha256" \
+-            "x509" \
+-            "--verification-gmt-time 2026-03-10+00:00:00 --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --crl-$cert_format $topfolder/keys/rsa/rsa-2048-cert-revoked-crl.$cert_format --enabled-key-data x509"
+-    fi
+-
+-    # this should succeed too because we bypass all cert checks with --insecure mode
+-    extra_message="CRL is present but there is --insecure bypass"
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-x509-missing-cert" \
+-        "sha256 rsa-sha256" \
+-        "x509" \
+-        "--insecure --crl-$cert_format $topfolder/keys/rsa/rsa-2048-cert-revoked-crl.$cert_format --enabled-key-data x509"
+-
+-fi
+-
+-if [ "z$xmlsec_feature_crl_verification" = "zyes" ] ; then
+-    extra_message="Verify CRL: this should succeed because CRL is not verified"
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-x509-subjectname" \
+-        "sha512 rsa-sha512" \
+-        "rsa x509" \
+-        "--verification-gmt-time 2026-03-10+00:00:00 --crl-$cert_format $topfolder/keys/rsa/rsa-2048-cert-revoked-crl.$cert_format --untrusted-$cert_format $topfolder/keys/rsa/rsa-4096-cert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-    # NSS doesn't allow CRL verification by time (https://github.com/lsh123/xmlsec/issues/579)
+-    if [ "z$xmlsec_feature_crl_check_skip_time" = "zyes" ] ; then
+-        extra_message="Verify CRL: this should succeed because CRL is valid"
+-        execDSigTest $res_success \
+-            "" \
+-            "aleksey-xmldsig-01/enveloped-x509-subjectname" \
+-            "sha512 rsa-sha512" \
+-            "rsa x509" \
+-            "--verify-crls --verification-gmt-time 2026-03-20+00:00:00 --crl-$cert_format $topfolder/keys/rsa/rsa-2048-cert-revoked-crl.$cert_format --untrusted-$cert_format $topfolder/keys/rsa/rsa-4096-cert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-    fi
+-
+-    # this should fail because CRL is past due
+-    extra_message="Verify CRL: this should fail because CRL is past due"
+-    execDSigTest $res_fail \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-x509-subjectname" \
+-        "sha512 rsa-sha512" \
+-        "rsa x509" \
+-        "--verify-crls --verification-gmt-time 2026-05-01+00:00:00 --crl-$cert_format $topfolder/keys/rsa/rsa-2048-cert-revoked-crl.$cert_format --untrusted-$cert_format $topfolder/keys/rsa/rsa-4096-cert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-    # this should succeed because --insecure overwrites all verifications
+-    extra_message="Verify CRL: this should succeed because --insecure bypasses all verifications"
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-x509-subjectname" \
+-        "sha512 rsa-sha512" \
+-        "rsa x509" \
+-        "--insecure --verify-crls --verification-gmt-time 2026-03-01+00:00:00 --crl-$cert_format $topfolder/keys/rsa/rsa-2048-cert-revoked-crl.$cert_format --untrusted-$cert_format $topfolder/keys/rsa/rsa-4096-cert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data x509"
+-
+-fi
+-
+-
+-
+-if [ "z$xmlsec_feature_key_check" = "zyes" ] ; then
+-    # this should succeed because key verification is not requested (no --verify-keys option)
+-    extra_message="Successfully use key without verification"
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha1-rsa-sha1" \
+-        "sha1 rsa-sha1" \
+-        "x509" \
+-        "--pubkey-cert-$cert_format:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-cert.$cert_format --enabled-key-data key-name"
+-
+-    # this should fail because key cannot be verified without certificates
+-    extra_message="Negative test: key cannot be verified"
+-    execDSigTest $res_fail \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha1-rsa-sha1" \
+-        "sha1 rsa-sha1" \
+-        "x509" \
+-        "--verify-keys --pubkey-cert-$cert_format:TestKeyName-rsa-4096 $topfolder/keys/rsa/rsa-4096-cert.$cert_format --enabled-key-data key-name"
+-
+-    # this should fail because key cannot be verified at specified time
+-    extra_message="Negative test: key cannot be verified (cert is not yet valid)"
+-    execDSigTest $res_fail \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha1-rsa-sha1" \
+-        "sha1 rsa-sha1" \
+-        "x509" \
+-        "--verify-keys --verification-gmt-time 1980-01-01+00:00:00  --pubkey-cert-$cert_format:TestKeyName-rsa-4096  $topfolder/keys/rsa/rsa-4096-cert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data key-name"
+-
+-    # this should succeed because key can be verified
+-    extra_message="Successfully verify key"
+-    execDSigTest $res_success \
+-        "" \
+-        "aleksey-xmldsig-01/enveloped-sha1-rsa-sha1" \
+-        "sha1 rsa-sha1" \
+-        "x509" \
+-        "--verify-keys --pubkey-cert-$cert_format:TestKeyName-rsa-4096  $topfolder/keys/rsa/rsa-4096-cert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format --trusted-$cert_format $topfolder/keys/cacert.$cert_format --enabled-key-data key-name"
+-
+-fi
+-
+-
+-
+-##########################################################################
+-#
+-# merlin-xmldsig-twenty-three
+-#
+-##########################################################################
+-execDSigTest $res_success \
+-    "" \
+-    "merlin-xmldsig-twenty-three/signature-enveloped-dsa" \
+-    "enveloped-signature sha1 dsa-sha1" \
+-    "dsa" \
+-    "--enabled-key-data key-value,key-name,dsa" \
+-    "--enabled-key-data key-value,key-name,dsa $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123" \
+-    "--enabled-key-data key-value,key-name,dsa"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "merlin-xmldsig-twenty-three/signature-enveloping-dsa" \
+-    "sha1 dsa-sha1" \
+-    "dsa" \
+-    "--enabled-key-data key-value,key-name,dsa" \
+-    "--enabled-key-data key-value,key-name,dsa $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123" \
+-    "--enabled-key-data key-value,key-name,dsa"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "merlin-xmldsig-twenty-three/signature-enveloping-b64-dsa" \
+-    "base64 sha1 dsa-sha1" \
+-    "dsa" \
+-    "--enabled-key-data key-value,key-name,dsa" \
+-    "--enabled-key-data key-value,key-name,dsa $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123" \
+-    "--enabled-key-data key-value,key-name,dsa"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "merlin-xmldsig-twenty-three/signature-enveloping-hmac-sha1-40" \
+-    "sha1 hmac-sha1" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "merlin-xmldsig-twenty-three/signature-enveloping-hmac-sha1" \
+-    "sha1 hmac-sha1" \
+-    "hmac" \
+-    "--lax-key-search --hmackey $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin" \
+-    "--hmackey:TeskKeyName-Hmac $topfolder/keys/hmackey.bin"
+-
+-execDSigTest $res_success \
+-    "" \
+-    "merlin-xmldsig-twenty-three/signature-enveloping-rsa" \
+-    "sha1 rsa-sha1" \
+-    "rsa" \
+-    "--enabled-key-data key-value,key-name,rsa" \
+-    "--enabled-key-data key-value,key-name,rsa $priv_key_option:TestKeyName-rsa-2048 $topfolder/keys/rsa/rsa-2048-key.$priv_key_format --pwd secret123" \
+-    "--enabled-key-data key-value,key-name,rsa"
+-
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmldsig-twenty-three/signature-external-b64-dsa" \
 -    "base64 sha1 dsa-sha1" \
 -    "dsa" \
--    " $url_map_xml_stylesheet_b64_2005" \
--    "$priv_key_option $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_b64_2005" \
--    " $url_map_xml_stylesheet_b64_2005"
+-    "--enabled-reference-uris any --enabled-key-data key-value,key-name,dsa $url_map_xml_stylesheet_b64_2005" \
+-    "--enabled-reference-uris any --enabled-key-data key-value,key-name,dsa $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_b64_2005" \
+-    "--enabled-reference-uris any --enabled-key-data key-value,key-name,dsa $url_map_xml_stylesheet_b64_2005"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmldsig-twenty-three/signature-external-dsa" \
 -    "sha1 dsa-sha1" \
 -    "dsa" \
--    "$url_map_xml_stylesheet_2005" \
--    "$priv_key_option $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005" \
--    " $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any $url_map_xml_stylesheet_2005 --enabled-key-data key-value,key-name,dsa" \
+-    "--enabled-reference-uris any $url_map_xml_stylesheet_2005 --enabled-key-data key-value,key-name,dsa $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123" \
+-    "--enabled-reference-uris any $url_map_xml_stylesheet_2005 --enabled-key-data key-value,key-name,dsa"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmldsig-twenty-three/signature-keyname" \
 -    "sha1 dsa-sha1" \
 -    "dsa x509" \
--    "--pubkey-cert-$cert_format:Lugh $topfolder/merlin-xmldsig-twenty-three/certs/lugh-cert.$cert_format $url_map_xml_stylesheet_2005" \
--    "$priv_key_option:test-dsa $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005" \
--    "$priv_key_option:test-dsa $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any $url_map_xml_stylesheet_2005 --pubkey-cert-$cert_format:Lugh $topfolder/merlin-xmldsig-twenty-three/certs/lugh-cert.$cert_format" \
+-    "--enabled-reference-uris any $url_map_xml_stylesheet_2005 $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123" \
+-    "--enabled-reference-uris any $url_map_xml_stylesheet_2005 $pub_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-pubkey$rsa_pub_key_suffix.$pub_key_format"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmldsig-twenty-three/signature-x509-crt" \
 -    "sha1 dsa-sha1" \
 -    "dsa x509" \
--    "--trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
--    "$priv_key_option $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
--    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format $url_map_xml_stylesheet_2005"
+-
+-extra_message="Negative test: CRL is present"
+-execDSigTest $res_fail \
+-    "" \
+-    "merlin-xmldsig-twenty-three/signature-x509-crt-crl" \
+-    "sha1 rsa-sha1" \
+-    "rsa x509" \
+-    "--trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format $url_map_xml_stylesheet_2018"
+-
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmldsig-twenty-three/signature-x509-sn" \
 -    "sha1 dsa-sha1" \
 -    "dsa x509" \
--    "--trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --untrusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/badb.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
--    "$priv_key_option $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
--    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --untrusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/badb.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format $url_map_xml_stylesheet_2005"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmldsig-twenty-three/signature-x509-is" \
 -    "sha1 dsa-sha1" \
 -    "dsa x509" \
--    "--trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --untrusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/macha.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
--    "$priv_key_option $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
--    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --untrusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/macha.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format $url_map_xml_stylesheet_2005"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmldsig-twenty-three/signature-x509-ski" \
 -    "sha1 dsa-sha1" \
 -    "dsa x509" \
--    "--trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --untrusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/nemain.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
--    "$priv_key_option $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
--    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --untrusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/nemain.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
+-    "--enabled-reference-uris any $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format $url_map_xml_stylesheet_2005"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmldsig-twenty-three/signature-retrievalmethod-rawx509crt" \
 -    "sha1 dsa-sha1" \
 -    "dsa x509" \
--    "--trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --untrusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/nemain.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
--    "$priv_key_option $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
--    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --trusted-$cert_format $topfolder/keys/ca2cert.$cert_format $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --enabled-retrieval-method-uris remote --trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format --untrusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/nemain.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005" \
+-    "--enabled-reference-uris any --enabled-retrieval-method-uris remote --lax-key-search $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005"\
+-    "--enabled-reference-uris any --enabled-retrieval-method-uris remote  --trusted-$cert_format $topfolder/keys/cacert.$cert_format --trusted-$cert_format $topfolder/keys/ca2cert.$cert_format $url_map_xml_stylesheet_2005"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmldsig-twenty-three/signature" \
 -    "base64 xpath xslt enveloped-signature c14n-with-comments sha1 dsa-sha1" \
 -    "dsa x509" \
--    "--trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/merlin.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005 $url_map_xml_stylesheet_b64_2005" \
--    "$priv_key_option $topfolder/keys/dsakey.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005 $url_map_xml_stylesheet_b64_2005" \
--    "--trusted-$cert_format $topfolder/keys/cacert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format $url_map_xml_stylesheet_2005 $url_map_xml_stylesheet_b64_2005"
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/merlin.$cert_format --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005 $url_map_xml_stylesheet_b64_2005" \
+-    "--enabled-reference-uris any --lax-key-search $priv_key_option:TestKeyName-dsa-1024 $topfolder/keys/dsa/dsa-1024-key.$priv_key_format --pwd secret123 $url_map_xml_stylesheet_2005 $url_map_xml_stylesheet_b64_2005" \
+-    "--enabled-reference-uris any --trusted-$cert_format $topfolder/keys/cacert.$cert_format --untrusted-$cert_format $topfolder/keys/ca2cert.$cert_format $url_map_xml_stylesheet_2005 $url_map_xml_stylesheet_b64_2005"
 -
 -
 -##########################################################################
@@ -110,7 +1452,7 @@ index 9ad9d77..99166f9 100755
 -#
 -# While the main operation is signature (and this is why we have these
 -# tests here instead of testEnc.sh), these tests check the encryption
--# key transport/wrapper algorightms
+-# key transport/wrapper algorithms
 -#
 -##########################################################################
 -execDSigTest $res_success \
@@ -118,51 +1460,52 @@ index 9ad9d77..99166f9 100755
 -    "merlin-xmlenc-five/encsig-ripemd160-hmac-ripemd160-kw-tripledes" \
 -    "ripemd160 hmac-ripemd160 kw-tripledes" \
 -    "hmac des" \
--    "--keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005" \
--    "--session-key hmac-192 --keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005" \
--    "--keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005" \
+-    "--enabled-reference-uris any --session-key hmac-192 --keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005" \
+-    "--enabled-reference-uris any --keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmlenc-five/encsig-sha256-hmac-sha256-kw-aes128" \
 -    "sha256 hmac-sha256 kw-aes128" \
 -    "hmac aes" \
--    "--keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmlenc-five/encsig-sha384-hmac-sha384-kw-aes192" \
 -    "sha384 hmac-sha384 kw-aes192" \
 -    "hmac aes" \
--    "--keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmlenc-five/encsig-sha512-hmac-sha512-kw-aes256" \
 -    "sha512 hmac-sha512 kw-aes256" \
 -    "hmac aes" \
--    "--keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --keys-file $topfolder/merlin-xmlenc-five/keys.xml $url_map_xml_stylesheet_2005"
 -
 -execDSigTest $res_success \
 -    "" \
 -    "merlin-xmlenc-five/encsig-hmac-sha256-rsa-1_5" \
 -    "sha1 hmac-sha256 rsa-1_5" \
 -    "hmac rsa" \
--    "$priv_key_option $topfolder/merlin-xmlenc-five/rsapriv.$priv_key_format --pwd secret $url_map_xml_stylesheet_2005"
+-    "--enabled-reference-uris any --lax-key-search $priv_key_option $topfolder/merlin-xmlenc-five/rsapriv.$priv_key_format --pwd secret --verification-gmt-time 2005-01-01+10:00:00 $url_map_xml_stylesheet_2005"
 -
--execDSigTest $res_success \
--    "" \
--    "merlin-xmlenc-five/encsig-hmac-sha256-rsa-oaep-mgf1p" \
--    "sha1 hmac-sha256 rsa-oaep-mgf1p" \
--    "hmac rsa" \
--    "$priv_key_option $topfolder/merlin-xmlenc-five/rsapriv.$priv_key_format --pwd secret $url_map_xml_stylesheet_2005"
--
+-if [  "z$xmlsec_feature_rsa_oaep_sha1" = "zyes" -a "z$xmlsec_feature_rsa_oaep_different_digest_and_mgf1" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "" \
+-        "merlin-xmlenc-five/encsig-hmac-sha256-rsa-oaep-mgf1p" \
+-        "sha1 hmac-sha256 rsa-oaep-mgf1p sha1 sha1" \
+-        "hmac rsa" \
+-        "--enabled-reference-uris any --lax-key-search $priv_key_option $topfolder/merlin-xmlenc-five/rsapriv.$priv_key_format --pwd secret $url_map_xml_stylesheet_2005"
+-fi
 -
 -
  ##########################################################################
  #
  # merlin-exc-c14n-one
-@@ -757,20 +611,6 @@ execDSigTest $res_success \
+@@ -2502,20 +1006,6 @@ execDSigTest $res_success \
  #
  ##########################################################################
  
@@ -171,19 +1514,19 @@ index 9ad9d77..99166f9 100755
 -    "signature-big" \
 -    "base64 xslt xpath sha1 rsa-sha1" \
 -    "rsa x509" \
--    "--pubkey-cert-$cert_format certs/rsa-cert.$cert_format $url_map_rfc3161"
+-    "--enabled-reference-uris any --lax-key-search --pubkey-cert-$cert_format certs/rsa-cert.$cert_format $url_map_rfc3161"
 -
 -execDSigTest $res_success \
 -    "phaos-xmldsig-three" \
 -    "signature-dsa-detached" \
 -    "sha1 dsa-sha1" \
 -    "dsa x509" \
--    "--trusted-$cert_format certs/dsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
+-    "--enabled-reference-uris any --trusted-$cert_format certs/dsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
 -
  execDSigTest $res_success \
      "phaos-xmldsig-three" \
      "signature-dsa-enveloped" \
-@@ -785,13 +625,6 @@ execDSigTest $res_success \
+@@ -2530,13 +1020,6 @@ execDSigTest $res_success \
      "dsa x509" \
      "--trusted-$cert_format certs/dsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00"
  
@@ -192,155 +1535,144 @@ index 9ad9d77..99166f9 100755
 -    "signature-dsa-manifest" \
 -    "sha1 dsa-sha1" \
 -    "dsa x509" \
--    "--trusted-$cert_format certs/dsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
+-    "--enabled-reference-uris any --enabled-key-data key-value,dsa,x509 --trusted-$cert_format certs/dsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
 -
  execDSigTest $res_success \
      "phaos-xmldsig-three" \
      "signature-hmac-md5-c14n-enveloping" \
-@@ -799,27 +632,6 @@ execDSigTest $res_success \
+@@ -2544,27 +1027,6 @@ execDSigTest $res_success \
      "hmac" \
-     "--hmackey certs/hmackey.bin"
+     "--lax-key-search --hmackey certs/hmackey.bin"
  
 -execDSigTest $res_success \
 -    "phaos-xmldsig-three" \
 -    "signature-hmac-sha1-40-c14n-comments-detached" \
 -    "c14n-with-comments sha1 hmac-sha1" \
 -    "hmac" \
--    "--hmackey certs/hmackey.bin  $url_map_rfc3161"
+-    "--enabled-reference-uris any --lax-key-search --hmackey certs/hmackey.bin  $url_map_rfc3161"
 -
 -execDSigTest $res_success \
 -    "phaos-xmldsig-three" \
 -    "signature-hmac-sha1-40-exclusive-c14n-comments-detached" \
 -    "exc-c14n-with-comments sha1 hmac-sha1" \
 -    "hmac" \
--    "--hmackey certs/hmackey.bin $url_map_rfc3161"
+-    "--enabled-reference-uris any --lax-key-search --hmackey certs/hmackey.bin $url_map_rfc3161"
 -
 -execDSigTest $res_success \
 -    "phaos-xmldsig-three" \
 -    "signature-hmac-sha1-exclusive-c14n-comments-detached" \
 -    "exc-c14n-with-comments sha1 hmac-sha1" \
 -    "hmac" \
--    "--hmackey certs/hmackey.bin  $url_map_rfc3161"
+-    "--enabled-reference-uris any --lax-key-search --hmackey certs/hmackey.bin  $url_map_rfc3161"
 -
  execDSigTest $res_success \
      "phaos-xmldsig-three" \
      "signature-hmac-sha1-exclusive-c14n-enveloped" \
-@@ -827,41 +639,6 @@ execDSigTest $res_success \
+@@ -2572,50 +1034,7 @@ execDSigTest $res_success \
      "hmac" \
-     "--hmackey certs/hmackey.bin"
+     "--lax-key-search --hmackey certs/hmackey.bin"
  
 -execDSigTest $res_success \
 -    "phaos-xmldsig-three" \
 -    "signature-rsa-detached-b64-transform" \
 -    "base64 sha1 rsa-sha1" \
 -    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
--
--execDSigTest $res_success \
--    "phaos-xmldsig-three" \
--    "signature-rsa-detached" \
--    "sha1 rsa-sha1" \
--    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
+-    "--enabled-reference-uris any --enabled-key-data key-value,rsa,x509  --trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
 -
 -execDSigTest $res_success \
 -    "phaos-xmldsig-three" \
 -    "signature-rsa-detached-xpath-transform" \
 -    "xpath sha1 rsa-sha1" \
 -    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
+-    "--enabled-reference-uris any --enabled-key-data key-value,rsa,x509 --trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
 -
--execDSigTest $res_success \
--    "phaos-xmldsig-three" \
--    "signature-rsa-detached-xslt-transform-retrieval-method" \
--    "xslt sha1 rsa-sha1" \
--    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
 -
 -execDSigTest $res_success \
 -    "phaos-xmldsig-three" \
 -    "signature-rsa-detached-xslt-transform" \
 -    "xslt sha1 rsa-sha1" \
 -    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
--
- execDSigTest $res_success \
-     "phaos-xmldsig-three" \
-     "signature-rsa-enveloped" \
-@@ -876,48 +653,6 @@ execDSigTest $res_success \
-     "rsa x509" \
-     "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00"
- 
--execDSigTest $res_success \
--    "phaos-xmldsig-three" \
--    "signature-rsa-manifest-x509-data-cert-chain" \
--    "sha1 rsa-sha1" \
--    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
--
--execDSigTest $res_success \
--    "phaos-xmldsig-three" \
--    "signature-rsa-manifest-x509-data-cert" \
--    "sha1 rsa-sha1" \
--    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
--
--execDSigTest $res_success \
--    "phaos-xmldsig-three" \
--    "signature-rsa-manifest-x509-data-issuer-serial" \
--    "sha1 rsa-sha1" \
--    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --untrusted-$cert_format certs/rsa-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
--
--execDSigTest $res_success \
--    "phaos-xmldsig-three" \
--    "signature-rsa-manifest-x509-data-ski" \
--    "sha1 rsa-sha1" \
--    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --untrusted-$cert_format certs/rsa-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
--
--execDSigTest $res_success \
--    "phaos-xmldsig-three" \
--    "signature-rsa-manifest-x509-data-subject-name" \
--    "sha1 rsa-sha1" \
--    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --untrusted-$cert_format certs/rsa-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
+-    "--enabled-reference-uris any --enabled-key-data key-value,rsa,x509 --trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
 -
 -execDSigTest $res_success \
 -    "phaos-xmldsig-three" \
 -    "signature-rsa-manifest" \
 -    "sha1 rsa-sha1" \
 -    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
+-    "--enabled-reference-uris any --enabled-key-data key-value,rsa,x509 --trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
 -
- execDSigTest $res_success \
-     "phaos-xmldsig-three" \
-     "signature-rsa-xpath-transform-enveloped" \
-@@ -981,13 +716,6 @@ execDSigTest $res_success \
- ##########################################################################
- ##########################################################################
- echo "--------- Negative Testing ----------"
--execDSigTest $res_fail \
--    "" \
--    "merlin-xmldsig-twenty-three/signature-x509-crt-crl" \
--    "sha1 rsa-sha1" \
--    "rsa x509" \
--    "--trusted-$cert_format $topfolder/merlin-xmldsig-twenty-three/certs/ca.$cert_format $url_map_xml_stylesheet_2018"
+ if [ "z$xmlsec_feature_md5_certs" = "zyes" ] ; then
+-    execDSigTest $res_success \
+-        "phaos-xmldsig-three" \
+-        "signature-rsa-detached" \
+-        "sha1 rsa-sha1" \
+-        "rsa x509" \
+-        "--enabled-reference-uris any --trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
 -
- execDSigTest $res_fail \
-     "" \
-     "aleksey-xmldsig-01/enveloping-expired-cert" \
-@@ -1002,13 +730,6 @@ execDSigTest $res_fail \
-     "hmac" \
-     "--enabled-reference-uris empty --hmackey $topfolder/keys/hmackey.bin --dtd-file $topfolder/aleksey-xmldsig-01/dtd-hmac-91.dtd"
+-    execDSigTest $res_success \
+-        "phaos-xmldsig-three" \
+-        "signature-rsa-detached-xslt-transform-retrieval-method" \
+-        "xslt sha1 rsa-sha1" \
+-        "rsa x509" \
+-        "--enabled-reference-uris any --enabled-retrieval-method-uris remote --trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00  $url_map_rfc3161"
+-
+     execDSigTest $res_success \
+         "phaos-xmldsig-three" \
+         "signature-rsa-enveloped" \
+@@ -2630,41 +1049,6 @@ if [ "z$xmlsec_feature_md5_certs" = "zyes" ] ; then
+         "rsa x509" \
+         "--trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00"
  
+-    execDSigTest $res_success \
+-        "phaos-xmldsig-three" \
+-        "signature-rsa-manifest-x509-data-cert-chain" \
+-        "sha1 rsa-sha1" \
+-        "rsa x509" \
+-        "--enabled-reference-uris any --trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
+-
+-    execDSigTest $res_success \
+-        "phaos-xmldsig-three" \
+-        "signature-rsa-manifest-x509-data-cert" \
+-        "sha1 rsa-sha1" \
+-        "rsa x509" \
+-        "--enabled-reference-uris any --trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
+-
+-    execDSigTest $res_success \
+-        "phaos-xmldsig-three" \
+-        "signature-rsa-manifest-x509-data-issuer-serial" \
+-        "sha1 rsa-sha1" \
+-        "rsa x509" \
+-        "--enabled-reference-uris any --trusted-$cert_format certs/rsa-ca-cert.$cert_format --untrusted-$cert_format certs/rsa-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
+-
+-    execDSigTest $res_success \
+-        "phaos-xmldsig-three" \
+-        "signature-rsa-manifest-x509-data-ski" \
+-        "sha1 rsa-sha1" \
+-        "rsa x509" \
+-        "--enabled-reference-uris any --trusted-$cert_format certs/rsa-ca-cert.$cert_format --untrusted-$cert_format certs/rsa-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
+-
+-    execDSigTest $res_success \
+-        "phaos-xmldsig-three" \
+-        "signature-rsa-manifest-x509-data-subject-name" \
+-        "sha1 rsa-sha1" \
+-        "rsa x509" \
+-        "--enabled-reference-uris any --trusted-$cert_format certs/rsa-ca-cert.$cert_format --untrusted-$cert_format certs/rsa-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00 $url_map_rfc3161"
+-
+     execDSigTest $res_success \
+         "phaos-xmldsig-three" \
+         "signature-rsa-xpath-transform-enveloped" \
+@@ -2673,14 +1057,6 @@ if [ "z$xmlsec_feature_md5_certs" = "zyes" ] ; then
+         "--enabled-key-data key-value,rsa,x509 --trusted-$cert_format certs/rsa-ca-cert.$cert_format --verification-gmt-time 2009-01-01+10:00:00"
+ fi
+ 
+-extra_message="Negative test: bad retrieval method"
 -execDSigTest $res_fail \
 -    "phaos-xmldsig-three" \
 -    "signature-rsa-detached-xslt-transform-bad-retrieval-method" \
 -    "xslt sha1 rsa-sha1" \
 -    "rsa x509" \
--    "--trusted-$cert_format certs/rsa-ca-cert.$cert_format $url_map_rfc3161"
+-    "--enabled-key-data key-value,rsa,x509 --trusted-$cert_format certs/rsa-ca-cert.$cert_format $url_map_rfc3161"
 -
+ extra_message="Negative test: bad digest"
  execDSigTest $res_fail \
      "phaos-xmldsig-three" \
-     "signature-rsa-enveloped-bad-digest-val" \

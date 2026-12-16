@@ -1,15 +1,15 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Export macro declarations for Win32 platform.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_EXPORTS_H__
-#define __XMLSEC_EXPORTS_H__
+#ifndef XMLSEC_EXPORTS_H
+#define XMLSEC_EXPORTS_H
+/**
+ * @brief Platform-specific symbol visibility and export macros.
+ */
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,21 +18,18 @@ extern "C" {
 /* There are many variations of Windows */
 #if !defined(XMLSEC_WINDOWS)
 
-#if defined(WIN32) || defined(_WIN32) || defined(WINDOWS) || defined(_WINDOWS)
+#if defined(WIN32) || defined(_WIN32) || defined(__CYGWIN__) || defined(__MINGW32__) || defined(__MINGW64__) || defined(WINDOWS) || defined(_WINDOWS) || defined(_MSC_VER)
 #define XMLSEC_WINDOWS 1
-#elif defined(_MSC_VER)
-#define XMLSEC_WINDOWS 1
-#elif defined(__MINGW32__) || defined(__MINGW64__)
-#define XMLSEC_WINDOWS 1
-#elif defined(__CYGWIN__)
-#define XMLSEC_WINDOWS 1
-#endif /* */
+#endif /* defined(WIN32) || defined(_WIN32) || defined(__CYGWIN__) || defined(__MINGW32__) || defined(__MINGW64__) || defined(WINDOWS) || defined(_WINDOWS) || defined(_MSC_VER) */
 
 #endif /* !defined(XMLSEC_WINDOWS) */
 
-/* Now, the export fun begins. The following we must do for the
-   Windows platform. */
+/**
+ * The following must be done for the Windows platform to correctly
+ * export / import functions from the DLL.
+ */
 
+ /* XMLSEC_EXPORT macro should only be used in the "core" library */
 #if !defined XMLSEC_EXPORT
 #  if defined(XMLSEC_WINDOWS)
      /* if we compile libxmlsec itself: */
@@ -43,7 +40,7 @@ extern "C" {
 #        define XMLSEC_EXPORT extern
 #      endif
      /* if a client program includes this file: */
-#    else /* defined(IN_XMLSEC) */
+#    else
 #      if !defined(XMLSEC_STATIC)
 #        define XMLSEC_EXPORT __declspec(dllimport)
 #      else
@@ -53,13 +50,18 @@ extern "C" {
    /* This holds on all other platforms/compilers, which are easier to
       handle in regard to this. */
 #  else /* defined(XMLSEC_WINDOWS) */
-#    define XMLSEC_EXPORT
+#    if defined(__GNUC__) || defined(__clang__)
+#      define XMLSEC_EXPORT __attribute__((visibility("default")))
+#    else
+#      define XMLSEC_EXPORT
+#    endif
 #  endif /* defined(XMLSEC_WINDOWS) */
 #endif /* !defined XMLSEC_EXPORT */
 
+ /* XMLSEC_CRYPTO_EXPORT macro should only be used in the xmlsec-<crypto> libraries */
 #if !defined XMLSEC_CRYPTO_EXPORT
 #  if defined(XMLSEC_WINDOWS)
-     /* if we compile libxmlsec itself: */
+     /* if we compile libxmlsec-<crypto> itself: */
 #    if defined(IN_XMLSEC_CRYPTO)
 #      if !defined(XMLSEC_STATIC)
 #        define XMLSEC_CRYPTO_EXPORT __declspec(dllexport)
@@ -77,10 +79,16 @@ extern "C" {
    /* This holds on all other platforms/compilers, which are easier to
       handle in regard to this. */
 #  else  /* defined(XMLSEC_WINDOWS) */
-#    define XMLSEC_CRYPTO_EXPORT
+#    if defined(__GNUC__) || defined(__clang__)
+#      define XMLSEC_CRYPTO_EXPORT __attribute__((visibility("default")))
+#    else
+#      define XMLSEC_CRYPTO_EXPORT
+#    endif
 #  endif  /* defined(XMLSEC_WINDOWS) */
 #endif /* !defined XMLSEC_CRYPTO_EXPORT */
 
+
+ /* XMLSEC_EXPORT_VAR macro should only be used in the "core" and xmlsec-<crypto> libraries */
 #if !defined XMLSEC_EXPORT_VAR
 #  if defined(XMLSEC_WINDOWS)
      /* if we compile libxmlsec itself: */
@@ -92,7 +100,11 @@ extern "C" {
 #      endif
      /* if we compile libxmlsec-crypto itself: */
 #    elif defined(IN_XMLSEC_CRYPTO)
+#      if !defined(XMLSEC_STATIC)
+#        define XMLSEC_EXPORT_VAR __declspec(dllexport) extern
+#      else
 #        define XMLSEC_EXPORT_VAR extern
+#      endif
      /* if a client program includes this file: */
 #    else
 #      if !defined(XMLSEC_STATIC)
@@ -104,14 +116,16 @@ extern "C" {
    /* This holds on all other platforms/compilers, which are easier to
       handle in regard to this. */
 #  else /* defined(XMLSEC_WINDOWS) */
-#    define XMLSEC_EXPORT_VAR extern
+#    if defined(__GNUC__) || defined(__clang__)
+#      define XMLSEC_EXPORT_VAR __attribute__((visibility("default"))) extern
+#    else
+#      define XMLSEC_EXPORT_VAR extern
+#    endif
 #  endif  /* defined(XMLSEC_WINDOWS) */
-#endif
+#endif /* !defined XMLSEC_EXPORT_VAR */
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_EXPORTS_H__ */
-
-
+#endif /* XMLSEC_EXPORTS_H */

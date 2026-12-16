@@ -1,34 +1,26 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- *
- * This is free software; see Copyright file in the source
- * distribution for precise wording.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:keysstore
- * @Short_description: Keys store implementation for Microsoft Crypto API.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_mscrypto_keysstore
+ * @brief Keys store implementation for Microsoft Crypto API.
  * MSCrypto keys store that uses Simple Keys Store under the hood. Uses the
- * MS Certificate store as a backing store for the finding keys, but the
- * MS Certificate store not written to by the keys store.
+ * MS Certificate store as a backing store for finding keys, but the
+ * MS Certificate store is not written to by the keys store.
  * So, if store->findkey is done and the key is not found in the simple
  * keys store, the MS Certificate store is looked up.
  * Thus, the MS Certificate store can be used to pre-load keys and becomes
  * an alternate source of keys for xmlsec.
  */
-
 #include "globals.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-#include <windows.h>
-#include <wincrypt.h>
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/buffer.h>
@@ -54,12 +46,17 @@
 #define XMLSEC_MSCRYPTO_APP_DEFAULT_CERT_STORE_NAME XMLSEC_MSCRYPTO_APP_DEFAULT_CERT_STORE_NAME_A
 #endif /* UNICODE */
 
-/****************************************************************************
+/******************************************************************************
  *
  * MSCrypto Keys Store. Uses Simple Keys Store under the hood
  *
- ***************************************************************************/
-XMLSEC_KEY_STORE_DECLARE(MSCryptoKeysStore, xmlSecKeyStorePtr)
+  *****************************************************************************/
+ typedef struct _xmlSecMSCryptoKeysStoreCtx {
+    xmlSecKeyStorePtr   simpleKeyStore;
+    HCERTSTORE          hStoreHandle;
+} xmlSecMSCryptoKeysStoreCtx;
+
+XMLSEC_KEY_STORE_DECLARE(MSCryptoKeysStore, xmlSecMSCryptoKeysStoreCtx)
 #define xmlSecMSCryptoKeysStoreSize XMLSEC_KEY_STORE_SIZE(MSCryptoKeysStore)
 
 static int                      xmlSecMSCryptoKeysStoreInitialize   (xmlSecKeyStorePtr store);
@@ -79,18 +76,15 @@ static xmlSecKeyStoreKlass xmlSecMSCryptoKeysStoreKlass = {
     xmlSecMSCryptoKeysStoreInitialize,          /* xmlSecKeyStoreInitializeMethod initialize; */
     xmlSecMSCryptoKeysStoreFinalize,            /* xmlSecKeyStoreFinalizeMethod finalize; */
     xmlSecMSCryptoKeysStoreFindKey,             /* xmlSecKeyStoreFindKeyMethod findKey; */
+    NULL,                                       /* xmlSecKeyStoreFindKeyFromX509DataMethod findKeyFromX509Data; */
 
     /* reserved for the future */
     NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
 };
 
 /**
- * xmlSecMSCryptoKeysStoreGetKlass:
- *
- * The MSCrypto list based keys store klass.
- *
- * Returns: MSCrypto list based keys store klass.
+ * @brief The MSCrypto list based keys store klass.
+ * @return MSCrypto list based keys store klass.
  */
 xmlSecKeyStoreId
 xmlSecMSCryptoKeysStoreGetKlass(void) {
@@ -98,37 +92,32 @@ xmlSecMSCryptoKeysStoreGetKlass(void) {
 }
 
 /**
- * xmlSecMSCryptoKeysStoreAdoptKey:
- * @store:              the pointer to MSCrypto keys store.
- * @key:                the pointer to key.
- *
- * Adds @key to the @store.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Adds @p key to the @p store.
+ * @param store the pointer to MSCrypto keys store.
+ * @param key the pointer to key.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecMSCryptoKeysStoreAdoptKey(xmlSecKeyStorePtr store, xmlSecKeyPtr key) {
-    xmlSecKeyStorePtr *ss;
+    xmlSecMSCryptoKeysStoreCtx* ctx;
 
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecMSCryptoKeysStoreId), -1);
     xmlSecAssert2((key != NULL), -1);
 
-    ss = xmlSecMSCryptoKeysStoreGetCtx(store);
-    xmlSecAssert2(((ss != NULL) && (*ss != NULL) &&
-        (xmlSecKeyStoreCheckId(*ss, xmlSecSimpleKeysStoreId))), -1);
+    ctx = xmlSecMSCryptoKeysStoreGetCtx(store);
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->simpleKeyStore != NULL, -1);
+    xmlSecAssert2((xmlSecKeyStoreCheckId(ctx->simpleKeyStore, xmlSecSimpleKeysStoreId)), -1);
 
-    return (xmlSecSimpleKeysStoreAdoptKey(*ss, key));
+    return (xmlSecSimpleKeysStoreAdoptKey(ctx->simpleKeyStore, key));
 }
 
 /**
- * xmlSecMSCryptoKeysStoreLoad:
- * @store:              the pointer to MSCrypto keys store.
- * @uri:                the filename.
- * @keysMngr:           the pointer to associated keys manager.
- *
- * Reads keys from an XML file.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Reads keys from an XML file.
+ * @param store the pointer to MSCrypto keys store.
+ * @param uri the filename.
+ * @param keysMngr the pointer to associated keys manager.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecMSCryptoKeysStoreLoad(xmlSecKeyStorePtr store, const char *uri,
@@ -138,71 +127,31 @@ xmlSecMSCryptoKeysStoreLoad(xmlSecKeyStorePtr store, const char *uri,
 }
 
 /**
- * xmlSecMSCryptoKeysStoreSave:
- * @store:              the pointer to MSCrypto keys store.
- * @filename:           the filename.
- * @type:               the saved keys type (public, private, ...).
- *
- * Writes keys from @store to an XML file.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Writes keys from @p store to an XML file.
+ * @param store the pointer to MSCrypto keys store.
+ * @param filename the filename.
+ * @param type the saved keys type (public, private, ...).
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecMSCryptoKeysStoreSave(xmlSecKeyStorePtr store, const char *filename, xmlSecKeyDataType type) {
-    xmlSecKeyStorePtr *ss;
+    xmlSecMSCryptoKeysStoreCtx* ctx;
 
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecMSCryptoKeysStoreId), -1);
     xmlSecAssert2((filename != NULL), -1);
 
-    ss = xmlSecMSCryptoKeysStoreGetCtx(store);
-    xmlSecAssert2(((ss != NULL) && (*ss != NULL) &&
-                   (xmlSecKeyStoreCheckId(*ss, xmlSecSimpleKeysStoreId))), -1);
+    ctx = xmlSecMSCryptoKeysStoreGetCtx(store);
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->simpleKeyStore != NULL, -1);
+    xmlSecAssert2(xmlSecKeyStoreCheckId(ctx->simpleKeyStore, xmlSecSimpleKeysStoreId), -1);
 
-    return (xmlSecSimpleKeysStoreSave(*ss, filename, type));
+    return (xmlSecSimpleKeysStoreSave(ctx->simpleKeyStore, filename, type));
 }
 
-static int
-xmlSecMSCryptoKeysStoreInitialize(xmlSecKeyStorePtr store) {
-    xmlSecKeyStorePtr *ss;
-
-    xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecMSCryptoKeysStoreId), -1);
-
-    ss = xmlSecMSCryptoKeysStoreGetCtx(store);
-    xmlSecAssert2((*ss == NULL), -1);
-
-    *ss = xmlSecKeyStoreCreate(xmlSecSimpleKeysStoreId);
-    if(*ss == NULL) {
-        xmlSecInternalError("xmlSecKeyStoreCreate(xmlSecSimpleKeysStoreId)",
-                            xmlSecKeyStoreGetName(store));
-        return(-1);
-    }
-
-    return(0);
-}
-
-static void
-xmlSecMSCryptoKeysStoreFinalize(xmlSecKeyStorePtr store) {
-    xmlSecKeyStorePtr *ss;
-
-    xmlSecAssert(xmlSecKeyStoreCheckId(store, xmlSecMSCryptoKeysStoreId));
-
-    ss = xmlSecMSCryptoKeysStoreGetCtx(store);
-    xmlSecAssert((ss != NULL) && (*ss != NULL));
-
-    xmlSecKeyStoreDestroy(*ss);
-}
-
-static PCCERT_CONTEXT
-xmlSecMSCryptoKeysStoreFindCert(xmlSecKeyStorePtr store, const xmlChar* name,
-                                xmlSecKeyInfoCtxPtr keyInfoCtx) {
+static HCERTSTORE
+xmlSecMSCryptoOpenDefaultCertStore(void) {
     LPCTSTR storeName;
     HCERTSTORE hStoreHandle = NULL;
-    PCCERT_CONTEXT pCertContext = NULL;
-    LPTSTR wcName = NULL;
-
-    xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecMSCryptoKeysStoreId), NULL);
-    xmlSecAssert2(name != NULL, NULL);
-    xmlSecAssert2(keyInfoCtx != NULL, NULL);
 
     storeName = xmlSecMSCryptoAppGetCertStoreName();
     if(storeName == NULL) {
@@ -211,90 +160,199 @@ xmlSecMSCryptoKeysStoreFindCert(xmlSecKeyStorePtr store, const xmlChar* name,
 
     hStoreHandle = CertOpenSystemStore(0, storeName);
     if (NULL == hStoreHandle) {
-        xmlSecMSCryptoError2("CertOpenSystemStore",
-                             xmlSecKeyStoreGetName(store),
-                             "storeName=%s",
-                             xmlSecErrorsSafeString(storeName));
+        xmlChar* storeNameUtf8;
+
+        storeNameUtf8 = xmlSecWin32ConvertTstrToUtf8(storeName);
+        if(storeNameUtf8 != NULL) {
+            xmlSecMSCryptoError2("CertOpenSystemStore",
+                                 NULL,
+                                 "storeName=%s",
+                                 storeNameUtf8);
+            xmlFree(storeNameUtf8);
+        } else {
+            xmlSecMSCryptoError("CertOpenSystemStore", NULL);
+        }
         return(NULL);
     }
 
-    /* convert name to unicode */
-    wcName = xmlSecWin32ConvertUtf8ToTstr(name);
-    if(wcName == NULL) {
+    return(hStoreHandle);
+}
+
+static int
+xmlSecMSCryptoKeysStoreInitialize(xmlSecKeyStorePtr store) {
+    xmlSecMSCryptoKeysStoreCtx* ctx;
+
+    xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecMSCryptoKeysStoreId), -1);
+
+    ctx = xmlSecMSCryptoKeysStoreGetCtx(store);
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->simpleKeyStore == NULL, -1);
+    xmlSecAssert2(ctx->hStoreHandle == NULL, -1);
+
+    ctx->simpleKeyStore = xmlSecKeyStoreCreate(xmlSecSimpleKeysStoreId);
+    if(ctx->simpleKeyStore == NULL) {
+        xmlSecInternalError("xmlSecKeyStoreCreate(xmlSecSimpleKeysStoreId)", xmlSecKeyStoreGetName(store));
+        return(-1);
+    }
+
+    ctx->hStoreHandle = xmlSecMSCryptoOpenDefaultCertStore();
+    if(ctx->hStoreHandle == NULL) {
+        xmlSecInternalError("xmlSecMSCryptoOpenDefaultCertStore", xmlSecKeyStoreGetName(store));
+        return(-1);
+    }
+
+    return(0);
+}
+
+static void
+xmlSecMSCryptoKeysStoreFinalize(xmlSecKeyStorePtr store) {
+    xmlSecMSCryptoKeysStoreCtx* ctx;
+
+    xmlSecAssert(xmlSecKeyStoreCheckId(store, xmlSecMSCryptoKeysStoreId));
+
+    ctx = xmlSecMSCryptoKeysStoreGetCtx(store);
+    xmlSecAssert(ctx != NULL);
+
+    if(ctx->hStoreHandle != NULL) {
+        if (!CertCloseStore(ctx->hStoreHandle, XMLSEC_CLOSE_STORE_FLAG)) {
+            xmlSecMSCryptoError("CertCloseStore", xmlSecKeyStoreGetName(store));
+            /* cleanup: the returned cert context may still reference the closed store
+            * (see the todo note above); nothing else can be done here */
+        }
+        ctx->hStoreHandle = NULL;
+    }
+
+    if(ctx->simpleKeyStore != NULL) {
+        xmlSecKeyStoreDestroy(ctx->simpleKeyStore);
+        ctx->simpleKeyStore = NULL;
+    }
+}
+
+
+static PCCERT_CONTEXT
+xmlSecMSCryptoKeysStoreFindCert(xmlSecKeyStorePtr store, HCERTSTORE hStoreHandle, const xmlChar* name) {
+    PCCERT_CONTEXT pCertContext = NULL;
+    LPTSTR tstrName = NULL;
+
+    xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecMSCryptoKeysStoreId), NULL);
+    xmlSecAssert2(hStoreHandle != NULL, NULL);
+    xmlSecAssert2(name != NULL, NULL);
+
+    /* convert name to TSTR */
+    tstrName = xmlSecWin32ConvertUtf8ToTstr(name);
+    if(tstrName == NULL) {
         xmlSecInternalError("xmlSecWin32ConvertUtf8ToTstr(name)",
                             xmlSecKeyStoreGetName(store));
-        CertCloseStore(hStoreHandle, 0);
         return(NULL);
     }
 
     /* first attempt: try to find the cert with a full blown subject dn */
+#ifndef XMLSEC_NO_X509
     if(NULL == pCertContext) {
         pCertContext = xmlSecMSCryptoX509FindCertBySubject(
             hStoreHandle,
-            wcName,
+            tstrName,
             X509_ASN_ENCODING | PKCS_7_ASN_ENCODING);
     }
+#endif /* XMLSEC_NO_X509 */
 
     /*
-     * Try ro find certificate with name="Friendly Name"
+     * Try to find certificate with name="Friendly Name". This is an O(N)
+     * enumeration over the store: a targeted CertFindCertificateInStore() match
+     * is not possible because CERT_FIND_PROPERTY is an existence check, not a
+     * value match on the friendly-name string.
      */
     if (NULL == pCertContext) {
         DWORD dwPropSize;
+        DWORD dwAllocSize;
+        DWORD dwFetchSize;
         PBYTE pbFriendlyName;
         PCCERT_CONTEXT pCertCtxIter = NULL;
+        LPWSTR lpwName;
 
+        /* convert name to unicode */
+        lpwName = xmlSecWin32ConvertUtf8ToUnicode(name);
+        if (lpwName == NULL) {
+            xmlSecInternalError("xmlSecWin32ConvertUtf8ToUnicode(name)",
+                                xmlSecKeyStoreGetName(store));
+            xmlFree(tstrName);
+            return(NULL);
+        }
 
         while (1) {
-           pCertCtxIter = CertEnumCertificatesInStore(hStoreHandle, pCertCtxIter);
+            /* CertEnumCertificatesInStore automatically frees the previous certificate context (see
+             * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore) */
+            pCertCtxIter = CertEnumCertificatesInStore(hStoreHandle, pCertCtxIter);
             if(pCertCtxIter == NULL) {
                 break;
             }
 
+            /* CertGetCertificateContextProperty takes a generic LPVOID and has
+             * no _A/_W variant; the friendly-name property (CERT_FRIENDLY_NAME_PROP_ID)
+             * is always a NULL-terminated UTF-16 string, so it can be compared
+             * with lstrcmpW regardless of the library's TCHAR width */
             if (TRUE != CertGetCertificateContextProperty(pCertCtxIter,
                                                       CERT_FRIENDLY_NAME_PROP_ID,
                                                       NULL,
                                                       &dwPropSize)) {
                 continue;
             }
+            dwAllocSize = dwPropSize + 2;   /* +2: guaranteed UTF-16 NUL terminator */
 
-            pbFriendlyName = xmlMalloc(dwPropSize);
+            pbFriendlyName = xmlMalloc(dwAllocSize);
             if(pbFriendlyName == NULL) {
-                xmlSecMallocError(dwPropSize, xmlSecKeyStoreGetName(store));
-                xmlFree(wcName);
-                CertCloseStore(hStoreHandle, 0);
+                xmlSecMallocError(dwAllocSize, xmlSecKeyStoreGetName(store));
+                xmlFree(lpwName);
+                xmlFree(tstrName);
+                CertFreeCertificateContext(pCertCtxIter);
                 return(NULL);
             }
-
+            dwFetchSize = dwAllocSize;    /* input to the fetch: buffer capacity */
             if (TRUE != CertGetCertificateContextProperty(pCertCtxIter,
                                                       CERT_FRIENDLY_NAME_PROP_ID,
                                                       pbFriendlyName,
-                                                      &dwPropSize)) {
+                                                      &dwFetchSize)) {
                 xmlFree(pbFriendlyName);
                 continue;
             }
 
+            /* The friendly-name property lives in a mutable OS-owned collection, so its
+             * size can theoretically differ between the probe and the fetch; reject
+             * anything that does not fit the allocation made from the probe. */
+            if ((dwFetchSize == 0) || (dwFetchSize > dwPropSize)) {
+                xmlSecMSCryptoError("CertGetCertificateContextProperty",
+                                    xmlSecKeyStoreGetName(store));
+                xmlFree(pbFriendlyName);
+                continue;
+            }
+
+            /* guarantee the NULL terminator based on the actual fetched size */
+            pbFriendlyName[dwFetchSize] = 0;
+            pbFriendlyName[dwFetchSize + 1] = 0;
+
             /* Compare FriendlyName to name */
-            if (!lstrcmp(wcName, (LPCTSTR)pbFriendlyName)) {
+            if (lstrcmpW(lpwName, (LPCWSTR)pbFriendlyName) == 0) {
               pCertContext = pCertCtxIter;
+              pCertCtxIter = NULL; /* just in case */
               xmlFree(pbFriendlyName);
               break;
             }
             xmlFree(pbFriendlyName);
         }
-    }
 
-    /* We don't give up easily, now try to find cert with part of the name
-     */
+        xmlFree(lpwName);
+    }
+    /* We don't give up easily, now try to find cert with part of the name.
+     * This is an indexed lookup. */
     if (NULL == pCertContext) {
         pCertContext = CertFindCertificateInStore(
             hStoreHandle,
             X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
             0,
             CERT_FIND_SUBJECT_STR,
-            wcName,
+            tstrName,
             NULL);
     }
-
 
     /* We could do the following here:
      * It would be nice if we could locate the cert with issuer name and
@@ -306,18 +364,14 @@ xmlSecMSCryptoKeysStoreFindCert(xmlSecKeyStorePtr store, const xmlChar* name,
 
     /* OK, I give up, I'm gone :( */
 
-    /* aleksey todo: is it a right idea to close store if we have a handle to
-     * a cert in this store? */
-    xmlFree(wcName);
-    CertCloseStore(hStoreHandle, 0);
+    xmlFree(tstrName);
     return(pCertContext);
 }
-
 
 static xmlSecKeyPtr
 xmlSecMSCryptoKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name,
                                xmlSecKeyInfoCtxPtr keyInfoCtx) {
-    xmlSecKeyStorePtr* ss;
+    xmlSecMSCryptoKeysStoreCtx* ctx;
     xmlSecKeyPtr key = NULL;
     xmlSecKeyReqPtr keyReq = NULL;
     PCCERT_CONTEXT pCertContext = NULL;
@@ -330,11 +384,13 @@ xmlSecMSCryptoKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name,
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecMSCryptoKeysStoreId), NULL);
     xmlSecAssert2(keyInfoCtx != NULL, NULL);
 
-    ss = xmlSecMSCryptoKeysStoreGetCtx(store);
-    xmlSecAssert2(((ss != NULL) && (*ss != NULL)), NULL);
+    ctx = xmlSecMSCryptoKeysStoreGetCtx(store);
+    xmlSecAssert2(ctx != NULL, NULL);
+    xmlSecAssert2(ctx->simpleKeyStore != NULL, NULL);
+    xmlSecAssert2(ctx->hStoreHandle != NULL, NULL);
 
     /* first try to find key in the simple keys store */
-    key = xmlSecKeyStoreFindKey(*ss, name, keyInfoCtx);
+    key = xmlSecKeyStoreFindKey(ctx->simpleKeyStore, name, keyInfoCtx);
     if (key != NULL) {
         return (key);
     }
@@ -353,53 +409,50 @@ xmlSecMSCryptoKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name,
     */
     keyReq = &(keyInfoCtx->keyReq);
     if (keyReq->keyType & (xmlSecKeyDataTypePublic | xmlSecKeyDataTypePrivate)) {
-        pCertContext = xmlSecMSCryptoKeysStoreFindCert(store, name, keyInfoCtx);
+        pCertContext = xmlSecMSCryptoKeysStoreFindCert(store, ctx->hStoreHandle, name);
         if(pCertContext == NULL) {
             goto done;
         }
 
+#ifndef XMLSEC_NO_X509
         /* set cert in x509 data */
         x509Data = xmlSecKeyDataCreate(xmlSecMSCryptoKeyDataX509Id);
         if(x509Data == NULL) {
-            xmlSecInternalError("xmlSecKeyDataCreate",
-                                xmlSecKeyDataGetName(x509Data));
+            xmlSecInternalError("xmlSecKeyDataCreate", xmlSecKeyStoreGetName(store));
             goto done;
         }
 
         pCertContext2 = CertDuplicateCertificateContext(pCertContext);
         if (NULL == pCertContext2) {
-            xmlSecMSCryptoError("CertDuplicateCertificateContext",
-                                xmlSecKeyDataGetName(x509Data));
+            xmlSecMSCryptoError("CertDuplicateCertificateContext", xmlSecKeyStoreGetName(store));
             goto done;
         }
 
         ret = xmlSecMSCryptoKeyDataX509AdoptCert(x509Data, pCertContext2);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptCert",
-                                xmlSecKeyDataGetName(x509Data));
+            xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptCert", xmlSecKeyStoreGetName(store));
             goto done;
         }
         pCertContext2 = NULL;
 
         pCertContext2 = CertDuplicateCertificateContext(pCertContext);
         if (NULL == pCertContext2) {
-            xmlSecMSCryptoError("CertDuplicateCertificateContext",
-                                xmlSecKeyDataGetName(x509Data));
+            xmlSecMSCryptoError("CertDuplicateCertificateContext", xmlSecKeyStoreGetName(store));
             goto done;
         }
 
         ret = xmlSecMSCryptoKeyDataX509AdoptKeyCert(x509Data, pCertContext2);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptKeyCert",
-                                xmlSecKeyDataGetName(x509Data));
+            xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptKeyCert", xmlSecKeyStoreGetName(store));
             goto done;
         }
         pCertContext2 = NULL;
+#endif /* XMLSEC_NO_X509 */
 
         /* set cert in key data */
         data = xmlSecMSCryptoCertAdopt(pCertContext, keyReq->keyType);
         if(data == NULL) {
-            xmlSecInternalError("xmlSecMSCryptoCertAdopt", NULL);
+            xmlSecInternalError("xmlSecMSCryptoCertAdopt", xmlSecKeyStoreGetName(store));
             goto done;
         }
         pCertContext = NULL;
@@ -407,36 +460,35 @@ xmlSecMSCryptoKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name,
         /* create key and add key data and x509 data to it */
         key = xmlSecKeyCreate();
         if (key == NULL) {
-            xmlSecInternalError("xmlSecKeyCreate", NULL);
+            xmlSecInternalError("xmlSecKeyCreate", xmlSecKeyStoreGetName(store));
             goto done;
         }
 
         ret = xmlSecKeySetValue(key, data);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecKeySetValue",
-                                xmlSecKeyDataGetName(data));
+            xmlSecInternalError("xmlSecKeySetValue", xmlSecKeyStoreGetName(store));
             goto done;
         }
         data = NULL;
 
+#ifndef XMLSEC_NO_X509
         ret = xmlSecKeyAdoptData(key, x509Data);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecKeyAdoptData",
-                                xmlSecKeyDataGetName(x509Data));
+            xmlSecInternalError("xmlSecKeyAdoptData", xmlSecKeyStoreGetName(store));
             goto done;
         }
         x509Data = NULL;
+#endif /* XMLSEC_NO_X509 */
 
         /* Set the name of the key to the given name */
         ret = xmlSecKeySetName(key, name);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecKeySetName",
-                                xmlSecKeyStoreGetName(store));
+            xmlSecInternalError("xmlSecKeySetName", xmlSecKeyStoreGetName(store));
             goto done;
         }
 
-        /* now that we have a key, make sure it is valid and let the simple
-        * store adopt it */
+        /* now that we have a key, make sure it is valid; the key is returned
+        * to the caller (it is not cached in the simple store) */
         if (xmlSecKeyIsValid(key)) {
             res = key;
             key = NULL;

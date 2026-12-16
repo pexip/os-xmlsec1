@@ -1,20 +1,15 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2003 America Online, Inc.  All rights reserved.
  */
 /**
- * SECTION:digests
- * @Short_description: Digests transforms implementation for NSS.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_nss_crypto
+ * @brief Digests transforms implementation for NSS.
  */
-
 #include "globals.h"
 
 #include <string.h>
@@ -25,6 +20,7 @@
 #include <pk11pub.h>
 
 #include <xmlsec/xmlsec.h>
+#include <xmlsec/buffer.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
@@ -33,14 +29,13 @@
 #include <xmlsec/nss/crypto.h>
 
 #include "../cast_helpers.h"
+#include "private.h"
 
-#define XMLSEC_NSS_MAX_DIGEST_SIZE              64
-
-/**************************************************************************
+/******************************************************************************
  *
  * Internal NSS Digest CTX
  *
- *****************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecNssDigestCtx              xmlSecNssDigestCtx, *xmlSecNssDigestCtxPtr;
 struct _xmlSecNssDigestCtx {
     SECOidData*         digest;
@@ -55,7 +50,7 @@ struct _xmlSecNssDigestCtx {
  *
  * xmlSecTransform + xmlSecNssDigestCtx
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(NssDigest, xmlSecNssDigestCtx)
 #define xmlSecNssDigestSize XMLSEC_TRANSFORM_SIZE(NssDigest)
 
@@ -70,14 +65,99 @@ static int      xmlSecNssDigestExecute                  (xmlSecTransformPtr tran
                                                          int last,
                                                          xmlSecTransformCtxPtr transformCtx);
 
+/* Helper macros to define the transform klass */
+#define XMLSEC_NSS_DIGEST_KLASS_EX(name, readNode)                                                      \
+static xmlSecTransformKlass xmlSecNss ## name ## Klass = {                                              \
+    /* klass/object sizes */                                                                            \
+    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */                              \
+    xmlSecNssDigestSize,                        /* xmlSecSize objSize */                                \
+    /* data */                                                                                          \
+    xmlSecName ## name,                         /* const xmlChar* name; */                              \
+    xmlSecHref ## name,                         /* const xmlChar* href; */                              \
+    xmlSecTransformUsageDigestMethod,           /* xmlSecTransformUsage usage; */                       \
+    /* methods */                                                                                       \
+    xmlSecNssDigestInitialize,                  /* xmlSecTransformInitializeMethod initialize; */       \
+    xmlSecNssDigestFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */           \
+    readNode,                                   /* xmlSecTransformNodeReadMethod readNode; */           \
+    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */         \
+    NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */         \
+    NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */               \
+    xmlSecNssDigestVerify,                      /* xmlSecTransformVerifyMethod verify; */               \
+    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */     \
+    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */             \
+    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */               \
+    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */             \
+    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */               \
+    xmlSecNssDigestExecute,                     /* xmlSecTransformExecuteMethod execute; */             \
+    NULL,                                       /* void* reserved0; */                                  \
+    NULL,                                       /* void* reserved1; */                                  \
+};
+
+#define XMLSEC_NSS_DIGEST_KLASS(name)                                                                   \
+    XMLSEC_NSS_DIGEST_KLASS_EX(name, NULL)
+
+SECOidTag
+xmlSecNssGetDigestFromHref(const xmlChar* href) {
+    if(href == NULL) {
+#ifndef XMLSEC_NO_SHA256
+        return(SEC_OID_SHA256);
+#else  /* XMLSEC_NO_SHA256 */
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL, "SHA256 is disabled; href=%s", xmlSecErrorsSafeString(href));
+        return(SEC_OID_UNKNOWN);
+#endif /* XMLSEC_NO_SHA256 */
+    } else
+
+#ifndef XMLSEC_NO_SHA1
+    if(xmlStrcmp(href, xmlSecHrefSha1) == 0) {
+        return(SEC_OID_SHA1);
+    } else
+#endif /* XMLSEC_NO_SHA1 */
+
+#ifndef XMLSEC_NO_SHA224
+    if(xmlStrcmp(href, xmlSecHrefSha224) == 0) {
+        return(SEC_OID_SHA224);
+    } else
+#endif /* XMLSEC_NO_SHA224 */
+
+#ifndef XMLSEC_NO_SHA256
+    if(xmlStrcmp(href, xmlSecHrefSha256) == 0) {
+        return(SEC_OID_SHA256);
+    } else
+#endif /* XMLSEC_NO_SHA256 */
+
+#ifndef XMLSEC_NO_SHA384
+    if(xmlStrcmp(href, xmlSecHrefSha384) == 0) {
+        return(SEC_OID_SHA384);
+    } else
+#endif /* XMLSEC_NO_SHA384 */
+
+#ifndef XMLSEC_NO_SHA512
+    if(xmlStrcmp(href, xmlSecHrefSha512) == 0) {
+        return(SEC_OID_SHA512);
+    } else
+#endif /* XMLSEC_NO_SHA512 */
+
+#ifndef XMLSEC_NO_SHA3
+    if(xmlStrcmp(href, xmlSecHrefSha3_224) == 0) {
+        return(SEC_OID_SHA3_224);
+    } else if(xmlStrcmp(href, xmlSecHrefSha3_256) == 0) {
+        return(SEC_OID_SHA3_256);
+    } else if(xmlStrcmp(href, xmlSecHrefSha3_384) == 0) {
+        return(SEC_OID_SHA3_384);
+    } else if(xmlStrcmp(href, xmlSecHrefSha3_512) == 0) {
+        return(SEC_OID_SHA3_512);
+    } else
+#endif /* XMLSEC_NO_SHA3 */
+
+    {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
+            "href=%s", xmlSecErrorsSafeString(href));
+        return(SEC_OID_UNKNOWN);
+    }
+}
+
 static int
 xmlSecNssDigestCheckId(xmlSecTransformPtr transform) {
-
-#ifndef XMLSEC_NO_MD5
-    if(xmlSecTransformCheckId(transform, xmlSecNssTransformMd5Id)) {
-        return(1);
-    }
-#endif /* XMLSEC_NO_MD5 */
 
 #ifndef XMLSEC_NO_SHA1
     if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha1Id)) {
@@ -109,6 +189,21 @@ xmlSecNssDigestCheckId(xmlSecTransformPtr transform) {
     }
 #endif /* XMLSEC_NO_SHA512 */
 
+#ifndef XMLSEC_NO_SHA3
+    if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha3_224Id)) {
+        return(1);
+    }
+    if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha3_256Id)) {
+        return(1);
+    }
+    if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha3_384Id)) {
+        return(1);
+    }
+    if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha3_512Id)) {
+        return(1);
+    }
+#endif /* XMLSEC_NO_SHA3 */
+
     return(0);
 }
 
@@ -124,12 +219,6 @@ xmlSecNssDigestInitialize(xmlSecTransformPtr transform) {
 
     /* initialize context */
     memset(ctx, 0, sizeof(xmlSecNssDigestCtx));
-
-#ifndef XMLSEC_NO_MD5
-    if(xmlSecTransformCheckId(transform, xmlSecNssTransformMd5Id)) {
-        ctx->digest = SECOID_FindOIDByTag(SEC_OID_MD5);
-    } else
-#endif /* XMLSEC_NO_MD5 */
 
 #ifndef XMLSEC_NO_SHA1
     if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha1Id)) {
@@ -161,8 +250,23 @@ xmlSecNssDigestInitialize(xmlSecTransformPtr transform) {
     } else
 #endif /* XMLSEC_NO_SHA512 */
 
+#ifndef XMLSEC_NO_SHA3
+    if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha3_224Id)) {
+        ctx->digest = SECOID_FindOIDByTag(SEC_OID_SHA3_224);
+    } else
+    if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha3_256Id)) {
+        ctx->digest = SECOID_FindOIDByTag(SEC_OID_SHA3_256);
+    } else
+    if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha3_384Id)) {
+        ctx->digest = SECOID_FindOIDByTag(SEC_OID_SHA3_384);
+    } else
+    if(xmlSecTransformCheckId(transform, xmlSecNssTransformSha3_512Id)) {
+        ctx->digest = SECOID_FindOIDByTag(SEC_OID_SHA3_512);
+    } else
+#endif /* XMLSEC_NO_SHA3 */
+
     if(1) {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -201,6 +305,7 @@ xmlSecNssDigestVerify(xmlSecTransformPtr transform,
                         const xmlSecByte* data, xmlSecSize dataSize,
                         xmlSecTransformCtxPtr transformCtx) {
     xmlSecNssDigestCtxPtr ctx;
+    int ret;
 
     xmlSecAssert2(xmlSecNssDigestCheckId(transform), -1);
     xmlSecAssert2(transform->operation == xmlSecTransformOperationVerify, -1);
@@ -221,7 +326,12 @@ xmlSecNssDigestVerify(xmlSecTransformPtr transform,
         return(0);
     }
 
-    if(memcmp(ctx->dgst, data, dataSize) != 0) {
+    ret = xmlSecMemEqual(ctx->dgst, data, dataSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMemEqual", xmlSecTransformGetName(transform));
+        return(-1);
+    }
+    if(ret == 0) {
         xmlSecInvalidDataError("data and digest do not match",
                 xmlSecTransformGetName(transform));
         transform->status = xmlSecTransformStatusFail;
@@ -269,7 +379,7 @@ xmlSecNssDigestExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
 
             XMLSEC_SAFE_CAST_SIZE_TO_UINT(inSize, inLen, return(-1), xmlSecTransformGetName(transform));
             rv = PK11_DigestOp(ctx->digestCtx, xmlSecBufferGetData(in), inLen);
-            if (rv != SECSuccess) {
+            if(rv != SECSuccess) {
                 xmlSecNssError("PK11_DigestOp", xmlSecTransformGetName(transform));
                 return(-1);
             }
@@ -291,7 +401,7 @@ xmlSecNssDigestExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
                 return(-1);
             }
             xmlSecAssert2(dgstSize > 0, -1);
-            ctx->dgstSize =dgstSize;
+            ctx->dgstSize = dgstSize;
 
             if(transform->operation == xmlSecTransformOperationSign) {
                 ret = xmlSecBufferAppend(out, ctx->dgst, ctx->dgstSize);
@@ -307,103 +417,24 @@ xmlSecNssDigestExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
     return(0);
 }
 
-#ifndef XMLSEC_NO_MD5
-/******************************************************************************
- *
- * Md5 Digest transforms
- *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecNssMd5Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecNssDigestSize,                        /* xmlSecSize objSize */
-
-    /* data */
-    xmlSecNameMd5,                              /* const xmlChar* name; */
-    xmlSecHrefMd5,                              /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,           /* xmlSecTransformUsage usage; */
-
-    /* methods */
-    xmlSecNssDigestInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecNssDigestFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecNssDigestVerify,                      /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecNssDigestExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
-
-/**
- * xmlSecNssTransformMd5GetKlass:
- *
- * MD5 digest transform klass.
- *
- * Returns: pointer to MD5 digest transform klass.
- */
-xmlSecTransformId
-xmlSecNssTransformMd5GetKlass(void) {
-    return(&xmlSecNssMd5Klass);
-}
-#endif /* XMLSEC_NO_MD5 */
-
-
 #ifndef XMLSEC_NO_SHA1
 /******************************************************************************
  *
  * SHA1 Digest transforms
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecNssSha1Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecNssDigestSize,                        /* xmlSecSize objSize */
-
-    /* data */
-    xmlSecNameSha1,                             /* const xmlChar* name; */
-    xmlSecHrefSha1,                             /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,           /* xmlSecTransformUsage usage; */
-
-    /* methods */
-    xmlSecNssDigestInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecNssDigestFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecNssDigestVerify,                      /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecNssDigestExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_NSS_DIGEST_KLASS(Sha1)
 
 /**
- * xmlSecNssTransformSha1GetKlass:
- *
- * SHA-1 digest transform klass.
- *
- * Returns: pointer to SHA-1 digest transform klass.
+ * @brief SHA-1 digest transform klass.
+ * @return pointer to SHA-1 digest transform klass.
  */
 xmlSecTransformId
 xmlSecNssTransformSha1GetKlass(void) {
@@ -414,44 +445,14 @@ xmlSecNssTransformSha1GetKlass(void) {
 #ifndef XMLSEC_NO_SHA224
 /******************************************************************************
  *
- * SHA224 Digest transforms
+ * SHA-224 digest transforms
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecNssSha224Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecNssDigestSize,                        /* xmlSecSize objSize */
-
-    /* data */
-    xmlSecNameSha224,                           /* const xmlChar* name; */
-    xmlSecHrefSha224,                           /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,           /* xmlSecTransformUsage usage; */
-
-    /* methods */
-    xmlSecNssDigestInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecNssDigestFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecNssDigestVerify,                      /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecNssDigestExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_NSS_DIGEST_KLASS(Sha224)
 
 /**
- * xmlSecNssTransformSha224GetKlass:
- *
- * SHA224 digest transform klass.
- *
- * Returns: pointer to SHA224 digest transform klass.
+ * @brief SHA-224 digest transform klass.
+ * @return pointer to SHA-224 digest transform klass.
  */
 xmlSecTransformId
 xmlSecNssTransformSha224GetKlass(void) {
@@ -462,44 +463,14 @@ xmlSecNssTransformSha224GetKlass(void) {
 #ifndef XMLSEC_NO_SHA256
 /******************************************************************************
  *
- * SHA256 Digest transforms
+ * SHA-256 digest transforms
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecNssSha256Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecNssDigestSize,                        /* xmlSecSize objSize */
-
-    /* data */
-    xmlSecNameSha256,                           /* const xmlChar* name; */
-    xmlSecHrefSha256,                           /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,           /* xmlSecTransformUsage usage; */
-
-    /* methods */
-    xmlSecNssDigestInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecNssDigestFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecNssDigestVerify,                      /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecNssDigestExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_NSS_DIGEST_KLASS(Sha256)
 
 /**
- * xmlSecNssTransformSha256GetKlass:
- *
- * SHA256 digest transform klass.
- *
- * Returns: pointer to SHA256 digest transform klass.
+ * @brief SHA-256 digest transform klass.
+ * @return pointer to SHA-256 digest transform klass.
  */
 xmlSecTransformId
 xmlSecNssTransformSha256GetKlass(void) {
@@ -507,48 +478,17 @@ xmlSecNssTransformSha256GetKlass(void) {
 }
 #endif /* XMLSEC_NO_SHA256 */
 
-
 #ifndef XMLSEC_NO_SHA384
 /******************************************************************************
  *
- * SHA384 Digest transforms
+ * SHA-384 digest transforms
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecNssSha384Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecNssDigestSize,                        /* xmlSecSize objSize */
-
-    /* data */
-    xmlSecNameSha384,                           /* const xmlChar* name; */
-    xmlSecHrefSha384,                           /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,           /* xmlSecTransformUsage usage; */
-
-    /* methods */
-    xmlSecNssDigestInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecNssDigestFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecNssDigestVerify,                      /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecNssDigestExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_NSS_DIGEST_KLASS(Sha384)
 
 /**
- * xmlSecNssTransformSha384GetKlass:
- *
- * SHA384 digest transform klass.
- *
- * Returns: pointer to SHA384 digest transform klass.
+ * @brief SHA-384 digest transform klass.
+ * @return pointer to SHA-384 digest transform klass.
  */
 xmlSecTransformId
 xmlSecNssTransformSha384GetKlass(void) {
@@ -559,44 +499,14 @@ xmlSecNssTransformSha384GetKlass(void) {
 #ifndef XMLSEC_NO_SHA512
 /******************************************************************************
  *
- * SHA512 Digest transforms
+ * SHA-512 digest transforms
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecNssSha512Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecNssDigestSize,                        /* xmlSecSize objSize */
-
-    /* data */
-    xmlSecNameSha512,                           /* const xmlChar* name; */
-    xmlSecHrefSha512,                           /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,           /* xmlSecTransformUsage usage; */
-
-    /* methods */
-    xmlSecNssDigestInitialize,                  /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecNssDigestFinalize,                    /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecNssDigestVerify,                      /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecNssDigestExecute,                     /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_NSS_DIGEST_KLASS(Sha512)
 
 /**
- * xmlSecNssTransformSha512GetKlass:
- *
- * SHA512 digest transform klass.
- *
- * Returns: pointer to SHA512 digest transform klass.
+ * @brief SHA-512 digest transform klass.
+ * @return pointer to SHA-512 digest transform klass.
  */
 xmlSecTransformId
 xmlSecNssTransformSha512GetKlass(void) {
@@ -604,3 +514,53 @@ xmlSecNssTransformSha512GetKlass(void) {
 }
 #endif /* XMLSEC_NO_SHA512 */
 
+#ifndef XMLSEC_NO_SHA3
+/******************************************************************************
+ *
+ * SHA3 digest transforms
+ *
+  *****************************************************************************/
+XMLSEC_NSS_DIGEST_KLASS(Sha3_224)
+
+/**
+ * @brief SHA3-224 digest transform klass.
+ * @return pointer to SHA3-224 digest transform klass.
+ */
+xmlSecTransformId
+xmlSecNssTransformSha3_224GetKlass(void) {
+    return(&xmlSecNssSha3_224Klass);
+}
+
+XMLSEC_NSS_DIGEST_KLASS(Sha3_256)
+
+/**
+ * @brief SHA3-256 digest transform klass.
+ * @return pointer to SHA3-256 digest transform klass.
+ */
+xmlSecTransformId
+xmlSecNssTransformSha3_256GetKlass(void) {
+    return(&xmlSecNssSha3_256Klass);
+}
+
+XMLSEC_NSS_DIGEST_KLASS(Sha3_384)
+
+/**
+ * @brief SHA3-384 digest transform klass.
+ * @return pointer to SHA3-384 digest transform klass.
+ */
+xmlSecTransformId
+xmlSecNssTransformSha3_384GetKlass(void) {
+    return(&xmlSecNssSha3_384Klass);
+}
+
+XMLSEC_NSS_DIGEST_KLASS(Sha3_512)
+
+/**
+ * @brief SHA3-512 digest transform klass.
+ * @return pointer to SHA3-512 digest transform klass.
+ */
+xmlSecTransformId
+xmlSecNssTransformSha3_512GetKlass(void) {
+    return(&xmlSecNssSha3_512Klass);
+}
+#endif /* XMLSEC_NO_SHA3 */

@@ -1,7 +1,10 @@
 ## Process this file with automake to produce Makefile.in
 NULL =
 SUBDIRS = $(XMLSEC_CRYPTO_LIST)
-EXTRA_DIST = skeleton mscrypto $(XMLSEC_CRYPTO_DISABLED_LIST)
+
+EXTRA_DIST = \
+	$(XMLSEC_CRYPTO_DISABLED_LIST) \
+	$(NULL)
 
 xmlsecincdir = $(includedir)/xmlsec1/xmlsec
 
@@ -16,8 +19,8 @@ xmlsecinc_HEADERS = \
 	exports.h \
 	io.h \
 	keyinfo.h \
-	keysdata.h \
 	keys.h \
+	keysdata.h \
 	keysmngr.h \
 	list.h \
 	membuf.h \
@@ -35,9 +38,7 @@ xmlsecinc_HEADERS = \
 	xmltree.h \
 	$(NULL)
 
-if XMLSEC_ENABLE_SOAP
-xmlsecinc_HEADERS += soap.h
-endif
+.PHONY: remove-old-headers
 
 remove-old-headers:
 	@if test "x$(DESTDIR)" = "x" && test -d "$(includedir)/xmlsec"; then \
@@ -51,15 +52,14 @@ remove-old-headers:
 	    echo; \
 	    echo "The entire directory will be removed now."; \
 	    echo "To allow parallel installation of different xmlsec library versions,"; \
-	    echo "the header files are now installed in a version specific subdirectory:"; \
+	    echo "the header files are now installed in a version-specific subdirectory:"; \
 	    echo; \
 	    echo "  \"$(xmlsecincdir)\""; \
 	    echo; \
 	    echo "----------------------------------------------------------------------"; \
 	    echo; \
-	    rm -rf "$(includedir)/xmlsec"; \
+	    $(RM) -rf "$(includedir)/xmlsec"; \
 	fi
 
 install-exec-hook: remove-old-headers
 	$(mkinstalldirs) $(DESTDIR)$(xmlsecincdir)
-

@@ -1,19 +1,14 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:membuf
- * @Short_description:  Memory buffer transform functions.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_core_membuf
+ * @brief Memory buffer transform functions.
  */
-
 #include "globals.h"
 
 #include <stdlib.h>
@@ -25,20 +20,19 @@
 #include <xmlsec/buffer.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
-#include <xmlsec/keys.h>
 #include <xmlsec/base64.h>
 #include <xmlsec/membuf.h>
 #include <xmlsec/errors.h>
 
 #include "cast_helpers.h"
 
-/*****************************************************************************
+/******************************************************************************
  *
  * Memory Buffer Transform
  *
  * xmlSecTransform + xmlSecBuffer
  *
- ****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(MemBuf, xmlSecBuffer)
 #define xmlSecMemBufSize XMLSEC_TRANSFORM_SIZE(MemBuf)
 
@@ -57,12 +51,12 @@ static xmlSecTransformKlass xmlSecTransformMemBufKlass = {
     0,                                          /* xmlSecAlgorithmUsage usage; */
 
     xmlSecTransformMemBufInitialize,            /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecTransformMemBufFinalize,              /* xmlSecTransformFianlizeMethod finalize; */
+    xmlSecTransformMemBufFinalize,              /* xmlSecTransformFinalizeMethod finalize; */
     NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -75,11 +69,9 @@ static xmlSecTransformKlass xmlSecTransformMemBufKlass = {
 };
 
 /**
- * xmlSecTransformMemBufGetKlass:
+ * @brief The memory buffer transform (used to store the data that go through it).
  *
- * The memory buffer transform (used to store the data that go through it).
- *
- * Returns: memory buffer transform klass.
+ * @return memory buffer transform klass.
  */
 xmlSecTransformId
 xmlSecTransformMemBufGetKlass(void) {
@@ -87,12 +79,10 @@ xmlSecTransformMemBufGetKlass(void) {
 }
 
 /**
- * xmlSecTransformMemBufGetBuffer:
- * @transform:          the pointer to memory buffer transform.
+ * @brief Gets the pointer to memory buffer transform buffer.
+ * @param transform the pointer to memory buffer transform.
  *
- * Gets the pointer to memory buffer transform buffer.
- *
- * Returns: pointer to the transform's #xmlSecBuffer.
+ * @return pointer to the transform's xmlSecBuffer.
  */
 xmlSecBufferPtr
 xmlSecTransformMemBufGetBuffer(xmlSecTransformPtr transform) {
@@ -134,9 +124,13 @@ xmlSecTransformMemBufFinalize(xmlSecTransformPtr transform) {
     buffer = xmlSecMemBufGetCtx(transform);
     xmlSecAssert(buffer != NULL);
 
-    xmlSecBufferFinalize(xmlSecMemBufGetCtx(transform));
+    xmlSecBufferFinalize(buffer);
 }
 
+/*
+ * Note: in case of failure, the transform state is undefined until
+ * the #xmlSecTransformDestroy function is called.
+ */
 static int
 xmlSecTransformMemBufExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPtr transformCtx) {
     xmlSecBufferPtr buffer;
@@ -180,7 +174,7 @@ xmlSecTransformMemBufExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
         if(ret < 0) {
             xmlSecInternalError2("xmlSecBufferRemoveHead",
                                  xmlSecTransformGetName(transform),
-                                "size=" XMLSEC_SIZE_FMT, inSize);
+                                 "size=" XMLSEC_SIZE_FMT, inSize);
             return(-1);
         }
 
@@ -191,9 +185,8 @@ xmlSecTransformMemBufExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(inSize == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     return(0);
 }
-

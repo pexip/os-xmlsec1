@@ -1,17 +1,13 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:enveloped
- * @Short_description: Enveloped transform implementation.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_core_transforms
+ * @brief [Enveloped signature transform](https://www.w3.org/TR/xmldsig-core1/#sec-EnvelopedSignature) implementation.
  */
 #include "globals.h"
 
@@ -28,11 +24,11 @@
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
 
-/**************************************************************************
+/******************************************************************************
  *
  *  Enveloped transform
  *
- *************************************************************************/
+  *****************************************************************************/
 static int      xmlSecTransformEnvelopedExecute         (xmlSecTransformPtr transform,
                                                          int last,
                                                          xmlSecTransformCtxPtr transformCtx);
@@ -53,7 +49,7 @@ static xmlSecTransformKlass xmlSecTransformEnvelopedKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     NULL,                                       /* xmlSecTransformPopBinMethod popBin; */
@@ -66,9 +62,8 @@ static xmlSecTransformKlass xmlSecTransformEnvelopedKlass = {
 };
 
 /**
- * xmlSecTransformEnvelopedGetKlass:
- *
- * The enveloped transform klass (http://www.w3.org/TR/xmldsig-core/#sec-EnvelopedSignature):
+ * @brief Gets the enveloped signature transform klass.
+ * @details The enveloped transform klass (http://www.w3.org/TR/xmldsig-core/#sec-EnvelopedSignature):
  *
  * An enveloped signature transform T removes the whole Signature element
  * containing T from the digest calculation of the Reference element
@@ -78,11 +73,13 @@ static xmlSecTransformKlass xmlSecTransformEnvelopedKlass = {
  * result from replacing T with an XPath transform containing the following
  * XPath parameter element:
  *
+ * @code{.xml}
  *   <XPath xmlns:dsig="...">
  *     count(ancestor-or-self::dsig:Signature |
  *     here()/ancestor::dsig:Signature[1]) >
  *     count(ancestor-or-self::dsig:Signature)
  *   </XPath>
+ * @endcode
  *
  * The input and output requirements of this transform are identical to
  * those of the XPath transform, but may only be applied to a node-set from
@@ -91,7 +88,7 @@ static xmlSecTransformKlass xmlSecTransformEnvelopedKlass = {
  * MUST produce output in exactly the same manner as the XPath transform
  * parameterized by the XPath expression above.
  *
- * Returns: enveloped transform id.
+ * @return enveloped transform id.
  */
 xmlSecTransformId
 xmlSecTransformEnvelopedGetKlass(void) {
@@ -99,10 +96,9 @@ xmlSecTransformEnvelopedGetKlass(void) {
 }
 
 static int
-xmlSecTransformEnvelopedExecute(xmlSecTransformPtr transform, int last,
-                                 xmlSecTransformCtxPtr transformCtx) {
-    xmlNodePtr node;
-    xmlSecNodeSetPtr children;
+xmlSecTransformEnvelopedExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPtr transformCtx) {
+    xmlNodePtr signatureNode;
+    xmlSecNodeSetPtr nodesExceptSignature;
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecTransformEnvelopedId), -1);
     xmlSecAssert2(transform->hereNode != NULL, -1);
@@ -117,33 +113,31 @@ xmlSecTransformEnvelopedExecute(xmlSecTransformPtr transform, int last,
         return(-1);
     }
 
-    /* find signature node and get all its children in the nodes set */
-    node = xmlSecFindParent(transform->hereNode, xmlSecNodeSignature, xmlSecDSigNs);
-    if(node == NULL) {
+    /* find signature node and get all document nodes except the signature subtree in the nodes set */
+    signatureNode = xmlSecFindParent(transform->hereNode, xmlSecNodeSignature, xmlSecDSigNs);
+    if(signatureNode == NULL) {
         xmlSecNodeNotFoundError("xmlSecFindParent", transform->hereNode,
                                 xmlSecNodeSignature,
                                 xmlSecTransformGetName(transform));
         return(-1);
     }
 
-    children = xmlSecNodeSetGetChildren(node->doc, node, 1, 1);
-    if(children == NULL) {
+    nodesExceptSignature = xmlSecNodeSetGetChildren(signatureNode->doc, signatureNode, 1, 1);
+    if(nodesExceptSignature == NULL) {
         xmlSecInternalError2("xmlSecNodeSetGetChildren",
                              xmlSecTransformGetName(transform),
                              "node=%s",
-                             xmlSecErrorsSafeString(xmlSecNodeGetName(node)));
+                             xmlSecErrorsSafeString(xmlSecNodeGetName(signatureNode)));
         return(-1);
     }
 
-    /* intersect <dsig:Signature/> node children with input nodes (if exist) */
-    transform->outNodes = xmlSecNodeSetAdd(transform->inNodes, children, xmlSecNodeSetIntersection);
+    /* intersect all document nodes except the &lt;dsig:Signature/&gt; subtree with input nodes (if exist) */
+    transform->outNodes = xmlSecNodeSetAdd(transform->inNodes, nodesExceptSignature, xmlSecNodeSetIntersection);
     if(transform->outNodes == NULL) {
-        xmlSecInternalError("xmlSecNodeSetAdd",
-                            xmlSecTransformGetName(transform));
-        xmlSecNodeSetDestroy(children);
+        xmlSecInternalError("xmlSecNodeSetAdd", xmlSecTransformGetName(transform));
+        xmlSecNodeSetDestroy(nodesExceptSignature);
         return(-1);
     }
 
     return(0);
 }
-

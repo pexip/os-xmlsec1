@@ -1,31 +1,25 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:certkeys
- * @Short_description: Certificate keys support functions for Microsoft Crypto API.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_mscrypto_certkeys
+ * @brief Certificate keys support functions for Microsoft Crypto API.
  */
-
 #include "globals.h"
 
+#include <limits.h>
 #include <string.h>
+#include <stdlib.h>
 
-#include <windows.h>
-#include <wincrypt.h>
-
-#ifndef XMLSEC_NO_GOST
+#if !defined(XMLSEC_NO_GOST) || !defined(XMLSEC_NO_GOST2012)
 #include "csp_oid.h"
 #include "csp_calg.h"
-#endif
+#endif /* !defined(XMLSEC_NO_GOST) || !defined(XMLSEC_NO_GOST2012) */
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/base64.h>
@@ -34,6 +28,7 @@
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/bn.h>
+#include <xmlsec/private.h>
 
 #include <xmlsec/mscrypto/certkeys.h>
 #include <xmlsec/mscrypto/crypto.h>
@@ -43,28 +38,26 @@
 #include "../cast_helpers.h"
 #include "../keysdata_helpers.h"
 
-// GOST CSP don't support keys duplicating, so we use NT4 analogs for these...
+/* GOST CSP doesn't support keys duplicating, so we use custom refcounting instead */
 #ifndef XMLSEC_NO_GOST
-#ifndef XMLSEC_MSCRYPTO_NT4
-#define XMLSEC_MSCRYPTO_NT4
-#endif
-#endif
+#define XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT
+#endif  /* XMLSEC_NO_GOST */
 
 #define XMLSEC_MSCRYPTO_DSA_MAX_Q_SIZE     ((xmlSecSize)0x14U)
 
-/**************************************************************************
+/******************************************************************************
  *
  * Internal MSCrypto PCCERT_CONTEXT key CTX
  *
- *************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecMSCryptoKeyDataCtx xmlSecMSCryptoKeyDataCtx,
                                                 *xmlSecMSCryptoKeyDataCtxPtr;
 
-#ifdef XMLSEC_MSCRYPTO_NT4
+#ifdef XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT
 /*-
  * A wrapper of HCRYPTKEY, a reference counter is introduced, the function is
- * the same as CryptDuplicateKey. Because the CryptDuplicateKey is not support
- * by WINNT 4.0, the wrapper will enable the library work on WINNT 4.0
+ * the same as CryptDuplicateKey. Because the CryptDuplicateKey is not supported
+ * by WINNT 4.0, the wrapper will enable the library to work on WINNT 4.0
  */
 struct _mscrypt_key {
         HCRYPTKEY hKey ;
@@ -73,15 +66,15 @@ struct _mscrypt_key {
 
 /*-
  * A wrapper of HCRYPTPROV, a reference counter is introduced, the function is
- * the same as CryptContextAddRef. Because the CryptContextAddRef is not support
- * by WINNT 4.0, the wrapper will enable the library work on WINNT 4.0
+ * the same as CryptContextAddRef. Because the CryptContextAddRef is not supported
+ * by WINNT 4.0, the wrapper will enable the library to work on WINNT 4.0
  */
 struct _mscrypt_prov {
         HCRYPTPROV hProv ;
         BOOL fCallerFreeProv ;
         volatile LONG refcnt ;
 } ;
-#endif /* XMLSEC_MSCRYPTO_NT4 */
+#endif /* XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT */
 
 /*
  * Since MSCrypto does not provide direct handles to private keys, we support
@@ -91,130 +84,29 @@ struct _mscrypt_prov {
  * now is however directed to certificates.  Wouter
  */
 struct _xmlSecMSCryptoKeyDataCtx {
-#ifndef XMLSEC_MSCRYPTO_NT4
+#ifdef XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT
+    struct _mscrypt_prov*               p_prov ;
+    struct _mscrypt_key*                p_key ;
+#else /* XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT */
     HCRYPTPROV                          hProv;
     BOOL                                fCallerFreeProv;
     HCRYPTKEY                           hKey;
-#else /* XMLSEC_MSCRYPTO_NT4 */
-    struct _mscrypt_prov*               p_prov ;
-    struct _mscrypt_key*                p_key ;
-#endif /* XMLSEC_MSCRYPTO_NT4 */
+#endif /* XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT */
     PCCERT_CONTEXT                      pCert;
     const xmlSecMSCryptoProviderInfo  * providers;
     DWORD                               dwKeySpec;
     xmlSecKeyDataType   type;
 };
 
-#ifndef XMLSEC_MSCRYPTO_NT4
+#ifdef XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT
 
-/******************************** Provider *****************************************/
-#define xmlSecMSCryptoKeyDataCtxGetProvider(ctx)            (ctx)->hProv
-
-static int
-xmlSecMSCryptoKeyDataCtxCreateProvider(xmlSecMSCryptoKeyDataCtxPtr ctx) {
-    xmlSecAssert2(ctx != NULL, -1);
-
-    ctx->hProv = 0;
-    ctx->fCallerFreeProv = FALSE;
-    return(0);
-}
-
-static void
-xmlSecMSCryptoKeyDataCtxDestroyProvider(xmlSecMSCryptoKeyDataCtxPtr ctx) {
-    xmlSecAssert(ctx != NULL);
-
-    if ((ctx->hProv != 0) && (ctx->fCallerFreeProv)) {
-        CryptReleaseContext(ctx->hProv, 0);
-    }
-    ctx->hProv = 0;
-    ctx->fCallerFreeProv = FALSE;
-}
-
-static int
-xmlSecMSCryptoKeyDataCtxSetProvider(xmlSecMSCryptoKeyDataCtxPtr ctx, HCRYPTPROV hProv, BOOL fCallerFreeProv)
-{
-    xmlSecAssert2(ctx != NULL, -1);
-
-    xmlSecMSCryptoKeyDataCtxDestroyProvider(ctx);
-    ctx->hProv               = hProv;
-    ctx->fCallerFreeProv = fCallerFreeProv;
-    return(0);
-}
-
-static int
-xmlSecMSCryptoKeyDataCtxDuplicateProvider(xmlSecMSCryptoKeyDataCtxPtr ctxDst, xmlSecMSCryptoKeyDataCtxPtr ctxSrc) {
-    xmlSecAssert2(ctxDst != NULL, -1);
-    xmlSecAssert2(ctxSrc != NULL, -1);
-
-    xmlSecMSCryptoKeyDataCtxDestroyProvider(ctxDst);
-
-    if(ctxSrc->hProv != 0) {
-        if(!CryptContextAddRef(ctxSrc->hProv, NULL, 0)) {
-                xmlSecMSCryptoError("CryptContextAddRef", NULL);
-            return(-1);
-        }
-
-            ctxDst->hProv                   = ctxSrc->hProv;
-            ctxDst->fCallerFreeProv = TRUE;
-    }
-    return(0);
-}
-
-
-/******************************** Key *****************************************/
-#define xmlSecMSCryptoKeyDataCtxGetKey(ctx)            ((ctx)->hKey)
-
-static int
-xmlSecMSCryptoKeyDataCtxCreateKey(xmlSecMSCryptoKeyDataCtxPtr ctx) {
-    xmlSecAssert2(ctx != NULL, -1);
-
-    ctx->hKey = 0;
-    return(0);
-}
-
-static void
-xmlSecMSCryptoKeyDataCtxDestroyKey(xmlSecMSCryptoKeyDataCtxPtr ctx) {
-    xmlSecAssert(ctx != NULL);
-
-    if (ctx->hKey != 0) {
-            CryptDestroyKey(ctx->hKey);
-    }
-    ctx->hKey = 0;
-}
-
-static int
-xmlSecMSCryptoKeyDataCtxSetKey(xmlSecMSCryptoKeyDataCtxPtr ctx, HCRYPTKEY hKey) {
-    xmlSecAssert2(ctx != NULL, -1);
-
-    xmlSecMSCryptoKeyDataCtxDestroyKey(ctx);
-    ctx->hKey = hKey;
-    return(0);
-}
-
-static int
-xmlSecMSCryptoKeyDataCtxDuplicateKey(xmlSecMSCryptoKeyDataCtxPtr ctxDst, xmlSecMSCryptoKeyDataCtxPtr ctxSrc) {
-    xmlSecAssert2(ctxDst != NULL, -1);
-    xmlSecAssert2(ctxSrc != NULL, -1);
-
-    xmlSecMSCryptoKeyDataCtxDestroyKey(ctxDst);
-    if (ctxSrc->hKey != 0) {
-            if (!CryptDuplicateKey(ctxSrc->hKey, NULL, 0, &(ctxDst->hKey))) {
-                xmlSecMSCryptoError("CryptDuplicateKey", NULL);
-                return(-1);
-            }
-    }
-
-    return(0);
-}
-
-#else /* XMLSEC_MSCRYPTO_NT4 */
-
-/******************************** Provider *****************************************/
+/* Provider */
 #define xmlSecMSCryptoKeyDataCtxGetProvider(ctx)            (((ctx)->p_prov) ? ((ctx)->p_prov->hProv) : 0)
 
 static int
 xmlSecMSCryptoKeyDataCtxCreateProvider(xmlSecMSCryptoKeyDataCtxPtr ctx) {
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->p_prov == NULL, -1);
 
     ctx->p_prov = (struct _mscrypt_prov*)xmlMalloc(sizeof(struct _mscrypt_prov));
     if(ctx->p_prov == NULL) {
@@ -250,18 +142,10 @@ xmlSecMSCryptoKeyDataCtxSetProvider(xmlSecMSCryptoKeyDataCtxPtr ctx, HCRYPTPROV 
 
     xmlSecMSCryptoKeyDataCtxDestroyProvider(ctx);
 
-    if((ctx->p_prov != NULL) && (ctx->p_prov->refcnt == 1)) {
-        if((ctx->p_prov->hProv != 0) && (ctx->p_prov->fCallerFreeProv)) {
-                CryptReleaseContext(ctx->p_prov->hProv, 0) ;
-        }
-        memset(ctx->p_prov, 0, sizeof(struct _mscrypt_prov));
-    } else {
-        xmlSecMSCryptoKeyDataCtxDestroyProvider(ctx);
-        ret = xmlSecMSCryptoKeyDataCtxCreateProvider(ctx);
-        if(ret != 0) {
-            xmlSecInternalError("xmlSecMSCryptoKeyDataCtxCreateProvider", NULL);
-            return(-1);
-        }
+    ret = xmlSecMSCryptoKeyDataCtxCreateProvider(ctx);
+    if(ret != 0) {
+        xmlSecInternalError("xmlSecMSCryptoKeyDataCtxCreateProvider", NULL);
+        return(-1);
     }
 
     ctx->p_prov->hProv = hProv;
@@ -285,7 +169,7 @@ xmlSecMSCryptoKeyDataCtxDuplicateProvider(xmlSecMSCryptoKeyDataCtxPtr ctxDst, xm
     return(0);
 }
 
-/********************************  Key  *****************************************/
+/*  Key  */
 #define xmlSecMSCryptoKeyDataCtxGetKey(ctx)            (((ctx)->p_key) ? ((ctx)->p_key->hKey) : 0)
 
 static int
@@ -354,9 +238,111 @@ xmlSecMSCryptoKeyDataCtxDuplicateKey(xmlSecMSCryptoKeyDataCtxPtr ctxDst, xmlSecM
     return(0);
 }
 
-#endif /* XMLSEC_MSCRYPTO_NT4 */
+#else /* XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT */
 
-/******************************** Cert *****************************************/
+/* Provider */
+#define xmlSecMSCryptoKeyDataCtxGetProvider(ctx)            (ctx)->hProv
+
+static int
+xmlSecMSCryptoKeyDataCtxCreateProvider(xmlSecMSCryptoKeyDataCtxPtr ctx) {
+    xmlSecAssert2(ctx != NULL, -1);
+
+    ctx->hProv = 0;
+    ctx->fCallerFreeProv = FALSE;
+    return(0);
+}
+
+static void
+xmlSecMSCryptoKeyDataCtxDestroyProvider(xmlSecMSCryptoKeyDataCtxPtr ctx) {
+    xmlSecAssert(ctx != NULL);
+
+    if ((ctx->hProv != 0) && (ctx->fCallerFreeProv)) {
+        CryptReleaseContext(ctx->hProv, 0);
+    }
+    ctx->hProv = 0;
+    ctx->fCallerFreeProv = FALSE;
+}
+
+static int
+xmlSecMSCryptoKeyDataCtxSetProvider(xmlSecMSCryptoKeyDataCtxPtr ctx, HCRYPTPROV hProv, BOOL fCallerFreeProv)
+{
+    xmlSecAssert2(ctx != NULL, -1);
+
+    xmlSecMSCryptoKeyDataCtxDestroyProvider(ctx);
+    ctx->hProv               = hProv;
+    ctx->fCallerFreeProv = fCallerFreeProv;
+    return(0);
+}
+
+static int
+xmlSecMSCryptoKeyDataCtxDuplicateProvider(xmlSecMSCryptoKeyDataCtxPtr ctxDst, xmlSecMSCryptoKeyDataCtxPtr ctxSrc) {
+    xmlSecAssert2(ctxDst != NULL, -1);
+    xmlSecAssert2(ctxSrc != NULL, -1);
+
+    xmlSecMSCryptoKeyDataCtxDestroyProvider(ctxDst);
+
+    if(ctxSrc->hProv != 0) {
+        if(!CryptContextAddRef(ctxSrc->hProv, NULL, 0)) {
+                xmlSecMSCryptoError("CryptContextAddRef", NULL);
+            return(-1);
+        }
+
+            ctxDst->hProv                   = ctxSrc->hProv;
+            ctxDst->fCallerFreeProv = TRUE;
+    }
+    return(0);
+}
+
+
+/* Key */
+#define xmlSecMSCryptoKeyDataCtxGetKey(ctx)            ((ctx)->hKey)
+
+static int
+xmlSecMSCryptoKeyDataCtxCreateKey(xmlSecMSCryptoKeyDataCtxPtr ctx) {
+    xmlSecAssert2(ctx != NULL, -1);
+
+    ctx->hKey = 0;
+    return(0);
+}
+
+static void
+xmlSecMSCryptoKeyDataCtxDestroyKey(xmlSecMSCryptoKeyDataCtxPtr ctx) {
+    xmlSecAssert(ctx != NULL);
+
+    if (ctx->hKey != 0) {
+            CryptDestroyKey(ctx->hKey);
+    }
+    ctx->hKey = 0;
+}
+
+static int
+xmlSecMSCryptoKeyDataCtxSetKey(xmlSecMSCryptoKeyDataCtxPtr ctx, HCRYPTKEY hKey) {
+    xmlSecAssert2(ctx != NULL, -1);
+
+    xmlSecMSCryptoKeyDataCtxDestroyKey(ctx);
+    ctx->hKey = hKey;
+    return(0);
+}
+
+static int
+xmlSecMSCryptoKeyDataCtxDuplicateKey(xmlSecMSCryptoKeyDataCtxPtr ctxDst, xmlSecMSCryptoKeyDataCtxPtr ctxSrc) {
+    xmlSecAssert2(ctxDst != NULL, -1);
+    xmlSecAssert2(ctxSrc != NULL, -1);
+
+    xmlSecMSCryptoKeyDataCtxDestroyKey(ctxDst);
+    if (ctxSrc->hKey != 0) {
+            if (!CryptDuplicateKey(ctxSrc->hKey, NULL, 0, &(ctxDst->hKey))) {
+                xmlSecMSCryptoError("CryptDuplicateKey", NULL);
+                return(-1);
+            }
+    }
+
+    return(0);
+}
+
+#endif /* XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT */
+
+/* Cert */
 #define xmlSecMSCryptoKeyDataCtxGetCert(ctx)            ((ctx)->pCert)
 
 static void
@@ -371,7 +357,7 @@ xmlSecMSCryptoKeyDataCtxDestroyCert(xmlSecMSCryptoKeyDataCtxPtr ctx) {
     xmlSecAssert(ctx != NULL);
 
     if(ctx->pCert != NULL) {
-            CertFreeCertificateContext(ctx->pCert);
+        CertFreeCertificateContext(ctx->pCert);
     }
     ctx->pCert = NULL;
 }
@@ -394,7 +380,7 @@ xmlSecMSCryptoKeyDataCtxDuplicateCert(xmlSecMSCryptoKeyDataCtxPtr ctxDst, xmlSec
     if(ctxSrc->pCert != NULL) {
             ctxDst->pCert = xmlSecMSCryptoCertDup(ctxSrc->pCert);
             if(ctxDst->pCert == NULL) {
-                xmlSecInternalError("xmlSecMSCryptoPCCDup", NULL);
+                xmlSecInternalError("xmlSecMSCryptoCertDup", NULL);
                 return(-1);
             }
     }
@@ -405,7 +391,7 @@ xmlSecMSCryptoKeyDataCtxDuplicateCert(xmlSecMSCryptoKeyDataCtxPtr ctxDst, xmlSec
  *
  * xmlSecMSCryptoKeyData
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_KEY_DATA_DECLARE(MSCryptoKeyData, xmlSecMSCryptoKeyDataCtx)
 #define xmlSecMSCryptoKeyDataSize XMLSEC_KEY_DATA_SIZE(MSCryptoKeyData)
 
@@ -414,13 +400,11 @@ static void       xmlSecMSCryptoKeyDataFinalize   (xmlSecKeyDataPtr data);
 static xmlSecSize xmlSecMSCryptoKeyDataGetSize    (xmlSecKeyDataPtr data);
 
 /**
- * xmlSecMSCryptoKeyDataAdoptCert:
- * @data:               the pointer to MSCrypto pccert data.
- * @pCert:              the pointer to PCCERT key.
- *
- * Sets the value of key data.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Sets the value of key data.
+ * @param data the pointer to MSCrypto pccert data.
+ * @param pCert the pointer to PCCERT key.
+ * @param type the certificate type (trusted/untrusted).
+ * @return 0 on success or a negative value otherwise.
  */
 static int
 xmlSecMSCryptoKeyDataAdoptCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT pCert, xmlSecKeyDataType type) {
@@ -437,11 +421,13 @@ xmlSecMSCryptoKeyDataAdoptCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT pCert, xmlS
     ctx = xmlSecMSCryptoKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
 
+    /* cleanup old stuff */
     xmlSecMSCryptoKeyDataCtxDestroyProvider(ctx);
     xmlSecMSCryptoKeyDataCtxDestroyKey(ctx);
     xmlSecMSCryptoKeyDataCtxDestroyCert(ctx);
 
     ctx->type = type;
+    ctx->dwKeySpec = 0;
 
     /* Now we acquire a context for this key(pair). The context is needed
      * for the real crypto stuff in MS Crypto.
@@ -450,6 +436,10 @@ xmlSecMSCryptoKeyDataAdoptCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT pCert, xmlS
         HCRYPTPROV hProv = 0;
         BOOL fCallerFreeProv = FALSE;
 
+        /* The Windows SDK (wincrypt.h) declares the key-spec output parameter
+         * as DWORD* (not DWORD_PTR*), so passing &(ctx->dwKeySpec) (a DWORD)
+         * is the correct, SDK-conformant usage and no 8-byte store occurs on
+          * 64-bit Windows. */
         if (!CryptAcquireCertificatePrivateKey(pCert,
                     CRYPT_ACQUIRE_COMPARE_KEY_FLAG,
                     NULL,
@@ -462,6 +452,9 @@ xmlSecMSCryptoKeyDataAdoptCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT pCert, xmlS
         ret = xmlSecMSCryptoKeyDataCtxSetProvider(ctx, hProv, fCallerFreeProv);
         if(ret != 0) {
             xmlSecInternalError("xmlSecMSCryptoKeyDataCtxSetProvider", NULL);
+            if(fCallerFreeProv) {
+                CryptReleaseContext(hProv, 0);
+            }
             return(-1);
         }
     } else if((type & xmlSecKeyDataTypePublic) != 0){
@@ -475,6 +468,7 @@ xmlSecMSCryptoKeyDataAdoptCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT pCert, xmlS
         ret = xmlSecMSCryptoKeyDataCtxSetProvider(ctx, hProv, TRUE);
         if(ret != 0) {
             xmlSecInternalError("xmlSecMSCryptoKeyDataCtxSetProvider", NULL);
+            CryptReleaseContext(hProv, 0);
             return(-1);
         }
         ctx->dwKeySpec = 0;
@@ -501,6 +495,7 @@ xmlSecMSCryptoKeyDataAdoptCert(xmlSecKeyDataPtr data, PCCERT_CONTEXT pCert, xmlS
     ret = xmlSecMSCryptoKeyDataCtxSetKey(ctx, hKey);
     if(ret != 0) {
         xmlSecInternalError("xmlSecMSCryptoKeyDataCtxSetKey", NULL);
+        CryptDestroyKey(hKey);
         return(-1);
     }
     ret = xmlSecMSCryptoKeyDataCtxSetCert(ctx, pCert);
@@ -529,37 +524,47 @@ xmlSecMSCryptoKeyDataAdoptKey(xmlSecKeyDataPtr data,
     ctx = xmlSecMSCryptoKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
 
+    /* cleanup old stuff */
+    xmlSecMSCryptoKeyDataCtxDestroyProvider(ctx);
+    xmlSecMSCryptoKeyDataCtxDestroyKey(ctx);
+    xmlSecMSCryptoKeyDataCtxDestroyCert(ctx);
+
     ret = xmlSecMSCryptoKeyDataCtxSetProvider(ctx, hProv, fCallerFreeProv);
     if(ret != 0) {
         xmlSecInternalError("xmlSecMSCryptoKeyDataCtxSetProvider", NULL);
         return(-1);
     }
+    
     ret = xmlSecMSCryptoKeyDataCtxSetKey(ctx, hKey);
     if(ret != 0) {
         xmlSecInternalError("xmlSecMSCryptoKeyDataCtxSetKey", NULL);
-        return(-1);
-    }
-    ret = xmlSecMSCryptoKeyDataCtxSetCert(ctx, NULL);
-    if(ret != 0) {
-        xmlSecInternalError("xmlSecMSCryptoKeyDataCtxSetCert", NULL);
+        /* SetKey failed before ownership of hKey was transferred; detach the
+         * provider from ctx without releasing the caller-owned handle. */
+    #ifdef XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT
+        xmlSecAssert2((ctx->p_prov != NULL) && (ctx->p_prov->refcnt == 1), -1);
+        ctx->p_prov->hProv = 0;
+        ctx->p_prov->fCallerFreeProv = FALSE;
+        xmlSecMSCryptoKeyDataCtxDestroyProvider(ctx);
+    #else /* XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT */
+        ctx->hProv = 0;
+        ctx->fCallerFreeProv = FALSE;
+    #endif /* XMLSEC_MSCRYPTO_CUSTOM_REFCOUNT */
         return(-1);
     }
 
     ctx->dwKeySpec       = dwKeySpec;
     ctx->type            = type;
-
     return(0);
 }
 
 /**
- * xmlSecMSCryptoKeyDataGetKey:
- * @data:               the key data to retrieve certificate from.
- * @type:              type of key requested (public/private)
+ * @brief Native MSCrypto key retrieval from xmlsec keydata.
+ * @param data the key data to retrieve the key from.
+ * @param type type of key requested (public/private); currently ignored, the key is returned regardless of the requested type.
  *
- * Native MSCrypto key retrieval from xmlsec keydata. The
- * returned HKEY must not be destroyed by the caller.
+ * Returned HKEY must not be destroyed by the caller.
  *
- * Returns: HKEY on success or NULL otherwise.
+ * @return HKEY on success or NULL otherwise.
  */
 HCRYPTKEY
 xmlSecMSCryptoKeyDataGetKey(xmlSecKeyDataPtr data, xmlSecKeyDataType type) {
@@ -570,46 +575,52 @@ xmlSecMSCryptoKeyDataGetKey(xmlSecKeyDataPtr data, xmlSecKeyDataType type) {
 
     ctx = xmlSecMSCryptoKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, 0);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     return(xmlSecMSCryptoKeyDataCtxGetKey(ctx));
 }
 
 /**
- * xmlSecMSCryptoKeyDataGetDecryptKey:
- * @data:       the key data pointer
+ * @brief Native MSCrypto decrypt key retrieval from xmlsec keydata.
+ * @param data the key data pointer
  *
- * Native MSCrypto decrypt key retrieval from xmlsec keydata. The
- * returned HKEY must not be destroyed by the caller.
+ * Returned HKEY must be destroyed by the caller using CryptDestroyKey.
  *
- * Returns: HKEY on success or NULL otherwise.
+ * The keyspec recorded in the key data (ctx->dwKeySpec) is used to retrieve the
+ * user key: certificate-based and generated key pairs are acquired/created as
+ * AT_SIGNATURE, so hardcoding AT_KEYEXCHANGE made decrypt/keywrap retrieval fail
+ * with "wrong key type" on CSPs that enforce aiKeyAlg. When no keyspec was
+ * recorded, the legacy AT_KEYEXCHANGE default is kept.
+ *
+ * @return HKEY on success or NULL otherwise.
  */
 HCRYPTKEY
 xmlSecMSCryptoKeyDataGetDecryptKey(xmlSecKeyDataPtr data) {
-        xmlSecMSCryptoKeyDataCtxPtr ctx;
-        HCRYPTKEY hKey;
+    xmlSecMSCryptoKeyDataCtxPtr ctx;
+    HCRYPTKEY hKey;
+    DWORD dwKeySpec;
 
-        xmlSecAssert2(xmlSecKeyDataIsValid(data), 0);
-        xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCryptoKeyDataSize), 0);
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), 0);
+    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCryptoKeyDataSize), 0);
 
-        ctx = xmlSecMSCryptoKeyDataGetCtx(data);
-        xmlSecAssert2(ctx != NULL, 0);
+    ctx = xmlSecMSCryptoKeyDataGetCtx(data);
+    xmlSecAssert2(ctx != NULL, 0);
 
-        if( !CryptGetUserKey(xmlSecMSCryptoKeyDataCtxGetProvider(ctx), AT_KEYEXCHANGE, &(hKey))) {
-                xmlSecMSCryptoError("CryptGetUserKey", NULL);
-                return(0);
-        }
-        return (hKey);
+    dwKeySpec = (ctx->dwKeySpec != 0) ? ctx->dwKeySpec : (DWORD)AT_KEYEXCHANGE;
+    if(!CryptGetUserKey(xmlSecMSCryptoKeyDataCtxGetProvider(ctx), dwKeySpec, &(hKey))) {
+        xmlSecMSCryptoError("CryptGetUserKey", NULL);
+        return(0);
+    }
+    return (hKey);
 }
 
 /**
- * xmlSecMSCryptoKeyDataGetCert:
- * @data:               the key data to retrieve certificate from.
+ * @brief Native MSCrypto certificate retrieval from xmlsec keydata.
+ * @param data the key data to retrieve certificate from.
  *
- * Native MSCrypto certificate retrieval from xmlsec keydata. The
- * returned PCCERT_CONTEXT must not be released by the caller.
+ * Returned PCCERT_CONTEXT must not be released by the caller.
  *
- * Returns: PCCERT_CONTEXT on success or NULL otherwise.
+ * @return PCCERT_CONTEXT on success or NULL otherwise.
  */
 PCCERT_CONTEXT
 xmlSecMSCryptoKeyDataGetCert(xmlSecKeyDataPtr data) {
@@ -625,12 +636,9 @@ xmlSecMSCryptoKeyDataGetCert(xmlSecKeyDataPtr data) {
 }
 
 /**
- * xmlSecMSCryptoKeyDataGetMSCryptoProvider:
- * @data:              the key data
- *
- * Gets crypto provider handle
- *
- * Returns: the crypto provider handler or 0 if there is an error.
+ * @brief Gets crypto provider handle
+ * @param data the key data
+ * @return the crypto provider handle or 0 if there is an error.
  */
 HCRYPTPROV
 xmlSecMSCryptoKeyDataGetMSCryptoProvider(xmlSecKeyDataPtr data) {
@@ -646,12 +654,9 @@ xmlSecMSCryptoKeyDataGetMSCryptoProvider(xmlSecKeyDataPtr data) {
 }
 
 /**
- * xmlSecMSCryptoKeyDataGetMSCryptoKeySpec:
- * @data:              the key data
- *
- * Gets key spec info.
- *
- * Returns: the key spec info from key data
+ * @brief Gets key spec info.
+ * @param data the key data
+ * @return the key spec info from key data
  */
 DWORD
 xmlSecMSCryptoKeyDataGetMSCryptoKeySpec(xmlSecKeyDataPtr data) {
@@ -667,12 +672,13 @@ xmlSecMSCryptoKeyDataGetMSCryptoKeySpec(xmlSecKeyDataPtr data) {
 }
 
 /**
- * xmlSecMSCryptoKeyDataGetMSCryptoProviderInfo:
- * @data:              the key data
+ * @brief Gets key provider info.
+ * @param data the key data
  *
- * Gets key provider info.
+ * The returned buffer is allocated by the library and must be freed
+ * by the caller with xmlFree.
  *
- * Returns: the key provider info.
+ * @return the key provider info.
  */
 PCRYPT_KEY_PROV_INFO
 xmlSecMSCryptoKeyDataGetMSCryptoProviderInfo(xmlSecKeyDataPtr data) {
@@ -680,7 +686,8 @@ xmlSecMSCryptoKeyDataGetMSCryptoProviderInfo(xmlSecKeyDataPtr data) {
     LPBYTE pInfoData = NULL;
     DWORD dwInfoDataLength = 0;
 
-    xmlSecAssert2(data != NULL, NULL);
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), NULL);
+    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCryptoKeyDataSize), NULL);
 
     ctx = xmlSecMSCryptoKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, NULL);
@@ -692,11 +699,15 @@ xmlSecMSCryptoKeyDataGetMSCryptoProviderInfo(xmlSecKeyDataPtr data) {
     }
 
     if(dwInfoDataLength > 0) {
-        pInfoData = malloc(dwInfoDataLength * sizeof(BYTE));
+        pInfoData = (LPBYTE)xmlMalloc(dwInfoDataLength * sizeof(BYTE));
+        if(pInfoData == NULL) {
+            xmlSecMallocError(dwInfoDataLength * sizeof(BYTE), NULL);
+            return NULL;
+        }
 
         if(!CertGetCertificateContextProperty(ctx->pCert, CERT_KEY_PROV_INFO_PROP_ID, pInfoData, &dwInfoDataLength)) {
             xmlSecMSCryptoError("CertGetCertificateContextProperty", NULL);
-            free(pInfoData);
+            xmlFree(pInfoData);
             return NULL;
         }
     }
@@ -807,12 +818,16 @@ xmlSecMSCryptoKeyDataGetSize(xmlSecKeyDataPtr data) {
         xmlSecAssert2(pCertCtx->pCertInfo != NULL, 0);
         length = CertGetPublicKeyLength(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
             &(pCertCtx->pCertInfo->SubjectPublicKeyInfo));
+        if(length == 0) {
+            xmlSecMSCryptoError("CertGetPublicKeyLength", NULL);
+            return(0);
+        }
     } else if (xmlSecMSCryptoKeyDataCtxGetKey(ctx) != 0) {
         HCRYPTKEY cryptKey = xmlSecMSCryptoKeyDataCtxGetKey(ctx);
         DWORD lenlen = sizeof(length);
 
         if (!CryptGetKeyParam(cryptKey, KP_KEYLEN, (BYTE *)&length, &lenlen, 0)) {
-            xmlSecMSCryptoError("CertDuplicateCertificateContext", NULL);
+            xmlSecMSCryptoError("CryptGetKeyParam", NULL);
             return(0);
         }
         xmlSecAssert2(lenlen == sizeof(length), 0);
@@ -841,12 +856,13 @@ xmlSecMSCryptoKeyDataGetType(xmlSecKeyDataPtr data) {
 }
 
 /**
- * xmlSecMSCryptoCertDup:
- * @pCert:              the pointer to cert.
+ * @brief Duplicates the @p pCert.
+ * @param pCert the pointer to cert.
  *
- * Duplicates the @pCert.
+ * The returned PCCERT_CONTEXT must be released by the caller with
+ * CertFreeCertificateContext.
  *
- * Returns: pointer to newly created PCCERT_CONTEXT object or
+ * @return pointer to newly created PCCERT_CONTEXT object or
  * NULL if an error occurs.
  */
 PCCERT_CONTEXT xmlSecMSCryptoCertDup(PCCERT_CONTEXT pCert) {
@@ -865,13 +881,15 @@ PCCERT_CONTEXT xmlSecMSCryptoCertDup(PCCERT_CONTEXT pCert) {
 
 
 /**
- * xmlSecMSCryptoCertAdopt:
- * @pCert:              the pointer to cert.
- * @type:               the expected key type.
+ * @brief Creates key data value from the cert.
+ * @param pCert the pointer to cert.
+ * @param type the expected key type.
  *
- * Creates key data value from the cert.
+ * @details On success, the function takes ownership of the certificate context; the caller
+ * must not free it afterwards. On failure the function does not take ownership and the
+ * caller must free @p pCert.
  *
- * Returns: pointer to newly created xmlsec key or NULL if an error occurs.
+ * @return pointer to newly created xmlsec key or NULL if an error occurs.
  */
 xmlSecKeyDataPtr
 xmlSecMSCryptoCertAdopt(PCCERT_CONTEXT pCert, xmlSecKeyDataType type) {
@@ -912,7 +930,7 @@ xmlSecMSCryptoCertAdopt(PCCERT_CONTEXT pCert, xmlSecKeyDataType type) {
                 return(NULL);
         }
     }
-#endif /* XMLSEC_NO_GOST*/
+#endif /* XMLSEC_NO_GOST */
 #ifndef XMLSEC_NO_GOST2012
     if (!strcmp(pCert->pCertInfo->SubjectPublicKeyInfo.Algorithm.pszObjId,  szOID_CP_GOST_R3410_12_256) ||
         !strcmp(pCert->pCertInfo->SubjectPublicKeyInfo.Algorithm.pszObjId,  szOID_CP_GOST_R3411_12_256_R3410)) {
@@ -939,11 +957,9 @@ xmlSecMSCryptoCertAdopt(PCCERT_CONTEXT pCert, xmlSecKeyDataType type) {
         return(NULL);
     }
 
-    xmlSecAssert2(data != NULL, NULL);
-
     ret = xmlSecMSCryptoKeyDataAdoptCert(data, pCert, type);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCryptoPCCDataAdoptPCC", NULL);
+        xmlSecInternalError("xmlSecMSCryptoKeyDataAdoptCert", NULL);
         xmlSecKeyDataDestroy(data);
         return(NULL);
     }
@@ -952,9 +968,9 @@ xmlSecMSCryptoCertAdopt(PCCERT_CONTEXT pCert, xmlSecKeyDataType type) {
 
 
 #ifndef XMLSEC_NO_RSA
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:RSAKeyValue> processing
+ * &lt;dsig:RSAKeyValue/&gt; processing
  *
  * http://www.w3.org/TR/xmldsig-core/#sec-RSAKeyValue
  * The RSAKeyValue Element
@@ -991,7 +1007,7 @@ xmlSecMSCryptoCertAdopt(PCCERT_CONTEXT pCert, xmlSecKeyDataType type) {
  * ============================================================================
  *
  *
- *************************************************************************/
+  *****************************************************************************/
 
 static int          xmlSecMSCryptoKeyDataRsaInitialize      (xmlSecKeyDataPtr data);
 static int          xmlSecMSCryptoKeyDataRsaDuplicate       (xmlSecKeyDataPtr dst,
@@ -1026,14 +1042,14 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataRsaKlass = {
 
     /* data */
     xmlSecNameRSAKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
                                                 /* xmlSecKeyDataUsage usage; */
     xmlSecHrefRSAKeyValue,                      /* const xmlChar* href; */
     xmlSecNodeRSAKeyValue,                      /* const xmlChar* dataNodeName; */
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecMSCryptoKeyDataRsaInitialize,         /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecMSCryptoKeyDataRsaInitialize,         /* xmlSecKeyDataInitMethod initialize; */
     xmlSecMSCryptoKeyDataRsaDuplicate,          /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecMSCryptoKeyDataRsaFinalize,           /* xmlSecKeyDataFinalizeMethod finalize; */
     xmlSecMSCryptoKeyDataRsaGenerate,           /* xmlSecKeyDataGenerateMethod generate; */
@@ -1041,7 +1057,7 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataRsaKlass = {
     /* get info */
     xmlSecMSCryptoKeyDataRsaGetType,            /* xmlSecKeyDataGetTypeMethod getType; */
     xmlSecMSCryptoKeyDataRsaGetSize,            /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                                       /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     xmlSecMSCryptoKeyDataRsaXmlRead,            /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -1073,11 +1089,8 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Rsa[] = {
 };
 
 /**
- * xmlSecMSCryptoKeyDataRsaGetKlass:
- *
- * The MSCrypto RSA CertKey data klass.
- *
- * Returns: pointer to MSCrypto RSA key data klass.
+ * @brief The MSCrypto RSA CertKey data klass.
+ * @return pointer to MSCrypto RSA key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCryptoKeyDataRsaGetKlass(void) {
@@ -1089,7 +1102,7 @@ xmlSecMSCryptoKeyDataRsaInitialize(xmlSecKeyDataPtr data) {
     xmlSecMSCryptoKeyDataCtxPtr ctx;
     int ret;
 
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataRsaId), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataRsaId), -1);
 
     ret = xmlSecMSCryptoKeyDataInitialize(data);
     if(ret != 0) {
@@ -1138,7 +1151,7 @@ xmlSecMSCryptoKeyDataRsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 
 static int
 xmlSecMSCryptoKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
-                                xmlSecKeyDataType type ATTRIBUTE_UNUSED) {
+                                xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecMSCryptoKeyDataCtxPtr ctx;
     HCRYPTPROV hProv = 0;
     HCRYPTKEY hKey = 0;
@@ -1147,11 +1160,11 @@ xmlSecMSCryptoKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
     int res = -1;
     int ret;
 
-    xmlSecAssert2(xmlSecKeyDataIsValid(data), xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCryptoKeyDataSize), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), -1);
+    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCryptoKeyDataSize), -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataRsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     ctx = xmlSecMSCryptoKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
@@ -1165,7 +1178,14 @@ xmlSecMSCryptoKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
     }
 
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(sizeBits, dwSize, goto done, xmlSecKeyDataGetName(data));
-    dwKeySpec = AT_KEYEXCHANGE | AT_SIGNATURE;
+    /* the key size is passed in the upper 16 bits of the CryptGenKey flags;
+     * reject sizes that would wrap around silently */
+    if(dwSize > 0xFFFF) {
+        xmlSecInternalError2("xmlSecMSCryptoKeyDataRsaGenerate", xmlSecKeyDataGetName(data),
+            "RSA key size is too large: sizeBits=%lu", dwSize);
+        goto done;
+    }
+    dwKeySpec = AT_SIGNATURE;
     dwSize = ((dwSize << 16) | CRYPT_EXPORTABLE);
     if (!CryptGenKey(hProv, CALG_RSA_SIGN, dwSize, &hKey)) {
         xmlSecMSCryptoError("CryptGenKey", xmlSecKeyDataGetName(data));
@@ -1185,12 +1205,12 @@ xmlSecMSCryptoKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
     res = 0;
 
 done:
-    if (hProv != 0) {
-        CryptReleaseContext(hProv, 0);
-    }
-
     if (hKey != 0) {
         CryptDestroyKey(hKey);
+    }
+
+    if (hProv != 0) {
+        CryptReleaseContext(hProv, 0);
     }
 
     return(res);
@@ -1234,17 +1254,17 @@ xmlSecMSCryptoKeyValueRsaReverse(xmlSecKeyValueRsaPtr rsaValue) {
 
     ret = xmlSecBufferReverse(&(rsaValue->modulus));
     if (ret < 0) {
-        xmlSecInternalError("xmlSecBnReverse(modulus)", NULL);
+        xmlSecInternalError("xmlSecBufferReverse(modulus)", NULL);
         return(-1);
     }
     ret = xmlSecBufferReverse(&(rsaValue->publicExponent));
     if (ret < 0) {
-        xmlSecInternalError("xmlSecBnReverse(publicExponent)", NULL);
+        xmlSecInternalError("xmlSecBufferReverse(publicExponent)", NULL);
         return(-1);
     }
     ret = xmlSecBufferReverse(&(rsaValue->privateExponent));
     if (ret < 0) {
-        xmlSecInternalError("xmlSecBnReverse(g)", NULL);
+        xmlSecInternalError("xmlSecBufferReverse(privateExponent)", NULL);
         return(-1);
     }
     return(0);
@@ -1294,18 +1314,18 @@ xmlSecMSCryptoKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) 
 
     ret = xmlSecBufferSetSize(&blob, blobBufferSize);
     if (ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize", NULL,
+        xmlSecInternalError2("xmlSecBufferSetSize", xmlSecKeyDataKlassGetName(id),
             "size=" XMLSEC_SIZE_FMT, blobBufferSize);
         goto done;
     }
-    memset(xmlSecBufferGetData(&blob), 0, blobBufferSize); // ensure all padding with 0s work
+    memset(xmlSecBufferGetData(&blob), 0, blobBufferSize); // ensure all padding with 0s works
 
     /* Set the PUBLICKEYSTRUC */
     pubKeyStruc = (PUBLICKEYSTRUC*)xmlSecBufferGetData(&blob);
     pubKeyStruc->bType = PUBLICKEYBLOB;
     pubKeyStruc->bVersion = 0x02;
     pubKeyStruc->reserved = 0;
-    pubKeyStruc->aiKeyAlg = CALG_RSA_KEYX | CALG_RSA_SIGN;
+    pubKeyStruc->aiKeyAlg = CALG_RSA_KEYX;
 
     /* Set the public key header */
     pubKey = (RSAPUBKEY*)(xmlSecBufferGetData(&blob) + sizeof(PUBLICKEYSTRUC));
@@ -1320,7 +1340,7 @@ xmlSecMSCryptoKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) 
     memcpy(modulusBlob, xmlSecBufferGetData(&(rsaValue->modulus)), mSize);
 
     /* public exponent */
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(sizeof(pubKey->pubexp), pubExpSize, goto done, NULL);
+    pubExpSize = sizeof(pubKey->pubexp);
     if (pubExpSize < peSize) {
         xmlSecInvalidSizeLessThanError("exponent size", pubExpSize, peSize, NULL);
         goto done;
@@ -1362,11 +1382,11 @@ xmlSecMSCryptoKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) 
     data = NULL;
 
 done:
-    if (hProv == 0) {
-        CryptReleaseContext(hProv, 0);
-    }
     if (hKey != 0) {
         CryptDestroyKey(hKey);
+    }
+    if (hProv != 0) {
+        CryptReleaseContext(hProv, 0);
     }
     if (data != 0) {
         xmlSecKeyDataDestroy(data);
@@ -1379,7 +1399,7 @@ done:
 
 static int
 xmlSecMSCryptoKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
-    xmlSecKeyValueRsaPtr rsaValue, int writePrivateKey ATTRIBUTE_UNUSED) {
+    xmlSecKeyValueRsaPtr rsaValue, int writePrivateKey XMLSEC_ATTRIBUTE_UNUSED) {
 
     xmlSecMSCryptoKeyDataCtxPtr ctx;
     xmlSecBuffer buf;
@@ -1396,7 +1416,7 @@ xmlSecMSCryptoKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataRsaId), -1);
     xmlSecAssert2(rsaValue != NULL, -1);
-    UNREFERENCED_PARAMETER(writePrivateKey);
+    XMLSEC_UNREFERENCED(writePrivateKey);
 
     ctx = xmlSecMSCryptoKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
@@ -1457,6 +1477,14 @@ xmlSecMSCryptoKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     }
     modulusLen = pubKey->bitlen / 8;
 
+    /* the arithmetic below must not overflow or overrun the blob buffer;
+     * reject zero/oversized bit lengths up front */
+    if (pubKey->bitlen == 0 || (pubKey->bitlen % 8) != 0 || modulusLen > dwBlobLen) {
+        xmlSecMSCryptoError3("CryptExportKey", xmlSecKeyDataKlassGetName(id),
+            "pubKey->bitlen=%lu; dwBlobLen=%lu", (unsigned long)(pubKey->bitlen), dwBlobLen);
+        goto done;
+    }
+
     /* get the data */
     if (dwBlobLen < sizeof(PUBLICKEYSTRUC) + sizeof(RSAPUBKEY) + modulusLen) {
         xmlSecMSCryptoError3("CryptExportKey", xmlSecKeyDataKlassGetName(id),
@@ -1465,7 +1493,7 @@ xmlSecMSCryptoKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     }
     blob += sizeof(PUBLICKEYSTRUC) + sizeof(RSAPUBKEY);
 
-    /*** Modulus ***/
+    /* Modulus */
     ret = xmlSecBufferSetData(&(rsaValue->modulus), blob, modulusLen);
     if (ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData(modulus)", xmlSecKeyDataKlassGetName(id),
@@ -1473,7 +1501,7 @@ xmlSecMSCryptoKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /*** Exponent:  Remove leading zero's (from least significant end) ***/
+    /* Exponent: strip trailing zero bytes from the big-endian value */
     blob = (xmlSecByte*)(&(pubKey->pubexp));
     exponentLen = sizeof(pubKey->pubexp);
     while (exponentLen > 0 && blob[exponentLen - 1] == 0) {
@@ -1481,7 +1509,7 @@ xmlSecMSCryptoKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     }
     ret = xmlSecBufferSetData(&(rsaValue->publicExponent), blob, exponentLen);
     if (ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetData(modulus)", xmlSecKeyDataKlassGetName(id),
+        xmlSecInternalError2("xmlSecBufferSetData(publicExponent)", xmlSecKeyDataKlassGetName(id),
             "exponentLen=%lu", exponentLen);
         goto done;
     }
@@ -1509,9 +1537,9 @@ done:
 #endif /* XMLSEC_NO_RSA */
 
 #ifndef XMLSEC_NO_DSA
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:DSAKeyValue> processing
+ * &lt;dsig:DSAKeyValue/&gt; processing
  *
  *
  * The DSAKeyValue Element (http://www.w3.org/TR/xmldsig-core/#sec-DSAKeyValue)
@@ -1578,10 +1606,11 @@ done:
  * ============================================================================
  *
  * To support reading/writing private keys an X element added (before Y).
- * todo: The current implementation does not support Seed and PgenCounter!
+ *
+ * The current implementation does not support Seed and PgenCounter!
  * by this the P, Q and G are *required*!
  *
- *************************************************************************/
+  *****************************************************************************/
 static int               xmlSecMSCryptoKeyDataDsaInitialize (xmlSecKeyDataPtr data);
 static int               xmlSecMSCryptoKeyDataDsaDuplicate  (xmlSecKeyDataPtr dst,
                                                             xmlSecKeyDataPtr src);
@@ -1619,14 +1648,14 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataDsaKlass = {
 
     /* data */
     xmlSecNameDSAKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
                                         /* xmlSecKeyDataUsage usage; */
     xmlSecHrefDSAKeyValue,              /* const xmlChar* href; */
     xmlSecNodeDSAKeyValue,              /* const xmlChar* dataNodeName; */
     xmlSecDSigNs,                       /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecMSCryptoKeyDataDsaInitialize, /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecMSCryptoKeyDataDsaInitialize, /* xmlSecKeyDataInitMethod initialize; */
     xmlSecMSCryptoKeyDataDsaDuplicate,  /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecMSCryptoKeyDataDsaFinalize,   /* xmlSecKeyDataFinalizeMethod finalize; */
     xmlSecMSCryptoKeyDataDsaGenerate,   /* xmlSecKeyDataGenerateMethod generate; */
@@ -1634,7 +1663,7 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataDsaKlass = {
     /* get info */
     xmlSecMSCryptoKeyDataDsaGetType,    /* xmlSecKeyDataGetTypeMethod getType; */
     xmlSecMSCryptoKeyDataDsaGetSize,    /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                               /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                               /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     xmlSecMSCryptoKeyDataDsaXmlRead,    /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -1663,11 +1692,8 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Dss[] = {
 
 
 /**
- * xmlSecMSCryptoKeyDataDsaGetKlass:
- *
- * The DSA key data klass.
- *
- * Returns: pointer to DSA key data klass.
+ * @brief The DSA key data klass.
+ * @return pointer to DSA key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCryptoKeyDataDsaGetKlass(void) {
@@ -1680,7 +1706,7 @@ xmlSecMSCryptoKeyDataDsaInitialize(xmlSecKeyDataPtr data) {
     xmlSecMSCryptoKeyDataCtxPtr ctx;
     int ret;
 
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataDsaId), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataDsaId), -1);
 
     ret = xmlSecMSCryptoKeyDataInitialize(data);
     if(ret != 0) {
@@ -1728,7 +1754,7 @@ xmlSecMSCryptoKeyDataDsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 }
 
 static int
-xmlSecMSCryptoKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type ATTRIBUTE_UNUSED) {
+xmlSecMSCryptoKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecMSCryptoKeyDataCtxPtr ctx;
     HCRYPTPROV hProv = 0;
     HCRYPTKEY hKey = 0;
@@ -1737,13 +1763,14 @@ xmlSecMSCryptoKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xml
     int res = -1;
     int ret;
 
-    xmlSecAssert2(xmlSecKeyDataIsValid(data), xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCryptoKeyDataSize), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), -1);
+    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCryptoKeyDataSize), -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataDsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     ctx = xmlSecMSCryptoKeyDataGetCtx(data);
+    xmlSecAssert2(ctx != NULL, -1);
 
     hProv = xmlSecMSCryptoFindProvider(ctx->providers, NULL, CRYPT_VERIFYCONTEXT, TRUE);
     if(hProv == 0) {
@@ -1752,7 +1779,14 @@ xmlSecMSCryptoKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xml
     }
 
     dwKeySpec = AT_SIGNATURE;
-    XMLSEC_SAFE_CAST_SIZE_TO_ULONG(sizeBits, dwSize, return(-1), xmlSecKeyDataGetName(data));
+    XMLSEC_SAFE_CAST_SIZE_TO_ULONG(sizeBits, dwSize, goto done, xmlSecKeyDataGetName(data));
+    /* the key size is passed in the upper 16 bits of the CryptGenKey flags;
+     * reject sizes that would wrap around silently */
+    if(dwSize > 0xFFFF) {
+        xmlSecInternalError2("xmlSecMSCryptoKeyDataDsaGenerate", xmlSecKeyDataGetName(data),
+            "DSA key size is too large: sizeBits=%lu", dwSize);
+        goto done;
+    }
     dwSize = ((dwSize << 16) | CRYPT_EXPORTABLE);
     if (!CryptGenKey(hProv, CALG_DSS_SIGN, dwSize, &hKey)) {
             xmlSecMSCryptoError("CryptGenKey", xmlSecKeyDataGetName(data));
@@ -1772,12 +1806,12 @@ xmlSecMSCryptoKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xml
     res = 0;
 
 done:
-    if (hProv != 0) {
-        CryptReleaseContext(hProv, 0);
+    if (hKey != 0) {
+        CryptDestroyKey(hKey);
     }
 
-    if (hKey != 0) {
-            CryptDestroyKey(hKey);
+    if (hProv != 0) {
+        CryptReleaseContext(hProv, 0);
     }
 
     return(res);
@@ -1821,27 +1855,27 @@ xmlSecMSCryptoKeyValueDsaReverse(xmlSecKeyValueDsaPtr dsaValue) {
 
     ret = xmlSecBufferReverse(&(dsaValue->p));
     if (ret < 0) {
-        xmlSecInternalError("xmlSecBnReverse(p)", NULL);
+        xmlSecInternalError("xmlSecBufferReverse(p)", NULL);
         return(-1);
     }
     ret = xmlSecBufferReverse(&(dsaValue->q));
     if (ret < 0) {
-        xmlSecInternalError("xmlSecBnReverse(q)", NULL);
+        xmlSecInternalError("xmlSecBufferReverse(q)", NULL);
         return(-1);
     }
     ret = xmlSecBufferReverse(&(dsaValue->g));
     if (ret < 0) {
-        xmlSecInternalError("xmlSecBnReverse(g)", NULL);
+        xmlSecInternalError("xmlSecBufferReverse(g)", NULL);
         return(-1);
     }
     ret = xmlSecBufferReverse(&(dsaValue->x));
     if (ret < 0) {
-        xmlSecInternalError("xmlSecBnReverse(x)", NULL);
+        xmlSecInternalError("xmlSecBufferReverse(x)", NULL);
         return(-1);
     }
     ret = xmlSecBufferReverse(&(dsaValue->y));
     if (ret < 0) {
-        xmlSecInternalError("xmlSecBnReverse(y)", NULL);
+        xmlSecInternalError("xmlSecBufferReverse(y)", NULL);
         return(-1);
     }
     return(0);
@@ -1895,6 +1929,15 @@ xmlSecMSCryptoKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) 
     xmlSecAssert2(gSize <= pSize, NULL);
     xmlSecAssert2(ySize <= pSize, NULL);
 
+    /* DSSPUBKEY.bitlen is a DWORD, so reject P values whose bit count
+     * (pSize * 8) does not fit in that field; this also prevents the
+     * 3 * pSize blob size arithmetic below from wrapping on 32-bit builds */
+    if (pSize > (ULONG_MAX / 8)) {
+        xmlSecInternalError2("xmlSecMSCryptoKeyDataDsaRead", xmlSecKeyDataKlassGetName(id),
+            "size=" XMLSEC_SIZE_FMT, pSize);
+        goto done;
+    }
+
     /* Now try to prepare buffer for key */
     blobBufferSize = sizeof(PUBLICKEYSTRUC) + sizeof(DSSPUBKEY) +
                      3 * pSize +
@@ -1902,7 +1945,7 @@ xmlSecMSCryptoKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) 
                      sizeof(DSSSEED);
     ret = xmlSecBufferInitialize(&blob, blobBufferSize);
     if (ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize", NULL,
+        xmlSecInternalError2("xmlSecBufferInitialize", xmlSecKeyDataKlassGetName(id),
             "size=" XMLSEC_SIZE_FMT, blobBufferSize);
         goto done;
     }
@@ -1910,11 +1953,11 @@ xmlSecMSCryptoKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) 
 
     ret = xmlSecBufferSetSize(&blob, blobBufferSize);
     if (ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize", NULL,
+        xmlSecInternalError2("xmlSecBufferSetSize", xmlSecKeyDataKlassGetName(id),
             "size=" XMLSEC_SIZE_FMT, blobBufferSize);
         goto done;
     }
-    memset(xmlSecBufferGetData(&blob), 0, blobBufferSize); // ensure all padding with 0s work
+    memset(xmlSecBufferGetData(&blob), 0, blobBufferSize); // ensure all padding with 0s works
 
     /* Set PUBLICKEYSTRUC  */
     pubKeyStruc = (PUBLICKEYSTRUC*)xmlSecBufferGetData(&blob);
@@ -1951,9 +1994,7 @@ xmlSecMSCryptoKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) 
     memcpy(buf, xmlSecBufferGetData(&(dsaValue->y)), ySize);
     buf += pSize; /* ySize <= pSize */
 
-    /* todo: add support for J, seed, pgencounter */
-
-    /* Set seed to 0xFFFFFFFFF */
+    /* Zero the seed and set the counter to 0xFFFFFFFF so the seed is ignored */
     seed = (DSSSEED*)buf;
     memset(seed, 0, sizeof(*seed));
     seed->counter = 0xFFFFFFFF; /* SEED Counter set to 0xFFFFFFFF will cause seed to be ignored */
@@ -1980,7 +2021,7 @@ xmlSecMSCryptoKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) 
 
     ret = xmlSecMSCryptoKeyDataAdoptKey(data, hProv, TRUE, hKey, 0, xmlSecKeyDataTypePublic);
     if (ret < 0) {
-        xmlSecInternalError("xmlSecMSCryptoKeyDataAdoptKey", xmlSecKeyDataGetName(data));
+        xmlSecInternalError("xmlSecMSCryptoKeyDataAdoptKey", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
     hProv = 0; /* now owned by data */
@@ -2009,7 +2050,7 @@ done:
 static int
 xmlSecMSCryptoKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
                               xmlSecKeyValueDsaPtr dsaValue,
-                              int writePrivateKey ATTRIBUTE_UNUSED)  {
+                              int writePrivateKey XMLSEC_ATTRIBUTE_UNUSED)  {
     xmlSecMSCryptoKeyDataCtxPtr ctx;
     xmlSecBuffer buf;
     int bufInitialized = 0;
@@ -2026,7 +2067,7 @@ xmlSecMSCryptoKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataDsaId), -1);
     xmlSecAssert2(dsaValue != NULL, -1);
-    UNREFERENCED_PARAMETER(writePrivateKey);
+    XMLSEC_UNREFERENCED(writePrivateKey);
 
     ctx = xmlSecMSCryptoKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
@@ -2056,7 +2097,10 @@ xmlSecMSCryptoKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
 
     /* get data */
     blob = xmlSecBufferGetData(&buf);
-    xmlSecAssert2(blob != NULL, -1);
+    if (blob == NULL) {
+        xmlSecInvalidDataError("buffer data pointer is NULL", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
 
     status = CryptExportKey(
         xmlSecMSCryptoKeyDataCtxGetKey(ctx),
@@ -2104,6 +2148,14 @@ xmlSecMSCryptoKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     }
     keyLen = pubKey->bitlen / 8;
 
+    /* the slot arithmetic below must not overflow or overrun the blob buffer;
+     * reject zero/oversized bit lengths up front */
+    if (pubKey->bitlen == 0 || (pubKey->bitlen % 8) != 0 || keyLen > dwBlobLen) {
+        xmlSecMSCryptoError3("CryptExportKey", xmlSecKeyDataKlassGetName(id),
+            "pubKey->bitlen=%lu; dwBlobLen=%lu", (unsigned long)(pubKey->bitlen), dwBlobLen);
+        goto done;
+    }
+
     /* we assume that sizeof(q) < XMLSEC_MSCRYPTO_DSA_MAX_Q_SIZE, sizeof(g) <= sizeof(p) and sizeof(y) <= sizeof(p) */
     if (dwBlobLen < (sizeof(PUBLICKEYSTRUC) + sizeof(DSSPUBKEY) + 3 * keyLen + XMLSEC_MSCRYPTO_DSA_MAX_Q_SIZE + sizeof(DSSSEED))) {
         xmlSecMSCryptoError3("CryptExportKey", xmlSecKeyDataKlassGetName(id),
@@ -2113,7 +2165,7 @@ xmlSecMSCryptoKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     }
     blob += sizeof(PUBLICKEYSTRUC) + sizeof(DSSPUBKEY);
 
-    /*** p ***/
+    /* p */
     ret = xmlSecBufferSetData(&(dsaValue->p), blob, keyLen);
     if (ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData(p)", xmlSecKeyDataKlassGetName(id),
@@ -2122,7 +2174,7 @@ xmlSecMSCryptoKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     }
     blob += keyLen;
 
-    /*** q (we assume that the size of q is XMLSEC_MSCRYPTO_DSA_MAX_Q_SIZE, skip trailing zeros) ***/
+    /* q (we assume that the size of q is XMLSEC_MSCRYPTO_DSA_MAX_Q_SIZE, skip trailing zeros) */
     for (len = XMLSEC_MSCRYPTO_DSA_MAX_Q_SIZE; len > 0 && blob[len - 1] == 0; --len);
     ret = xmlSecBufferSetData(&(dsaValue->q), blob, len);
     if (ret < 0) {
@@ -2132,9 +2184,9 @@ xmlSecMSCryptoKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     }
     blob += XMLSEC_MSCRYPTO_DSA_MAX_Q_SIZE;
 
-    /*** g ***/
+    /* g */
     for (len = keyLen; len > 0 && blob[len - 1] == 0; --len);
-    ret = xmlSecBufferSetData(&(dsaValue->g), blob, keyLen);
+    ret = xmlSecBufferSetData(&(dsaValue->g), blob, len);
     if (ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData(g)", xmlSecKeyDataKlassGetName(id),
                 "keyLen=" XMLSEC_SIZE_FMT, keyLen);
@@ -2145,9 +2197,9 @@ xmlSecMSCryptoKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     /* X is REQUIRED for private key but MSCrypto does not support it,
      * so we just ignore it */
 
-     /*** y ***/
+    /* y */
     for (len = keyLen; len > 0 && blob[len - 1] == 0; --len);
-    ret = xmlSecBufferSetData(&(dsaValue->y), blob, keyLen);
+    ret = xmlSecBufferSetData(&(dsaValue->y), blob, len);
     if (ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData(y)", xmlSecKeyDataKlassGetName(id),
             "keyLen=" XMLSEC_SIZE_FMT, keyLen);
@@ -2176,26 +2228,15 @@ done:
 
 
 #ifndef XMLSEC_NO_GOST
-/**************************************************************************
+/******************************************************************************
  *
- * GOST2001 xml key representation processing. Contain errors.
+ * GOST2001 xml key representation processing.
  *
- *************************************************************************/
+  *****************************************************************************/
 static int              xmlSecMSCryptoKeyDataGost2001Initialize(xmlSecKeyDataPtr data);
 static int              xmlSecMSCryptoKeyDataGost2001Duplicate(xmlSecKeyDataPtr dst,
                                                          xmlSecKeyDataPtr src);
 static void             xmlSecMSCryptoKeyDataGost2001Finalize(xmlSecKeyDataPtr data);
-static int              xmlSecMSCryptoKeyDataGost2001XmlRead    (xmlSecKeyDataId id,
-                                                         xmlSecKeyPtr key,
-                                                         xmlNodePtr node,
-                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
-static int              xmlSecMSCryptoKeyDataGost2001XmlWrite(xmlSecKeyDataId id,
-                                                         xmlSecKeyPtr key,
-                                                         xmlNodePtr node,
-                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
-static int              xmlSecMSCryptoKeyDataGost2001Generate(xmlSecKeyDataPtr data,
-                                                         xmlSecSize sizeBits,
-                                                         xmlSecKeyDataType type);
 
 static xmlSecKeyDataType xmlSecMSCryptoKeyDataGost2001GetType(xmlSecKeyDataPtr data);
 static xmlSecSize        xmlSecMSCryptoKeyDataGost2001GetSize(xmlSecKeyDataPtr data);
@@ -2210,22 +2251,22 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataGost2001Klass = {
 
     /* data */
     xmlSecNameGOST2001KeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
                                         /* xmlSecKeyDataUsage usage; */
     xmlSecHrefGOST2001KeyValue,         /* const xmlChar* href; */
     xmlSecNodeGOST2001KeyValue,         /* const xmlChar* dataNodeName; */
     xmlSecDSigNs,                       /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecMSCryptoKeyDataGost2001Initialize,    /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecMSCryptoKeyDataGost2001Initialize,    /* xmlSecKeyDataInitMethod initialize; */
     xmlSecMSCryptoKeyDataGost2001Duplicate,     /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecMSCryptoKeyDataGost2001Finalize,      /* xmlSecKeyDataFinalizeMethod finalize; */
-    NULL, /* xmlSecMSCryptoKeyDataGost2001Generate,*/   /* xmlSecKeyDataGenerateMethod generate; */
+    NULL,                               /* xmlSecKeyDataGenerateMethod generate; */
 
     /* get info */
     xmlSecMSCryptoKeyDataGost2001GetType,       /* xmlSecKeyDataGetTypeMethod getType; */
     xmlSecMSCryptoKeyDataGost2001GetSize,       /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                               /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                               /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     NULL,       /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -2254,11 +2295,8 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Gost[] = {
 };
 
 /**
- * xmlSecMSCryptoKeyDataGost2001GetKlass:
- *
- * The GOST2001 key data klass.
- *
- * Returns: pointer to GOST2001 key data klass.
+ * @brief The GOST2001 key data klass.
+ * @return pointer to GOST2001 key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCryptoKeyDataGost2001GetKlass(void) {
@@ -2271,7 +2309,7 @@ xmlSecMSCryptoKeyDataGost2001Initialize(xmlSecKeyDataPtr data) {
     xmlSecMSCryptoKeyDataCtxPtr ctx;
     int ret;
 
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataGost2001Id), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataGost2001Id), -1);
 
     ret = xmlSecMSCryptoKeyDataInitialize(data);
     if(ret != 0) {
@@ -2318,7 +2356,7 @@ xmlSecMSCryptoKeyDataGost2001DebugDump(xmlSecKeyDataPtr data, FILE* output) {
     xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataGost2001Id));
     xmlSecAssert(output != NULL);
 
-    fprintf(output, "=== dsa key: size = " XMLSEC_SIZE_FMT "\n",
+    fprintf(output, "=== gost key: size = " XMLSEC_SIZE_FMT "\n",
         xmlSecMSCryptoKeyDataGost2001GetSize(data));
 }
 
@@ -2336,26 +2374,15 @@ xmlSecMSCryptoKeyDataGost2001DebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
 
 #ifndef XMLSEC_NO_GOST2012
 
-/**************************************************************************
+/******************************************************************************
  *
  * GOST2012 256 xml key representation processing.
  *
- *************************************************************************/
+  *****************************************************************************/
 static int              xmlSecMSCryptoKeyDataGost2012_256Initialize(xmlSecKeyDataPtr data);
 static int              xmlSecMSCryptoKeyDataGost2012_256Duplicate(xmlSecKeyDataPtr dst,
                                                          xmlSecKeyDataPtr src);
 static void             xmlSecMSCryptoKeyDataGost2012_256Finalize(xmlSecKeyDataPtr data);
-static int              xmlSecMSCryptoKeyDataGost2012_256XmlRead    (xmlSecKeyDataId id,
-                                                         xmlSecKeyPtr key,
-                                                         xmlNodePtr node,
-                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
-static int              xmlSecMSCryptoKeyDataGost2012_256XmlWrite(xmlSecKeyDataId id,
-                                                         xmlSecKeyPtr key,
-                                                         xmlNodePtr node,
-                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
-static int              xmlSecMSCryptoKeyDataGost2012_256Generate(xmlSecKeyDataPtr data,
-                                                         xmlSecSize sizeBits,
-                                                         xmlSecKeyDataType type);
 
 static xmlSecKeyDataType xmlSecMSCryptoKeyDataGost2012_256GetType(xmlSecKeyDataPtr data);
 static xmlSecSize        xmlSecMSCryptoKeyDataGost2012_256GetSize(xmlSecKeyDataPtr data);
@@ -2370,22 +2397,22 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataGost2012_256Klass = {
 
     /* data */
     xmlSecNameGostR3410_2012_256KeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
                                         /* xmlSecKeyDataUsage usage; */
     xmlSecHrefGostR3410_2012_256KeyValue,         /* const xmlChar* href; */
     xmlSecNodeGostR3410_2012_256KeyValue,         /* const xmlChar* dataNodeName; */
     xmlSecDSigNs,                       /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecMSCryptoKeyDataGost2012_256Initialize,    /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecMSCryptoKeyDataGost2012_256Initialize,    /* xmlSecKeyDataInitMethod initialize; */
     xmlSecMSCryptoKeyDataGost2012_256Duplicate,     /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecMSCryptoKeyDataGost2012_256Finalize,      /* xmlSecKeyDataFinalizeMethod finalize; */
-    NULL, /* xmlSecMSCryptoKeyDataGost2001Generate,*/   /* xmlSecKeyDataGenerateMethod generate; */
+    NULL,                               /* xmlSecKeyDataGenerateMethod generate; */
 
     /* get info */
     xmlSecMSCryptoKeyDataGost2012_256GetType,       /* xmlSecKeyDataGetTypeMethod getType; */
     xmlSecMSCryptoKeyDataGost2012_256GetSize,       /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                               /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                               /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     NULL,       /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -2413,11 +2440,8 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Gost2012_256[] = {
 };
 
 /**
- * xmlSecMSCryptoKeyDataGost2001GetKlass:
- *
- * The GOST2012_256 key data klass.
- *
- * Returns: pointer to GOST2012_256 key data klass.
+ * @brief The GOST2012_256 key data klass.
+ * @return pointer to GOST2012_256 key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCryptoKeyDataGost2012_256GetKlass(void) {
@@ -2430,7 +2454,7 @@ xmlSecMSCryptoKeyDataGost2012_256Initialize(xmlSecKeyDataPtr data) {
     xmlSecMSCryptoKeyDataCtxPtr ctx;
     int ret;
 
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataGost2012_256Id), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataGost2012_256Id), -1);
 
     ret = xmlSecMSCryptoKeyDataInitialize(data);
     if(ret != 0) {
@@ -2477,7 +2501,7 @@ xmlSecMSCryptoKeyDataGost2012_256DebugDump(xmlSecKeyDataPtr data, FILE* output) 
     xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataGost2012_256Id));
     xmlSecAssert(output != NULL);
 
-    fprintf(output, "=== dsa key: size = " XMLSEC_SIZE_FMT "\n",
+    fprintf(output, "=== gost2012_256 key: size = " XMLSEC_SIZE_FMT "\n",
         xmlSecMSCryptoKeyDataGost2012_256GetSize(data));
 }
 
@@ -2491,26 +2515,15 @@ xmlSecMSCryptoKeyDataGost2012_256DebugXmlDump(xmlSecKeyDataPtr data, FILE* outpu
 }
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * GOST2012 512 xml key representation processing.
  *
- *************************************************************************/
+  *****************************************************************************/
 static int              xmlSecMSCryptoKeyDataGost2012_512Initialize(xmlSecKeyDataPtr data);
 static int              xmlSecMSCryptoKeyDataGost2012_512Duplicate(xmlSecKeyDataPtr dst,
                                                          xmlSecKeyDataPtr src);
 static void             xmlSecMSCryptoKeyDataGost2012_512Finalize(xmlSecKeyDataPtr data);
-static int              xmlSecMSCryptoKeyDataGost2012_512XmlRead    (xmlSecKeyDataId id,
-                                                         xmlSecKeyPtr key,
-                                                         xmlNodePtr node,
-                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
-static int              xmlSecMSCryptoKeyDataGost2012_512XmlWrite(xmlSecKeyDataId id,
-                                                         xmlSecKeyPtr key,
-                                                         xmlNodePtr node,
-                                                         xmlSecKeyInfoCtxPtr keyInfoCtx);
-static int              xmlSecMSCryptoKeyDataGost2012_512Generate(xmlSecKeyDataPtr data,
-                                                         xmlSecSize sizeBits,
-                                                         xmlSecKeyDataType type);
 
 static xmlSecKeyDataType xmlSecMSCryptoKeyDataGost2012_512GetType(xmlSecKeyDataPtr data);
 static xmlSecSize        xmlSecMSCryptoKeyDataGost2012_512GetSize(xmlSecKeyDataPtr data);
@@ -2525,22 +2538,22 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataGost2012_512Klass = {
 
     /* data */
     xmlSecNameGostR3410_2012_512KeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
                                         /* xmlSecKeyDataUsage usage; */
     xmlSecHrefGostR3410_2012_512KeyValue,         /* const xmlChar* href; */
     xmlSecNodeGostR3410_2012_512KeyValue,         /* const xmlChar* dataNodeName; */
     xmlSecDSigNs,                       /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecMSCryptoKeyDataGost2012_512Initialize,    /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecMSCryptoKeyDataGost2012_512Initialize,    /* xmlSecKeyDataInitMethod initialize; */
     xmlSecMSCryptoKeyDataGost2012_512Duplicate,     /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecMSCryptoKeyDataGost2012_512Finalize,      /* xmlSecKeyDataFinalizeMethod finalize; */
-    NULL, /* xmlSecMSCryptoKeyDataGost2001Generate,*/   /* xmlSecKeyDataGenerateMethod generate; */
+    NULL,                               /* xmlSecKeyDataGenerateMethod generate; */
 
     /* get info */
     xmlSecMSCryptoKeyDataGost2012_512GetType,       /* xmlSecKeyDataGetTypeMethod getType; */
     xmlSecMSCryptoKeyDataGost2012_512GetSize,       /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                               /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                               /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     NULL,       /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -2568,11 +2581,8 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Gost2012_512[] = {
 };
 
 /**
- * xmlSecMSCryptoKeyDataGost2001GetKlass:
- *
- * The GOST2012_512 key data klass.
- *
- * Returns: pointer to GOST2012_512 key data klass.
+ * @brief The GOST2012_512 key data klass.
+ * @return pointer to GOST2012_512 key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCryptoKeyDataGost2012_512GetKlass(void) {
@@ -2585,7 +2595,7 @@ xmlSecMSCryptoKeyDataGost2012_512Initialize(xmlSecKeyDataPtr data) {
     xmlSecMSCryptoKeyDataCtxPtr ctx;
     int ret;
 
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataGost2012_512Id), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataGost2012_512Id), -1);
 
     ret = xmlSecMSCryptoKeyDataInitialize(data);
     if(ret != 0) {
@@ -2632,7 +2642,7 @@ xmlSecMSCryptoKeyDataGost2012_512DebugDump(xmlSecKeyDataPtr data, FILE* output) 
     xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecMSCryptoKeyDataGost2012_512Id));
     xmlSecAssert(output != NULL);
 
-    fprintf(output, "=== dsa key: size = " XMLSEC_SIZE_FMT "\n",
+    fprintf(output, "=== gost2012_512 key: size = " XMLSEC_SIZE_FMT "\n",
         xmlSecMSCryptoKeyDataGost2012_512GetSize(data));
 }
 

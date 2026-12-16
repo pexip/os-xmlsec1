@@ -1,33 +1,27 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:app
- * @Short_description: Application support functions for Microsoft Crypto API.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_mscrypto_app
+ * @brief Application support functions for MSCrypto.
+ * @details Common functions for the xmlsec1 command-line utility for MSCrypto.
  */
-
 #include "globals.h"
 
 #include <string.h>
 
-#include <windows.h>
-#include <wincrypt.h>
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
-#include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/keysdata.h>
+#include <xmlsec/transforms.h>
 #include <xmlsec/xmltree.h>
+#include <xmlsec/private.h>
 
 #include <xmlsec/mscrypto/app.h>
 #include <xmlsec/mscrypto/crypto.h>
@@ -39,31 +33,30 @@
 #include "private.h"
 
 #ifndef PKCS12_NO_PERSIST_KEY
-/* Windows Server 2003 and Windows XP:  This value is not supported. */
+/* Windows Server 2003:  This value is not supported. */
 #  define PKCS12_NO_PERSIST_KEY    0x00008000
 #endif
 
-/* I don't see any other way then to use a global var to get the
+/* I don't see any other way than to use a global var to get the
  * config info to the mscrypto keysstore :(  WK
  */
 static LPTSTR gXmlSecMSCryptoAppCertStoreName = NULL;
 
 /**
- * xmlSecMSCryptoAppInit:
- * @config:             the name of another then the default ms certificate store.
+ * @brief Initializes the MSCrypto crypto engine.
+ * @details General crypto engine initialization. This function is used
+ * by the XMLSec command-line utility and is called before the
+ * #xmlSecInit function.
  *
- * General crypto engine initialization. This function is used
- * by XMLSec command line utility and called before
- * @xmlSecInit function.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param config the name of a certificate store other than the default Microsoft certificate store.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppInit(const char* config) {
     /* initialize MSCrypto crypto engine */
 
-    /* config parameter can contain *another* ms certs store name
-     * then the default (MY)
+    /* The config parameter can contain *another* MS cert store name
+     * than the default (MY).
      */
     if (NULL != config && strlen(config) > 0) {
         if (gXmlSecMSCryptoAppCertStoreName != NULL) {
@@ -86,13 +79,12 @@ xmlSecMSCryptoAppInit(const char* config) {
 }
 
 /**
- * xmlSecMSCryptoAppShutdown:
+ * @brief Shuts down the MSCrypto crypto engine.
+ * @details General crypto engine shutdown. This function is used
+ * by the XMLSec command-line utility and is called after the
+ * #xmlSecShutdown function.
  *
- * General crypto engine shutdown. This function is used
- * by XMLSec command line utility and called after
- * @xmlSecShutdown function.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppShutdown(void) {
@@ -105,44 +97,46 @@ xmlSecMSCryptoAppShutdown(void) {
 }
 
 /**
- * xmlSecMSCryptoAppGetCertStoreName:
+ * @brief Gets the MSCrypto cert store name.
  *
- * Gets the MS Crypto certs store name set by @xmlSecMSCryptoAppInit function.
- *
- * Returns: the MS Crypto certs name used by xmlsec-mscrypto.
+ * @return the cert store name set by #xmlSecMSCryptoAppInit or NULL if it
+ * was not set. The returned string is owned by the library and is freed by
+ * #xmlSecMSCryptoAppShutdown; do not free it. Copy it before shutdown if it
+ * is needed afterwards.
  */
 LPCTSTR
 xmlSecMSCryptoAppGetCertStoreName(void) {
     return(gXmlSecMSCryptoAppCertStoreName);
 }
 
-/*************************************************************************************
+/******************************************************************************
  * Keys
- *************************************************************************************/
+  *****************************************************************************/
 
 /**
- * xmlSecMSCryptoAppKeyLoad:
- * @filename:           the key filename.
- * @format:             the key file format.
- * @pwd:                the key file password.
- * @pwdCallback:        the key password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key from the a file.
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @brief Reads a key from a file.
+ * @param filename the key filename.
+ * @param type the expected key type.
+ * @param format the key file format.
+ * @param pwd the key file password.
+ * @param pwdCallback the key password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
-xmlSecMSCryptoAppKeyLoad(const char *filename, xmlSecKeyDataFormat format,
-                         const char *pwd, void* pwdCallback, void* pwdCallbackCtx) {
+xmlSecMSCryptoAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED, xmlSecKeyDataFormat format,
+    const char *pwd, void* pwdCallback, void* pwdCallbackCtx
+) {
     xmlSecBuffer buffer;
     xmlSecKeyPtr key = NULL;
     int ret;
 
     xmlSecAssert2(filename != NULL, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
+    XMLSEC_UNREFERENCED(type);
 
     switch (format) {
+#ifndef XMLSEC_NO_X509
     case xmlSecKeyDataFormatPkcs12:
         key = xmlSecMSCryptoAppPkcs12Load(filename, pwd, pwdCallback, pwdCallbackCtx);
         if(key == NULL) {
@@ -150,6 +144,7 @@ xmlSecMSCryptoAppKeyLoad(const char *filename, xmlSecKeyDataFormat format,
             return(NULL);
         }
         break;
+#endif /* XMLSEC_NO_X509 */
     case xmlSecKeyDataFormatCertDer:
         ret = xmlSecBufferInitialize(&buffer, 0);
         if(ret < 0) {
@@ -163,6 +158,11 @@ xmlSecMSCryptoAppKeyLoad(const char *filename, xmlSecKeyDataFormat format,
                                  "filename=%s", xmlSecErrorsSafeString(filename));
             xmlSecBufferFinalize(&buffer);
             return (NULL);
+        }
+        if(xmlSecBufferGetData(&buffer) == NULL) {
+            xmlSecInvalidDataError("data buffer is empty", NULL);
+            xmlSecBufferFinalize(&buffer);
+            return(NULL);
         }
 
         key = xmlSecMSCryptoAppKeyLoadMemory(xmlSecBufferGetData(&buffer),
@@ -186,21 +186,22 @@ xmlSecMSCryptoAppKeyLoad(const char *filename, xmlSecKeyDataFormat format,
 }
 
 /**
- * xmlSecMSCryptoAppKeyLoadMemory:
- * @data:               the key binary data.
- * @dataSize:           the key data size.
- * @format:             the key format.
- * @pwd:                the key password.
- * @pwdCallback:        the key password callback.
- * @pwdCallbackCtx:     the user context for password callback.
- *
- * Reads key from the a file.
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @brief Reads a key from the binary @p data.
+ * @param data the key binary data.
+ * @param dataSize the key data size.
+ * @param format the key format.
+ * @param pwd the key password.
+ * @param pwdCallback the key password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
-xmlSecMSCryptoAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format,
-                               const char *pwd, void* pwdCallback, void* pwdCallbackCtx) {
+xmlSecMSCryptoAppKeyLoadMemory(
+    const xmlSecByte* data, xmlSecSize dataSize,
+    xmlSecKeyDataFormat format,
+    const char *pwd, void* pwdCallback, void* pwdCallbackCtx
+) {
+#ifndef XMLSEC_NO_X509
     PCCERT_CONTEXT pCert = NULL;
     PCCERT_CONTEXT tmpcert = NULL;
     xmlSecKeyDataPtr x509Data = NULL;
@@ -212,10 +213,14 @@ xmlSecMSCryptoAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlS
 
     xmlSecAssert2(data != NULL, NULL);
     xmlSecAssert2(dataSize > 0, NULL);
-    xmlSecAssert2(format == xmlSecKeyDataFormatCertDer, NULL);
-    UNREFERENCED_PARAMETER(pwd);
-    UNREFERENCED_PARAMETER(pwdCallback);
-    UNREFERENCED_PARAMETER(pwdCallbackCtx);
+    if(format != xmlSecKeyDataFormatCertDer) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        return(NULL);
+    }
+    XMLSEC_UNREFERENCED(pwd);
+    XMLSEC_UNREFERENCED(pwdCallback);
+    XMLSEC_UNREFERENCED(pwdCallbackCtx);
 
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(dataSize, dwDataSize, goto done, NULL);
     pCert = CertCreateCertificateContext(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, data, dwDataSize);
@@ -241,7 +246,8 @@ xmlSecMSCryptoAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlS
     if(ret < 0) {
         xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptKeyCert",
                             xmlSecKeyDataGetName(x509Data));
-        CertFreeCertificateContext(tmpcert);
+        /* on failure the cert is not owned by x509Data; leave tmpcert set so
+         * the done: block releases it exactly once */
         goto done;
     }
     tmpcert = NULL;
@@ -297,24 +303,40 @@ done:
         xmlSecKeyDestroy(key);
     }
     return(res);
+#else  /* XMLSEC_NO_X509 */
+
+    xmlSecAssert2(data != NULL, NULL);
+    xmlSecAssert2(dataSize > 0, NULL);
+    if(format != xmlSecKeyDataFormatCertDer) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        return(NULL);
+    }
+    XMLSEC_UNREFERENCED(pwd);
+    XMLSEC_UNREFERENCED(pwdCallback);
+    XMLSEC_UNREFERENCED(pwdCallbackCtx);
+
+    xmlSecNotImplementedError("X509 support is disabled during compilation");
+    return(NULL);
+
+#endif /* XMLSEC_NO_X509 */
 }
 
 
-/**********************************************************************************
+/******************************************************************************
  * X509 certificates
- **********************************************************************************/
+  *****************************************************************************/
 
 #ifndef XMLSEC_NO_X509
 
 /**
- * xmlSecMSCryptoAppKeyCertLoad:
- * @key:                the pointer to key.
- * @filename:           the certificate filename.
- * @format:             the certificate file format.
+ * @brief Reads the certificate from a file and adds to key.
+ * @details Reads the certificate from @p filename and adds it to key.
  *
- * Reads the certificate from $@filename and adds it to key.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param key the pointer to key.
+ * @param filename the certificate filename.
+ * @param format the certificate file format.
+ * @return 0 on success or a negative value otherwise.
  */
 
 int
@@ -340,6 +362,11 @@ xmlSecMSCryptoAppKeyCertLoad(xmlSecKeyPtr key, const char* filename,
         xmlSecBufferFinalize(&buffer);
         return (-1);
     }
+    if(xmlSecBufferGetData(&buffer) == NULL) {
+        xmlSecInvalidDataError("data buffer is empty", NULL);
+        xmlSecBufferFinalize(&buffer);
+        return(-1);
+    }
 
     ret = xmlSecMSCryptoAppKeyCertLoadMemory(key, xmlSecBufferGetData(&buffer),
                     xmlSecBufferGetSize(&buffer), format);
@@ -354,15 +381,14 @@ xmlSecMSCryptoAppKeyCertLoad(xmlSecKeyPtr key, const char* filename,
 }
 
 /**
- * xmlSecMSCryptoAppKeyCertLoadMemory:
- * @key:                the pointer to key.
- * @data:               the binary certificate.
- * @dataSize:           size of certificate binary (data)
- * @format:             the certificate file format.
+ * @brief Reads the certificate from memory and adds to key.
+ * @details Reads the certificate from @p data and adds it to key.
  *
- * Reads the certificate from $@data and adds it to key.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param key the pointer to key.
+ * @param data the binary certificate.
+ * @param dataSize size of certificate binary (data)
+ * @param format the certificate file format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSecSize dataSize,
@@ -374,6 +400,7 @@ xmlSecMSCryptoAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xml
 
     xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(dataSize > 0, -1);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
     kdata = xmlSecKeyEnsureData(key, xmlSecMSCryptoKeyDataX509Id);
@@ -413,13 +440,20 @@ xmlSecMSCryptoAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xml
         }
         pCert = NULL; /* owned by kdata */
 
-        ret = xmlSecMSCryptoKeyDataX509AdoptKeyCert(kdata, pKeyCert);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptKeyCert", xmlSecKeyDataGetName(kdata));
+        /* set the key cert only if the key does not have one yet; otherwise
+         * keep the existing key cert and add this cert to the chain only */
+        if(xmlSecMSCryptoKeyDataX509GetKeyCert(kdata) == NULL) {
+            ret = xmlSecMSCryptoKeyDataX509AdoptKeyCert(kdata, pKeyCert);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecMSCryptoKeyDataX509AdoptKeyCert", xmlSecKeyDataGetName(kdata));
+                CertFreeCertificateContext(pKeyCert);
+                return(-1);
+            }
+            pKeyCert = NULL; /* owned by kdata */
+        } else {
             CertFreeCertificateContext(pKeyCert);
-            return(-1);
+            pKeyCert = NULL;
         }
-        pKeyCert = NULL; /* owned by kdata */
 
         break;
     default:
@@ -432,21 +466,20 @@ xmlSecMSCryptoAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xml
 }
 
 /**
- * xmlSecMSCryptoAppPkcs12Load:
- * @filename:           the PKCS12 key filename.
- * @pwd:                the PKCS12 file password.
- * @pwdCallback:        the password callback.
- * @pwdCallbackCtx:     the user context for password callback.
+ * @brief Reads key and certificates from PKCS12 file.
+ * @details Reads a key and all associated certificates from the PKCS12 file.
  *
- * Reads key and all associated certificates from the PKCS12 file
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @param filename the PKCS12 key filename.
+ * @param pwd the PKCS12 file password.
+ * @param pwdCallback the password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecMSCryptoAppPkcs12Load(const char *filename,
                             const char *pwd,
-                            void* pwdCallback ATTRIBUTE_UNUSED,
-                            void* pwdCallbackCtx ATTRIBUTE_UNUSED) {
+                            void* pwdCallback XMLSEC_ATTRIBUTE_UNUSED,
+                            void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecBuffer buffer;
     xmlSecKeyPtr key;
     int ret;
@@ -487,28 +520,29 @@ xmlSecMSCryptoAppPkcs12Load(const char *filename,
 }
 
 /**
- * xmlSecMSCryptoAppPkcs12LoadMemory:
- * @data:               the binary PKCS12 key in data.
- * @dataSize:           size of binary pkcs12 data
- * @pwd:                the PKCS12 file password.
- * @pwdCallback:        the password callback.
- * @pwdCallbackCtx:     the user context for password callback.
+ * @brief Reads key and certificates from PKCS12 binary.
+ * @details Reads a key and all associated certificates from the PKCS12 binary.
  *
- * Reads key and all associated certificates from the PKCS12 binary
- *
- * Returns: pointer to the key or NULL if an error occurs.
+ * @param data the binary PKCS12 key in data.
+ * @param dataSize size of binary pkcs12 data
+ * @param pwd the PKCS12 file password.
+ * @param pwdCallback the password callback.
+ * @param pwdCallbackCtx the user context for password callback.
+ * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
-xmlSecMSCryptoAppPkcs12LoadMemory(const xmlSecByte* data,
-                                  xmlSecSize dataSize,
-                                  const char *pwd,
-                                  void* pwdCallback ATTRIBUTE_UNUSED,
-                                  void* pwdCallbackCtx ATTRIBUTE_UNUSED) {
+xmlSecMSCryptoAppPkcs12LoadMemory(
+    const xmlSecByte* data, xmlSecSize dataSize,
+    const char *pwd,
+    void* pwdCallback XMLSEC_ATTRIBUTE_UNUSED,
+    void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED
+) {
     CRYPT_DATA_BLOB pfx;
     HCERTSTORE hCertStore = NULL;
     PCCERT_CONTEXT tmpcert = NULL;
     PCCERT_CONTEXT pCert = NULL;
     WCHAR* wcPwd = NULL;
+    DWORD wcPwdLen = 0;
     DWORD dwFlags;
     xmlSecKeyDataPtr x509Data = NULL;
     xmlSecKeyDataPtr keyData = NULL;
@@ -518,10 +552,10 @@ xmlSecMSCryptoAppPkcs12LoadMemory(const xmlSecByte* data,
     DWORD dwDataLen;
 
     xmlSecAssert2(data != NULL, NULL);
-    xmlSecAssert2(dataSize > 1, NULL);
+    xmlSecAssert2(dataSize > 0, NULL);
     xmlSecAssert2(pwd != NULL, NULL);
-    UNREFERENCED_PARAMETER(pwdCallback);
-    UNREFERENCED_PARAMETER(pwdCallbackCtx);
+    XMLSEC_UNREFERENCED(pwdCallback);
+    XMLSEC_UNREFERENCED(pwdCallbackCtx);
 
     memset(&pfx, 0, sizeof(pfx));
     pfx.pbData = (BYTE *)data;
@@ -532,11 +566,13 @@ xmlSecMSCryptoAppPkcs12LoadMemory(const xmlSecByte* data,
         goto done;
     }
 
-    wcPwd = xmlSecWin32ConvertLocaleToUnicode(pwd);
+    wcPwd = xmlSecWin32ConvertUtf8ToUnicode((const xmlChar*)pwd);
     if (wcPwd == NULL) {
-        xmlSecInternalError("xmlSecWin32ConvertLocaleToUnicode(pw)", NULL);
+        xmlSecInternalError("xmlSecWin32ConvertUtf8ToUnicode(pw)", NULL);
         goto done;
     }
+    /* remember the exact wide-string size so cleanup can wipe the plaintext password */
+    wcPwdLen = (DWORD)MultiByteToWideChar(CP_UTF8, 0, (LPCCH)pwd, -1, NULL, 0);
 
     if (FALSE == PFXVerifyPassword(&pfx, wcPwd, 0)) {
         xmlSecMSCryptoError("PFXVerifyPassword", NULL);
@@ -560,6 +596,10 @@ xmlSecMSCryptoAppPkcs12LoadMemory(const xmlSecByte* data,
     }
 
     while (1) {
+        /* CertEnumCertificatesInStore automatically frees the previous certificate context
+         * (see https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore).
+         * A NULL return value indicates the end of the enumeration; no other failure mode is
+         * documented for this function. */
         pCert = CertEnumCertificatesInStore(hCertStore, pCert);
         if(pCert == NULL) {
             break;
@@ -568,7 +608,7 @@ xmlSecMSCryptoAppPkcs12LoadMemory(const xmlSecByte* data,
         dwDataLen = sizeof(dwData);
         dwData = 0;
         /* Find the certificate that has the private key */
-        if((TRUE == CertGetCertificateContextProperty(pCert, CERT_KEY_SPEC_PROP_ID, &dwData, &dwDataLen)) && (dwData > 0)) {
+        if((keyData == NULL) && (TRUE == CertGetCertificateContextProperty(pCert, CERT_KEY_SPEC_PROP_ID, &dwData, &dwDataLen))) {
             tmpcert = CertDuplicateCertificateContext(pCert);
             if(tmpcert == NULL) {
                 xmlSecMSCryptoError("CertDuplicateCertificateContext",
@@ -619,7 +659,7 @@ xmlSecMSCryptoAppPkcs12LoadMemory(const xmlSecByte* data,
 
     if (keyData == NULL) {
         /* private key not found in PKCS12 file */
-        xmlSecInternalError2("xmlSecMSCryptoAppPkcs12Load", xmlSecKeyDataGetName(x509Data),
+        xmlSecInternalError2("xmlSecMSCryptoAppPkcs12LoadMemory", xmlSecKeyDataGetName(x509Data),
             "private key not found in PKCS12 file, size = %lu", pfx.cbData);
         goto done;
     }
@@ -650,9 +690,13 @@ xmlSecMSCryptoAppPkcs12LoadMemory(const xmlSecByte* data,
 
 done:
     if(hCertStore != NULL) {
-        CertCloseStore(hCertStore, 0);
+        CertCloseStore(hCertStore, XMLSEC_CLOSE_STORE_FLAG);
     }
     if(wcPwd != NULL) {
+        /* wipe the plaintext password before releasing the buffer */
+        if(wcPwdLen > 0) {
+            xmlSecMemCleanse(wcPwd, wcPwdLen * sizeof(WCHAR));
+        }
         xmlFree(wcPwd);
     }
     if(x509Data != NULL) {
@@ -661,6 +705,9 @@ done:
     if(keyData != NULL) {
         xmlSecKeyDataDestroy(keyData);
     }
+    if(pCert != NULL) {
+        CertFreeCertificateContext(pCert);
+    }
     if(tmpcert != NULL) {
         CertFreeCertificateContext(tmpcert);
     }
@@ -668,22 +715,20 @@ done:
 }
 
 /**
- * xmlSecMSCryptoAppKeysMngrCertLoad:
- * @mngr:               the keys manager.
- * @filename:           the certificate file.
- * @format:             the certificate file format.
- * @type:               the flag that indicates is the certificate in @filename
- *                      trusted or not.
+ * @brief Reads a cert from a file and adds to the key store.
+ * @details Reads cert from @p filename and adds to the list of trusted or known
+ * untrusted certs in @p store.
  *
- * Reads cert from @filename and adds to the list of trusted or known
- * untrusted certs in @store (not implemented yet).
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the keys manager.
+ * @param filename the certificate file.
+ * @param format the certificate file format.
+ * @param type the flag that indicates if the certificate in @p filename is trusted or not.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
                                 xmlSecKeyDataFormat format,
-                                xmlSecKeyDataType type ATTRIBUTE_UNUSED) {
+                                xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecBuffer buffer;
     int ret;
 
@@ -704,6 +749,11 @@ xmlSecMSCryptoAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
         xmlSecBufferFinalize(&buffer);
         return (-1);
     }
+    if(xmlSecBufferGetData(&buffer) == NULL) {
+        xmlSecInvalidDataError("data buffer is empty", NULL);
+        xmlSecBufferFinalize(&buffer);
+        return(-1);
+    }
 
     ret = xmlSecMSCryptoAppKeysMngrCertLoadMemory(mngr, xmlSecBufferGetData(&buffer),
         xmlSecBufferGetSize(&buffer), format, type);
@@ -719,23 +769,21 @@ xmlSecMSCryptoAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
 }
 
 /**
- * xmlSecMSCryptoAppKeysMngrCertLoadMemory:
- * @mngr:               the keys manager.
- * @data:               the binary certificate.
- * @dataSize:           size of binary certificate (data)
- * @format:             the certificate file format.
- * @type:               the flag that indicates is the certificate in @filename
- *                      trusted or not.
+ * @brief Reads cert from buffer and adds to the key store.
+ * @details Reads cert from @p data and adds to the list of trusted or known
+ * untrusted certs in @p store.
  *
- * Reads cert from @data and adds to the list of trusted or known
- * untrusted certs in @store.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the keys manager.
+ * @param data the binary certificate.
+ * @param dataSize size of binary certificate (data)
+ * @param format the certificate file format.
+ * @param type the flag that indicates if the certificate in @p data trusted or not.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* data,
                                         xmlSecSize dataSize, xmlSecKeyDataFormat format,
-                                        xmlSecKeyDataType type ATTRIBUTE_UNUSED) {
+                                        xmlSecKeyDataType type) {
     xmlSecKeyDataStorePtr x509Store;
     PCCERT_CONTEXT pCert = NULL;
     DWORD dwDataSize;
@@ -780,111 +828,166 @@ xmlSecMSCryptoAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte
 }
 
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrAdoptKeyStore:
- * @mngr:                       the keys manager.
- * @keyStore:           the pointer to keys store.
+ * @brief Reads CRLs from a file and adds to the store.
+ * @details Reads crl from @p filename and adds to the list of crls in @p store.
  *
- * Adds @keyStore to the list of key stores in the keys manager @mngr.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @param mngr the keys manager.
+ * @param filename the CRL file.
+ * @param format the CRL file format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecMSCryptoAppDefaultKeysMngrAdoptKeyStore(xmlSecKeysMngrPtr mngr, HCERTSTORE keyStore)
-{
-        xmlSecKeyDataStorePtr x509Store ;
+xmlSecMSCryptoAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSecKeyDataFormat format) {
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(filename != NULL, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
-        xmlSecAssert2( mngr != NULL, -1 ) ;
-        xmlSecAssert2( keyStore != NULL, -1 ) ;
-
-    x509Store = xmlSecKeysMngrGetDataStore( mngr, xmlSecMSCryptoX509StoreId) ;
-        if( x509Store == NULL ) {
-            xmlSecInternalError("xmlSecKeysMngrGetDataStore(xmlSecMSCryptoX509StoreId)", NULL);
-            return(-1) ;
-        }
-
-        if( xmlSecMSCryptoX509StoreAdoptKeyStore( x509Store, keyStore ) < 0 ) {
-            xmlSecInternalError("xmlSecMSCryptoX509StoreAdoptKeyStore",
-                                xmlSecKeyDataStoreGetName(x509Store));
-            return(-1) ;
-        }
-
-        return (0) ;
+    xmlSecNotImplementedError("MSCrypto doesn't support loading X509 CRLs at runtime");
+    return(-1);
 }
 
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrAdoptTrustedStore:
- * @mngr:                       the keys manager.
- * @trustedStore:       the pointer to certs store.
+ * @brief Loads and verifies a CRL from a file.
+ * @details Atomically loads and verifies a CRL from @p filename.
  *
- * Adds @trustedStore to the list of trusted cert stores in the keys manager @mngr.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @param mngr the keys manager.
+ * @param filename the CRL filename.
+ * @param format the CRL format (PEM or DER).
+ * @param keyInfoCtx the key info context for verification parameters.
+ * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecMSCryptoAppDefaultKeysMngrAdoptTrustedStore(xmlSecKeysMngrPtr mngr, HCERTSTORE trustedStore)
-{
-        xmlSecKeyDataStorePtr x509Store ;
+xmlSecMSCryptoAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *filename,
+    xmlSecKeyDataFormat format, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(filename != NULL, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
 
-        xmlSecAssert2( mngr != NULL, -1 ) ;
-        xmlSecAssert2( trustedStore != NULL, -1 ) ;
-
-    x509Store = xmlSecKeysMngrGetDataStore( mngr, xmlSecMSCryptoX509StoreId ) ;
-        if( x509Store == NULL ) {
-            xmlSecInternalError("xmlSecKeysMngrGetDataStore", NULL);
-            return(-1) ;
-        }
-
-        if( xmlSecMSCryptoX509StoreAdoptTrustedStore( x509Store, trustedStore ) < 0 ) {
-            xmlSecInternalError("xmlSecMSCryptoX509StoreAdoptKeyStore",
-                                xmlSecKeyDataStoreGetName(x509Store));
-            return(-1) ;
-        }
-
-        return(0);
+    xmlSecNotImplementedError("MSCrypto doesn't support loading X509 CRLs at runtime");
+    return(-1);
 }
 
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrAdoptUntrustedStore:
- * @mngr:                       the keys manager.
- * @untrustedStore:     the pointer to certs store.
+ * @brief Reads CRLs from memory and adds to the store.
+ * @details Reads crl from @p data and adds to the list of crls in @p store.
  *
- * Adds @trustedStore to the list of un-trusted cert stores in the keys manager @mngr.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @param mngr the keys manager.
+ * @param data the binary CRL.
+ * @param dataSize size of binary CRL (data)
+ * @param format the CRL format.
+ * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecMSCryptoAppDefaultKeysMngrAdoptUntrustedStore(xmlSecKeysMngrPtr mngr, HCERTSTORE untrustedStore)
-{
-        xmlSecKeyDataStorePtr x509Store ;
+xmlSecMSCryptoAppKeysMngrCrlLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* data, xmlSecSize dataSize, xmlSecKeyDataFormat format) {
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(dataSize > 0, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
-        xmlSecAssert2( mngr != NULL, -1 ) ;
-        xmlSecAssert2( untrustedStore != NULL, -1 ) ;
+    xmlSecNotImplementedError("MSCrypto doesn't support loading X509 CRLs at runtime");
+    return(-1);
+}
 
-    x509Store = xmlSecKeysMngrGetDataStore( mngr, xmlSecMSCryptoX509StoreId);
+/**
+ * @brief Adds @p keyStore to the keys manager.
+ * @details Adds @p keyStore to the list of key stores in the keys manager @p mngr.
+ *
+ * @param mngr the keys manager.
+ * @param keyStore the pointer to keys store.
+ * @return 0 on success or a negative value if an error occurs.
+ */
+int
+xmlSecMSCryptoAppDefaultKeysMngrAdoptKeyStore(xmlSecKeysMngrPtr mngr, HCERTSTORE keyStore) {
+    xmlSecKeyDataStorePtr x509Store;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(keyStore != NULL, -1);
+
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecMSCryptoX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore(xmlSecMSCryptoX509StoreId)", NULL);
+        return(-1);
+    }
+
+    if(xmlSecMSCryptoX509StoreAdoptKeyStore(x509Store, keyStore) < 0) {
+        xmlSecInternalError("xmlSecMSCryptoX509StoreAdoptKeyStore",
+                            xmlSecKeyDataStoreGetName(x509Store));
+        return(-1);
+    }
+
+    return(0);
+}
+
+/**
+ * @brief Adds @p trustedStore to the trusted cert stores.
+ * @details Adds @p trustedStore to the list of trusted cert stores in the keys manager @p mngr.
+ *
+ * @param mngr the keys manager.
+ * @param trustedStore the pointer to certs store.
+ * @return 0 on success or a negative value if an error occurs.
+ */
+int
+xmlSecMSCryptoAppDefaultKeysMngrAdoptTrustedStore(xmlSecKeysMngrPtr mngr, HCERTSTORE trustedStore) {
+    xmlSecKeyDataStorePtr x509Store;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(trustedStore != NULL, -1);
+
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecMSCryptoX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore", NULL);
+        return(-1);
+    }
+
+    if(xmlSecMSCryptoX509StoreAdoptTrustedStore(x509Store, trustedStore) < 0) {
+        xmlSecInternalError("xmlSecMSCryptoX509StoreAdoptTrustedStore",
+                            xmlSecKeyDataStoreGetName(x509Store));
+        return(-1);
+    }
+
+    return(0);
+}
+
+/**
+ * @brief Adds @p untrustedStore to the untrusted cert stores.
+ * @details Adds @p untrustedStore to the list of un-trusted cert stores in the keys manager @p mngr.
+ *
+ * @param mngr the keys manager.
+ * @param untrustedStore the pointer to certs store.
+ * @return 0 on success or a negative value if an error occurs.
+ */
+int
+xmlSecMSCryptoAppDefaultKeysMngrAdoptUntrustedStore(xmlSecKeysMngrPtr mngr, HCERTSTORE untrustedStore) {
+    xmlSecKeyDataStorePtr x509Store;
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(untrustedStore != NULL, -1);
+
+    x509Store = xmlSecKeysMngrGetDataStore(mngr, xmlSecMSCryptoX509StoreId);
     if(x509Store == NULL) {
         xmlSecInternalError("xmlSecKeysMngrGetDataStore", NULL);
         return(-1);
     }
 
     if(xmlSecMSCryptoX509StoreAdoptUntrustedStore(x509Store, untrustedStore) < 0) {
-        xmlSecInternalError("xmlSecMSCryptoX509StoreAdoptKeyStore",
+        xmlSecInternalError("xmlSecMSCryptoX509StoreAdoptUntrustedStore",
                             xmlSecKeyDataStoreGetName(x509Store));
         return(-1);
     }
 
-    return(0) ;
+    return(0);
 }
 
 #endif /* XMLSEC_NO_X509 */
 
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrInit:
- * @mngr:               the pointer to keys manager.
- *
- * Initializes @mngr with simple keys store #xmlSecSimpleKeysStoreId
+ * @brief Initializes the default key manager for MSCrypto.
+ * @details Initializes @p mngr with keys store #xmlSecMSCryptoKeysStoreId
  * and a default MSCrypto crypto key data stores.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
@@ -898,7 +1001,7 @@ xmlSecMSCryptoAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
 
         keysStore = xmlSecKeyStoreCreate(xmlSecMSCryptoKeysStoreId);
         if(keysStore == NULL) {
-            xmlSecInternalError("xmlSecKeyStoreCreate(xmlSecMSCryptoX509StoreId)", NULL);
+            xmlSecInternalError("xmlSecKeyStoreCreate(xmlSecMSCryptoKeysStoreId)", NULL);
             return(-1);
         }
 
@@ -921,14 +1024,13 @@ xmlSecMSCryptoAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
 }
 
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrAdoptKey:
- * @mngr:               the pointer to keys manager.
- * @key:                the pointer to key.
- *
- * Adds @key to the keys manager @mngr created with #xmlSecMSCryptoAppDefaultKeysMngrInit
+ * @brief Adds @p key to the keys manager.
+ * @details Adds @p key to the keys manager @p mngr created with #xmlSecMSCryptoAppDefaultKeysMngrInit
  * function.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param key the pointer to key.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key) {
@@ -953,15 +1055,39 @@ xmlSecMSCryptoAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr ke
     return(0);
 }
 
+
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrLoad:
- * @mngr:               the pointer to keys manager.
- * @uri:                the uri.
+ * @brief Verifies @p key using the keys manager.
+ * @details Verifies @p key with the keys manager @p mngr created with #xmlSecMSCryptoAppDefaultKeysMngrInit
+ * function:
+ * - Checks that key certificate is present
+ * - Checks that key certificate is valid
  *
- * Loads XML keys file from @uri to the keys manager @mngr created
+ * @param mngr the pointer to keys manager.
+ * @param key the pointer to key.
+ * @param keyInfoCtx the key info context for verification.
+ * @return 1 if key is verified, 0 otherwise, or a negative value if an error occurs.
+ */
+int
+xmlSecMSCryptoAppDefaultKeysMngrVerifyKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+
+    xmlSecNotImplementedError("MSCrypto doesn't support key verification while loading key into keys manager");
+    return(-1);
+}
+
+
+/**
+ * @brief Loads the XML keys file into the keys manager.
+ * @details Loads XML keys file from @p uri to the keys manager @p mngr created
  * with #xmlSecMSCryptoAppDefaultKeysMngrInit function.
  *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param uri the uri.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
@@ -988,14 +1114,11 @@ xmlSecMSCryptoAppDefaultKeysMngrLoad(xmlSecKeysMngrPtr mngr, const char* uri) {
 }
 
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrSave:
- * @mngr:               the pointer to keys manager.
- * @filename:   the destination filename.
- * @type:               the type of keys to save (public/private/symmetric).
- *
- * Saves keys from @mngr to  XML keys file.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Saves keys from @p mngr to XML keys file.
+ * @param mngr the pointer to keys manager.
+ * @param filename the destination filename.
+ * @param type the type of keys to save (public/private/symmetric).
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename, xmlSecKeyDataType type) {
@@ -1013,8 +1136,7 @@ xmlSecMSCryptoAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filenam
 
     ret = xmlSecMSCryptoKeysStoreSave(store, filename, type);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecMSCryptoKeysStoreSave", NULL,
-                             "filename%s", xmlSecErrorsSafeString(filename));
+        xmlSecInternalError2("xmlSecMSCryptoKeysStoreSave", NULL, "filename=%s", xmlSecErrorsSafeString(filename));
         return(-1);
     }
 
@@ -1022,68 +1144,63 @@ xmlSecMSCryptoAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filenam
 }
 
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrPrivateKeyLoad:
- * @mngr:               the pointer to keys manager.
- * @hKey:       the key handle.
+ * @brief Adds private key @p hKey to the keys manager.
+ * @details Adds private key @p hKey to the keys manager @p mngr.
  *
- * Adds private key @hKey to the keys manager @mngr.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param hKey the key handle.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppDefaultKeysMngrPrivateKeyLoad(xmlSecKeysMngrPtr mngr, HCRYPTKEY hKey) {
     xmlSecAssert2(mngr != NULL, -1);
     xmlSecAssert2(hKey != 0, -1);
 
-    /* TODO */
-    return(0);
+    xmlSecNotImplementedError("MSCrypto doesn't support loading private keys at runtime");
+    return(-1);
 }
 
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrPublicKeyLoad:
- * @mngr:               the pointer to keys manager.
- * @hKey:       the key handle.
+ * @brief Adds public key @p hKey to the keys manager.
+ * @details Adds public key @p hKey to the keys manager @p mngr.
  *
- * Adds public key @hKey to the keys manager @mngr.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param hKey the key handle.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppDefaultKeysMngrPublicKeyLoad(xmlSecKeysMngrPtr mngr, HCRYPTKEY hKey) {
     xmlSecAssert2(mngr != NULL, -1);
     xmlSecAssert2(hKey != 0, -1);
 
-    /* TODO */
-    return(0);
+    xmlSecNotImplementedError("MSCrypto doesn't support loading public keys at runtime");
+    return(-1);
 }
 
 /**
- * xmlSecMSCryptoAppDefaultKeysMngrSymKeyLoad:
- * @mngr:               the pointer to keys manager.
- * @hKey:       the key handle.
+ * @brief Adds symmetric key @p hKey to the keys manager.
+ * @details Adds symmetric key @p hKey to the keys manager @p mngr.
  *
- * Adds symmetric key @hKey to the keys manager @mngr.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @param mngr the pointer to keys manager.
+ * @param hKey the key handle.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecMSCryptoAppDefaultKeysMngrSymKeyLoad(xmlSecKeysMngrPtr mngr, HCRYPTKEY hKey) {
     xmlSecAssert2(mngr != NULL, -1);
     xmlSecAssert2(hKey != 0, -1);
 
-    /* TODO */
-    return(0);
+    xmlSecNotImplementedError("MSCrypto doesn't support loading symmetric keys at runtime");
+    return(-1);
 }
 
 /**
- * xmlSecMSCryptoAppGetDefaultPwdCallback:
+ * @brief Gets default password callback.
  *
- * Gets default password callback.
- *
- * Returns: default password callback.
+ * @return default password callback.
  */
 void*
 xmlSecMSCryptoAppGetDefaultPwdCallback(void) {
+    /* TODO: MSCrypto doesn't support password callback */
     return(NULL);
 }
-

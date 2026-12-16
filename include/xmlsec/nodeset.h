@@ -1,17 +1,24 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Enchanced nodes Set
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_NODESET_H__
-#define __XMLSEC_NODESET_H__
+#ifndef XMLSEC_NODESET_H
+#define XMLSEC_NODESET_H
+
+/**
+ * @defgroup xmlsec_core_nodeset XML Node Sets
+ * @ingroup xmlsec_core
+ * @brief XML node-set implementation used during transformations.
+ * @{
+ */
+
+#include <stdio.h>
 
 #include <libxml/tree.h>
+#include <libxml/xmlIO.h>
 #include <libxml/xpath.h>
 
 #include <xmlsec/exports.h>
@@ -24,82 +31,57 @@ extern "C" {
 typedef struct _xmlSecNodeSet   xmlSecNodeSet, *xmlSecNodeSetPtr;
 
 /**
- * xmlSecNodeSetType:
- * @xmlSecNodeSetNormal:        nodes set = nodes in the list.
- * @xmlSecNodeSetInvert:        nodes set = all document nodes minus nodes in the list.
- * @xmlSecNodeSetTree:          nodes set = nodes in the list and all their subtress.
- * @xmlSecNodeSetTreeWithoutComments:           nodes set = nodes in the list and
- *                              all their subtress but no comment nodes.
- * @xmlSecNodeSetTreeInvert:    nodes set = all document nodes minus nodes in the
- *                              list and all their subtress.
- * @xmlSecNodeSetTreeWithoutCommentsInvert:     nodes set = all document nodes
- *                              minus (nodes in the list and all their subtress
- *                              plus all comment nodes).
- * @xmlSecNodeSetList:          nodes set = all nodes in the children list of nodes sets.
- *
- * The basic nodes sets types.
+ * @brief The basic node set types.
  */
 typedef enum {
-    xmlSecNodeSetNormal = 0,
-    xmlSecNodeSetInvert,
-    xmlSecNodeSetTree,
-    xmlSecNodeSetTreeWithoutComments,
-    xmlSecNodeSetTreeInvert,
-    xmlSecNodeSetTreeWithoutCommentsInvert,
-    xmlSecNodeSetList
+    xmlSecNodeSetNormal = 0,  /**< node set = nodes in the list. */
+    xmlSecNodeSetInvert,  /**< node set = all document nodes minus nodes in the list. */
+    xmlSecNodeSetTree,  /**< node set = nodes in the list and all their subtrees. */
+    xmlSecNodeSetTreeWithoutComments,  /**< node set = nodes in the list and all their subtrees but no comment nodes. */
+    xmlSecNodeSetTreeInvert,  /**< node set = all document nodes minus nodes in the list and all their subtrees. */
+    xmlSecNodeSetTreeWithoutCommentsInvert,  /**< node set = all document nodes minus (nodes in the list and all their subtrees plus all comment nodes). */
+    xmlSecNodeSetList  /**< DEPRECATED: node set = all nodes in the children list of node sets. */
 } xmlSecNodeSetType;
 
 /**
- * xmlSecNodeSetOp:
- * @xmlSecNodeSetIntersection:  intersection.
- * @xmlSecNodeSetSubtraction:   subtraction.
- * @xmlSecNodeSetUnion:         union.
- *
- * The simple nodes sets operations.
+ * @brief The simple node set operations.
  */
 typedef enum {
-    xmlSecNodeSetIntersection = 0,
-    xmlSecNodeSetSubtraction,
-    xmlSecNodeSetUnion
+    xmlSecNodeSetIntersection = 0,  /**< intersection. */
+    xmlSecNodeSetSubtraction,  /**< subtraction. */
+    xmlSecNodeSetUnion  /**< union. */
 } xmlSecNodeSetOp;
 
 /**
- * xmlSecNodeSet:
- * @nodes:                      the nodes list.
- * @doc:                        the parent XML document.
- * @destroyDoc:                 the flag: if set to 1 then @doc will
- *                              be destroyed when node set is destroyed.
- * @type:                       the nodes set type.
- * @op:                         the operation type.
- * @next:                       the next nodes set.
- * @prev:                       the previous nodes set.
- * @children:                   the children list (valid only if type
- *                              equal to #xmlSecNodeSetList).
- *
- * The enchanced nodes set.
+ * @brief The enhanced node set.
+ * @details The node set adopts the node list passed to #xmlSecNodeSetCreate:
+ * #xmlSecNodeSetDestroy frees it and the caller must not free it. The document
+ * is adopted (and freed by #xmlSecNodeSetDestroy) only if
+ * #xmlSecNodeSetDocDestroy was called; otherwise the caller must free the
+ * document itself. Node sets are linked into a chain via #next and #prev;
+ * #xmlSecNodeSetDestroy destroys the entire chain. Destroying a member that is
+ * also reachable through a second pointer double-frees the chain.
  */
 struct _xmlSecNodeSet {
-    xmlNodeSetPtr       nodes;
-    xmlDocPtr           doc;
-    int                 destroyDoc;
-    xmlSecNodeSetType   type;
-    xmlSecNodeSetOp     op;
-    xmlSecNodeSetPtr    next;
-    xmlSecNodeSetPtr    prev;
-    xmlSecNodeSetPtr    children;
+    xmlNodeSetPtr       nodes;  /**< the nodes list (adopted from the caller; NULL means the whole document). */
+    xmlDocPtr           doc;  /**< the parent XML document (adopted from the caller only if #xmlSecNodeSetDocDestroy was called). */
+    int                 destroyDoc;  /**< the flag: if set to 1 then @p doc will be destroyed when node set is destroyed. */
+    xmlSecNodeSetType   type;  /**< the node set type. */
+    xmlSecNodeSetOp     op;  /**< the operation type. */
+    xmlSecNodeSetPtr    next;  /**< the next node set. */
+    xmlSecNodeSetPtr    prev;  /**< the previous node set. */
+    void*               reserved;  /**< the reserved pointer. DEPRECATED: the children list (valid only if type is equal to #xmlSecNodeSetList). */
 };
 
 /**
- * xmlSecNodeSetWalkCallback:
- * @nset:                       the pointer to #xmlSecNodeSet structure.
- * @cur:                        the pointer current XML node.
- * @parent:                     the pointer to the @cur parent node.
- * @data:                       the pointer to application specific data.
- *
- * The callback function called once per each node in the nodes set.
- *
- * Returns: 0 on success or a negative value if an error occurs
- * an walk procedure should be interrupted.
+ * @brief Node walk callback, called once per node in the node set (namespace nodes once per descendant element).
+ * @details The callback function called once per node in the node set (namespace nodes once per descendant element).
+ * @param nset the pointer to the xmlSecNodeSet structure.
+ * @param cur the pointer to the current XML node.
+ * @param parent the pointer to the parent node of @p cur.
+ * @param data the pointer to application specific data.
+ * @return a non-negative value to continue the walk, or a negative value
+ * if the walk procedure should be interrupted.
  */
 typedef int (*xmlSecNodeSetWalkCallback)                (xmlSecNodeSetPtr nset,
                                                          xmlNodePtr cur,
@@ -117,9 +99,6 @@ XMLSEC_EXPORT int               xmlSecNodeSetContains   (xmlSecNodeSetPtr nset,
 XMLSEC_EXPORT xmlSecNodeSetPtr  xmlSecNodeSetAdd        (xmlSecNodeSetPtr nset,
                                                          xmlSecNodeSetPtr newNSet,
                                                          xmlSecNodeSetOp op);
-XMLSEC_EXPORT xmlSecNodeSetPtr  xmlSecNodeSetAddList    (xmlSecNodeSetPtr nset,
-                                                         xmlSecNodeSetPtr newNSet,
-                                                         xmlSecNodeSetOp op);
 XMLSEC_EXPORT xmlSecNodeSetPtr  xmlSecNodeSetGetChildren(xmlDocPtr doc,
                                                          const xmlNodePtr parent,
                                                          int withComments,
@@ -128,13 +107,18 @@ XMLSEC_EXPORT int               xmlSecNodeSetWalk       (xmlSecNodeSetPtr nset,
                                                          xmlSecNodeSetWalkCallback walkFunc,
                                                          void* data);
 XMLSEC_EXPORT int               xmlSecNodeSetDumpTextNodes(xmlSecNodeSetPtr nset,
-                                                        xmlOutputBufferPtr out);
+                                                          xmlOutputBufferPtr out);
 XMLSEC_EXPORT void              xmlSecNodeSetDebugDump  (xmlSecNodeSetPtr nset,
                                                          FILE *output);
+
+XMLSEC_EXPORT XMLSEC_DEPRECATED xmlSecNodeSetPtr  xmlSecNodeSetAddList(xmlSecNodeSetPtr nset,
+                                                          xmlSecNodeSetPtr newNSet,
+                                                          xmlSecNodeSetOp op);
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_NODESET_H__ */
+/** @} */ /* xmlsec_core_nodeset */
 
+#endif /* XMLSEC_NODESET_H */

@@ -1,69 +1,57 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
 /**
- * SECTION:kw_des
- * @Short_description: DES Key Transport transforms implementation for Microsoft Cryptography API: Next Generation (CNG).
- * @Stability: Private
- *
+ * @addtogroup xmlsec_mscng_crypto
+ * @brief DES Key Wrap transforms implementation for MSCng.
  */
-
 #include "globals.h"
 
 #ifndef XMLSEC_NO_DES
 
 #include <string.h>
 
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-#include <ncrypt.h>
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
-#include <xmlsec/keyinfo.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
-#include <xmlsec/bn.h>
 #include <xmlsec/private.h>
 
 #include <xmlsec/mscng/crypto.h>
 
-#include "../kw_aes_des.h"
+#include "../kw_helpers.h"
 #include "../cast_helpers.h"
 
-/*********************************************************************
+/******************************************************************************
  *
  * Triple DES Key Wrap transform context
  *
- ********************************************************************/
+  *****************************************************************************/
 typedef xmlSecTransformKWDes3Ctx xmlSecMSCngKWDes3Ctx,
                                 *xmlSecMSCngKWDes3CtxPtr;
 
-/*********************************************************************
+/******************************************************************************
  *
  * Triple DES Key Wrap transform
  *
- ********************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(MSCngKWDes3, xmlSecMSCngKWDes3Ctx)
 #define xmlSecMSCngKWDes3Size XMLSEC_TRANSFORM_SIZE(MSCngKWDes3)
 
 static int
-xmlSecMSCngKWDes3GenerateRandom(xmlSecTransformPtr transform ATTRIBUTE_UNUSED, xmlSecByte * out,
+xmlSecMSCngKWDes3GenerateRandom(xmlSecTransformPtr transform, xmlSecByte * out,
         xmlSecSize outSize, xmlSecSize* outWritten)
 {
     NTSTATUS status;
     DWORD dwOutSize;
 
-    UNREFERENCED_PARAMETER(transform);
+    xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecMSCngTransformKWDes3Id), -1);
+    xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngKWDes3Size), -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize > 0, -1);
     xmlSecAssert2(outWritten != NULL, -1);
@@ -128,6 +116,11 @@ xmlSecMSCngKWDes3Sha1(xmlSecTransformPtr transform, const xmlSecByte * in, xmlSe
         xmlSecMSCngNtError("BCryptGetProperty", NULL, status);
         goto done;
     }
+    if(cbData != sizeof(DWORD)) {
+        xmlSecInternalError2("BCryptGetProperty", NULL,
+            "size=" XMLSEC_SIZE_FMT, (xmlSecSize)cbData);
+        goto done;
+    }
 
     pbHashObject = (PBYTE)xmlMalloc(cbHashObject);
     if(pbHashObject == NULL) {
@@ -143,6 +136,16 @@ xmlSecMSCngKWDes3Sha1(xmlSecTransformPtr transform, const xmlSecByte * in, xmlSe
         0);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptGetProperty", NULL, status);
+        goto done;
+    }
+    if(cbData != sizeof(DWORD)) {
+        xmlSecInternalError2("BCryptGetProperty", NULL,
+            "size=" XMLSEC_SIZE_FMT, (xmlSecSize)cbData);
+        goto done;
+    }
+
+    if(outSize < cbHash) {
+        xmlSecInvalidSizeLessThanError("outSize", outSize, (xmlSecSize)cbHash, NULL);
         goto done;
     }
 
@@ -161,6 +164,9 @@ xmlSecMSCngKWDes3Sha1(xmlSecTransformPtr transform, const xmlSecByte * in, xmlSe
         0);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptCreateHash", NULL, status);
+        /* the out-handle is not guaranteed to be zeroed on failure; reset it so
+         * the cleanup below does not attempt to destroy an indeterminate handle */
+        hHash = NULL;
         goto done;
     }
 
@@ -184,7 +190,7 @@ xmlSecMSCngKWDes3Sha1(xmlSecTransformPtr transform, const xmlSecByte * in, xmlSe
         xmlSecMSCngNtError("BCryptFinishHash", NULL, status);
         goto done;
     }
-    memcpy(out, pbHash, outSize);
+    memcpy(out, pbHash, cbHash);
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(cbHash, (*outWritten), goto done, NULL);
     res = 0;
 
@@ -217,15 +223,17 @@ xmlSecMSCngKWDes3BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * i
     BCRYPT_KEY_HANDLE hKey = NULL;
     DWORD cbData;
     PBYTE pbKeyObject = NULL;
-    DWORD cbKeyObject;
+    DWORD cbKeyObject = 0;
     xmlSecBuffer blob;
     BCRYPT_KEY_DATA_BLOB_HEADER* blobHeader;
-    xmlSecSize blobHeaderSize, blobSizeInBits;
+    xmlSecSize blobHeaderSize, blockLen;
     NTSTATUS status;
     xmlSecSize keySize, blobSize;
     DWORD dwBlobSize, dwInSize, dwIvSize, dwOutSize;
     DWORD dwBlockLen, dwBlockLenLen;
     xmlSecBuffer ivCopy;
+    int ivCopyInitialized = 0;
+    int blobInitialized = 0;
     int ret;
     int res = -1;
 
@@ -249,6 +257,8 @@ xmlSecMSCngKWDes3BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         xmlSecInternalError("xmlSecBufferInitialize", NULL);
         goto done;
     }
+    xmlSecBufferMakeSecure(&blob);
+    blobInitialized = 1;
 
     status = BCryptOpenAlgorithmProvider(
         &hAlg,
@@ -257,6 +267,16 @@ xmlSecMSCngKWDes3BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         0);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptOpenAlgorithmProvider", NULL, status);
+        goto done;
+    }
+
+    status = BCryptSetProperty(hAlg,
+        BCRYPT_CHAINING_MODE,
+        (PUCHAR)BCRYPT_CHAIN_MODE_CBC,
+        sizeof(BCRYPT_CHAIN_MODE_CBC),
+        0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptSetProperty", NULL, status);
         goto done;
     }
 
@@ -269,6 +289,11 @@ xmlSecMSCngKWDes3BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         0);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptGetProperty", NULL, status);
+        goto done;
+    }
+    if(cbData != sizeof(DWORD)) {
+        xmlSecInternalError2("BCryptGetProperty", NULL,
+            "size=" XMLSEC_SIZE_FMT, (xmlSecSize)cbData);
         goto done;
     }
 
@@ -296,6 +321,11 @@ xmlSecMSCngKWDes3BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * i
 
     memcpy(xmlSecBufferGetData(&blob) + sizeof(BCRYPT_KEY_DATA_BLOB_HEADER),
         xmlSecBufferGetData(&ctx->keyBuffer), keySize);
+
+    /* cbDescriptor is intentionally left unset (0): the blob buffer is grown
+     * via xmlSecBufferSetSize(), which zeroes the newly allocated region, so a
+     * raw (descriptorless) key blob header with cbDescriptor == 0 is
+     * guaranteed. */
 
     blobSize = xmlSecBufferGetSize(&blob);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(blobSize, dwBlobSize, goto done, NULL);
@@ -327,16 +357,19 @@ xmlSecMSCngKWDes3BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         xmlSecMSCngNtError("BCryptGetProperty", NULL, status);
         goto done;
     }
-    XMLSEC_SAFE_CAST_ULONG_TO_SIZE(dwBlockLen, blobSizeInBits, goto done, NULL);
-
-    if(ivSize < blobSizeInBits / 8) {
-        xmlSecInvalidSizeLessThanError("ivSize", ivSize, blobSizeInBits / 8, NULL);
+    if(dwBlockLenLen != sizeof(dwBlockLen)) {
+        xmlSecInternalError2("BCryptGetProperty", NULL,
+            "size=" XMLSEC_SIZE_FMT, (xmlSecSize)dwBlockLenLen);
         goto done;
     }
+    XMLSEC_SAFE_CAST_ULONG_TO_SIZE(dwBlockLen, blockLen, goto done, NULL);
 
-    /* handle padding manually */
-    if(out != in) {
-        memcpy(out, in, inSize);
+    /* CNG requires the IV to be exactly the block length; reject any other
+     * size (this also guarantees that dwIvSize, cast from ivSize below, equals
+     * blockLen) */
+    if(ivSize != blockLen) {
+        xmlSecInvalidSizeError("ivSize", ivSize, blockLen, NULL);
+        goto done;
     }
 
     /* caller handles iv manually, so let CNG work on a copy */
@@ -346,6 +379,7 @@ xmlSecMSCngKWDes3BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * i
             "size=" XMLSEC_SIZE_FMT, ivSize);
         goto done;
     }
+    ivCopyInitialized = 1;
 
     memcpy(xmlSecBufferGetData(&ivCopy), iv, ivSize);
 
@@ -367,19 +401,29 @@ xmlSecMSCngKWDes3BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         xmlSecMSCngNtError("BCryptEncrypt", NULL, status);
         goto done;
     }
+    if(cbData != dwInSize) {
+        xmlSecInternalError2("BCryptEncrypt output size", NULL,
+            "size=" XMLSEC_SIZE_FMT, (xmlSecSize)cbData);
+        goto done;
+    }
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(cbData, (*outWritten), goto done, NULL);
     res = 0;
 
 done:
-    xmlSecBufferFinalize(&ivCopy);
+    if (ivCopyInitialized != 0) {
+        xmlSecBufferFinalize(&ivCopy);
+    }
 
     if (hKey != NULL) {
         BCryptDestroyKey(hKey);
     }
 
-    xmlSecBufferFinalize(&blob);
+    if (blobInitialized != 0) {
+        xmlSecBufferFinalize(&blob);
+    }
 
     if (pbKeyObject != NULL) {
+        xmlSecMemCleanse(pbKeyObject, cbKeyObject);
         xmlFree(pbKeyObject);
     }
 
@@ -399,14 +443,17 @@ xmlSecMSCngKWDes3BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * i
     BCRYPT_KEY_HANDLE hKey = NULL;
     DWORD cbData;
     PBYTE pbKeyObject = NULL;
-    DWORD cbKeyObject;
+    DWORD cbKeyObject = 0;
     xmlSecBuffer blob;
     BCRYPT_KEY_DATA_BLOB_HEADER* blobHeader;
-    xmlSecSize blobHeaderSize, blobSizeInBits;
+    xmlSecSize blobHeaderSize, blockLen;
     xmlSecSize keySize, blobSize;
     DWORD dwBlobSize, dwInSize, dwIvSize, dwOutSize;
     NTSTATUS status;
     DWORD dwBlockLen, dwBlockLenLen;
+    xmlSecBuffer ivCopy;
+    int ivCopyInitialized = 0;
+    int blobInitialized = 0;
     int ret;
     int res = -1;
 
@@ -430,6 +477,8 @@ xmlSecMSCngKWDes3BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         xmlSecInternalError("xmlSecBufferInitialize", NULL);
         goto done;
     }
+    xmlSecBufferMakeSecure(&blob);
+    blobInitialized = 1;
 
     status = BCryptOpenAlgorithmProvider(
         &hAlg,
@@ -438,6 +487,16 @@ xmlSecMSCngKWDes3BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         0);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptOpenAlgorithmProvider", NULL, status);
+        goto done;
+    }
+
+    status = BCryptSetProperty(hAlg,
+        BCRYPT_CHAINING_MODE,
+        (PUCHAR)BCRYPT_CHAIN_MODE_CBC,
+        sizeof(BCRYPT_CHAIN_MODE_CBC),
+        0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptSetProperty", NULL, status);
         goto done;
     }
 
@@ -450,6 +509,11 @@ xmlSecMSCngKWDes3BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         0);
     if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptGetProperty", NULL, status);
+        goto done;
+    }
+    if(cbData != sizeof(DWORD)) {
+        xmlSecInternalError2("BCryptGetProperty", NULL,
+            "size=" XMLSEC_SIZE_FMT, (xmlSecSize)cbData);
         goto done;
     }
 
@@ -477,6 +541,11 @@ xmlSecMSCngKWDes3BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * i
 
     memcpy(xmlSecBufferGetData(&blob) + sizeof(BCRYPT_KEY_DATA_BLOB_HEADER),
         xmlSecBufferGetData(&ctx->keyBuffer), keySize);
+
+    /* cbDescriptor is intentionally left unset (0): the blob buffer is grown
+     * via xmlSecBufferSetSize(), which zeroes the newly allocated region, so a
+     * raw (descriptorless) key blob header with cbDescriptor == 0 is
+     * guaranteed. */
 
     blobSize = xmlSecBufferGetSize(&blob);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(blobSize, dwBlobSize, goto done, NULL);
@@ -508,17 +577,31 @@ xmlSecMSCngKWDes3BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         xmlSecMSCngNtError("BCryptGetProperty", NULL, status);
         goto done;
     }
-    XMLSEC_SAFE_CAST_ULONG_TO_SIZE(dwBlockLen, blobSizeInBits, goto done, NULL);
+    if(dwBlockLenLen != sizeof(dwBlockLen)) {
+        xmlSecInternalError2("BCryptGetProperty", NULL,
+            "size=" XMLSEC_SIZE_FMT, (xmlSecSize)dwBlockLenLen);
+        goto done;
+    }
+    XMLSEC_SAFE_CAST_ULONG_TO_SIZE(dwBlockLen, blockLen, goto done, NULL);
 
-    if(ivSize < blobSizeInBits / 8) {
-        xmlSecInvalidSizeLessThanError("ivSize", ivSize, blobSizeInBits / 8, NULL);
+    /* CNG requires the IV to be exactly the block length; reject any other
+     * size (this also guarantees that dwIvSize, cast from ivSize below, equals
+     * blockLen) */
+    if(ivSize != blockLen) {
+        xmlSecInvalidSizeError("ivSize", ivSize, blockLen, NULL);
         goto done;
     }
 
-    /* handle padding manually */
-    if(out != in) {
-        memcpy(out, in, inSize);
+    /* caller handles iv manually, so let CNG work on a copy */
+    ret = xmlSecBufferInitialize(&ivCopy, ivSize);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecBufferInitialize", NULL,
+            "size=" XMLSEC_SIZE_FMT, ivSize);
+        goto done;
     }
+    ivCopyInitialized = 1;
+
+    memcpy(xmlSecBufferGetData(&ivCopy), iv, ivSize);
 
     cbData = 0;
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inSize, dwInSize, goto done, NULL);
@@ -529,7 +612,7 @@ xmlSecMSCngKWDes3BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         (PUCHAR)in,
         dwInSize,
         NULL,
-        (PUCHAR)iv,
+        xmlSecBufferGetData(&ivCopy),
         dwIvSize,
         out,
         dwOutSize,
@@ -539,17 +622,29 @@ xmlSecMSCngKWDes3BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * i
         xmlSecMSCngNtError("BCryptDecrypt", NULL, status);
         goto done;
     }
+    if(cbData != dwInSize) {
+        xmlSecInternalError2("BCryptDecrypt output size", NULL,
+            "size=" XMLSEC_SIZE_FMT, (xmlSecSize)cbData);
+        goto done;
+    }
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(cbData, (*outWritten), goto done, NULL);
     res = 0;
 
 done:
+    if (ivCopyInitialized != 0) {
+        xmlSecBufferFinalize(&ivCopy);
+    }
+
     if (hKey != NULL) {
         BCryptDestroyKey(hKey);
     }
 
-    xmlSecBufferFinalize(&blob);
+    if (blobInitialized != 0) {
+        xmlSecBufferFinalize(&blob);
+    }
 
     if (pbKeyObject != NULL) {
+        xmlSecMemCleanse(pbKeyObject, cbKeyObject);
         xmlFree(pbKeyObject);
     }
 
@@ -560,7 +655,7 @@ done:
     return(res);
 }
 
-static xmlSecKWDes3Klass xmlSecMSCngKWDesKlass = {
+static xmlSecKWDes3Klass xmlSecMSCngKWDes3ImplKlass = {
     /* callbacks */
     xmlSecMSCngKWDes3GenerateRandom,        /* xmlSecKWDes3GenerateRandomMethod     generateRandom; */
     xmlSecMSCngKWDes3Sha1,                  /* xmlSecKWDes3Sha1Method               sha1; */
@@ -584,7 +679,7 @@ xmlSecMSCngKWDes3Initialize(xmlSecTransformPtr transform) {
     xmlSecAssert2(ctx != NULL, -1);
     memset(ctx, 0, sizeof(xmlSecMSCngKWDes3Ctx));
 
-    ret = xmlSecTransformKWDes3Initialize(transform, ctx, &xmlSecMSCngKWDesKlass,
+    ret = xmlSecTransformKWDes3Initialize(transform, ctx, &xmlSecMSCngKWDes3ImplKlass,
         xmlSecMSCngKeyDataDesId);
     if (ret < 0) {
         xmlSecInternalError("xmlSecTransformKWDes3Initialize", xmlSecTransformGetName(transform));
@@ -647,13 +742,13 @@ xmlSecMSCngKWDes3SetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 
 static int
 xmlSecMSCngKWDes3Execute(xmlSecTransformPtr transform, int last,
-                         xmlSecTransformCtxPtr transformCtx ATTRIBUTE_UNUSED) {
+                         xmlSecTransformCtxPtr transformCtx XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecMSCngKWDes3CtxPtr ctx;
     int ret;
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecMSCngTransformKWDes3Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngKWDes3Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCngKWDes3GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -680,7 +775,7 @@ static xmlSecTransformKlass xmlSecMSCngKWDes3Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecMSCngKWDes3SetKeyReq,                 /* xmlSecTransformSetKeyMethod setKeyReq; */
     xmlSecMSCngKWDes3SetKey,                    /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -693,15 +788,18 @@ static xmlSecTransformKlass xmlSecMSCngKWDes3Klass = {
 };
 
 /**
- * xmlSecMSCngTransformKWDes3GetKlass:
- *
- * The Triple DES key wrapper transform klass.
- *
- * Returns: Triple DES key wrapper transform klass.
+ * @brief The Triple DES key wrapper transform klass.
+ * @return Triple DES key wrapper transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformKWDes3GetKlass(void) {
     return(&xmlSecMSCngKWDes3Klass);
 }
+
+
+#else /* XMLSEC_NO_DES */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_DES */

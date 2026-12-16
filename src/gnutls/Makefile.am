@@ -20,29 +20,33 @@ libxmlsec1_gnutls_la_CPPFLAGS = \
 
 libxmlsec1_gnutls_la_SOURCES =\
 	app.c \
-	ciphers.c \
+	asymkeys.c \
+	ciphers_block.c \
+	ciphers_aead.c \
 	crypto.c \
+	der_encoded_value.c \
 	digests.c \
 	hmac.c \
-	kw_aes.c \
+	keysstore.c \
+	kt_rsa.c \
+	kw_rfc_3394.c \
 	kw_des.c \
+	kdf.c \
+	key_agrmnt.c \
+	private.h \
 	symkeys.c \
-	asymkeys.c \
 	signatures.c \
-	x509utils.h \
 	x509utils.c \
 	x509.c \
 	x509vfy.c \
 	globals.h \
 	$(NULL)
 
-# xmlsec-gnutls library requires xmlsec-gcrypt
 libxmlsec1_gnutls_la_LIBADD = \
 	$(GNUTLS_LIBS) \
 	$(LIBXSLT_LIBS) \
 	$(LIBXML_LIBS) \
 	../libxmlsec1.la \
-	../gcrypt/libxmlsec1-gcrypt.la \
 	$(NULL)
 
 libxmlsec1_gnutls_la_DEPENDENCIES = \

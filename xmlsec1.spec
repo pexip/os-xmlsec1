@@ -1,97 +1,201 @@
 Summary: Library providing support for "XML Signature" and "XML Encryption" standards
 Name: xmlsec1
-Version: 1.2.41
+Version: 1.3.13
 Release: 1
 License: MIT
-Group: Development/Libraries
 Vendor: Aleksey Sanin <aleksey@aleksey.com>
-Distribution:  Aleksey Sanin <aleksey@aleksey.com>
 Packager: Aleksey Sanin <aleksey@aleksey.com>
-Source: ftp://ftp.aleksey.com/pub/xmlsec/releases/xmlsec1-%{version}.tar.gz
-BuildRoot: %{_tmppath}/xmlsec1-%{version}-root
+Source: https://www.aleksey.com/xmlsec/releases/xmlsec1-%{version}.tar.gz
 URL: http://www.aleksey.com/xmlsec
-Requires: libxml2 >= 2.8.0
-Requires: libxslt >= 1.0.20
-Requires: libtool-ltdl
-BuildRequires: libxml2-devel >= 2.8.0
-BuildRequires: libxslt-devel >= 1.0.20
-Prefix: %{_prefix}
-Docdir: %{_docdir}
 
-%define _unpackaged_files_terminate_build  0
+# The values below are substituted by configure: 1 means the feature/library
+# was not configured or not found, 0 means it is built into this package.
+# Keep them in sync with the %if checks in the sections below.
+%define no_libxslt 0
+%define no_openssl 0
+%define no_nss 0
+%define no_gnutls 0
+%define no_gcrypt 1
+
+Requires: libxml2 >= 2.9.13
+%if %{no_libxslt} == 0
+Requires: libxslt >= 1.1.35
+%endif
+%if %{no_openssl} == 0
+Requires: xmlsec1-openssl = %{version}
+%endif
+BuildRequires: gcc
+BuildRequires: make
+BuildRequires: autoconf
+BuildRequires: automake
+BuildRequires: libtool
+BuildRequires: help2man
+BuildRequires: libxml2-devel >= 2.9.13
+%if %{no_libxslt} == 0
+BuildRequires: libxslt-devel >= 1.1.35
+%endif
+%if %{no_openssl} == 0
+BuildRequires: openssl-devel >= 1.1.1
+%endif
+%if %{no_nss} == 0
+BuildRequires: nss-devel >= 3.91
+BuildRequires: nspr-devel >= 4.34.1
+%endif
+%if %{no_gnutls} == 0
+BuildRequires: gnutls-devel >= 3.8.3
+%endif
+%if %{no_gcrypt} == 0
+BuildRequires: libgcrypt-devel >= 1.4.0
+%endif
+
 %define _missing_doc_files_terminate_build 0
 
 %description
-XML Security Library is a C library based on LibXML2  and OpenSSL.
+XML Security Library is a C library based on LibXML2 with pluggable crypto backends.
 The library was created with a goal to support major XML security
 standards "XML Digital Signature" and "XML Encryption".
 
 %package devel
 Summary: Libraries, includes, etc. to develop applications with XML Digital Signatures and XML Encryption support.
-Group: Development/Libraries
 Requires: xmlsec1 = %{version}
-Requires: libxml2-devel >= 2.8.0
-Requires: libxslt-devel >= 1.0.20
-Requires: openssl-devel >= 1.0.0
-Requires: zlib-devel
-Requires: libtool-ltdl-devel
+Requires: libxml2-devel >= 2.9.13
+%if %{no_libxslt} == 0
+Requires: libxslt-devel >= 1.1.35
+%endif
+%if %{no_openssl} == 0
+Requires: openssl-devel >= 1.1.1
+%endif
 
 %description devel
 Libraries, includes, etc. you can use to develop applications with XML Digital
 Signatures and XML Encryption support.
 
+%if %{no_openssl} == 0
 %package openssl
 Summary: OpenSSL crypto plugin for XML Security Library
-Group: Development/Libraries
 Requires: xmlsec1 = %{version}
-Requires: libxml2 >= 2.8.0
-Requires: libxslt >= 1.0.20
-Requires: openssl >= 1.0.0
-BuildRequires: openssl-devel >= 1.0.0
+Requires: libxml2 >= 2.9.13
+Requires: libxslt >= 1.1.35
+Requires: openssl >= 1.1.1
+
+%post -n %{name}-openssl
+/sbin/ldconfig
+
+%postun -n %{name}-openssl
+/sbin/ldconfig
 
 %description openssl
 OpenSSL plugin for XML Security Library provides OpenSSL based crypto services
-for the xmlsec library
+for the xmlsec library.
 
 %package openssl-devel
 Summary: OpenSSL crypto plugin for XML Security Library
-Group: Development/Libraries
 Requires: xmlsec1 = %{version}
 Requires: xmlsec1-devel = %{version}
 Requires: xmlsec1-openssl = %{version}
-Requires: libxml2-devel >= 2.8.0
-Requires: libxslt-devel >= 1.0.20
-Requires: openssl >= 1.0.0
-Requires: openssl-devel >= 1.0.0
+Requires: libxml2-devel >= 2.9.13
+Requires: libxslt-devel >= 1.1.35
+Requires: openssl >= 1.1.1
+Requires: openssl-devel >= 1.1.1
 
 %description openssl-devel
-Libraries, includes, etc. for developing XML Security applications with OpenSSL
+Libraries, includes, etc. for developing XML Security applications with OpenSSL.
+%endif
 
+%if %{no_nss} == 0
 %package nss
 Summary: NSS crypto plugin for XML Security Library
-Group: Development/Libraries
 Requires: xmlsec1 = %{version}
-Requires: libxml2 >= 2.8.0
-Requires: libxslt >= 1.0.20
-Requires: mozilla-nss >= 1.4
-BuildRequires: mozilla-nss-devel >= 1.4
+Requires: libxml2 >= 2.9.13
+Requires: libxslt >= 1.1.35
+Requires: nss >= 3.91
+Requires: nspr >= 4.34.1
+
+%post -n %{name}-nss
+/sbin/ldconfig
+
+%postun -n %{name}-nss
+/sbin/ldconfig
 
 %description nss
 NSS plugin for XML Security Library provides NSS based crypto services
-for the xmlsec library
+for the xmlsec library.
 
 %package nss-devel
 Summary: NSS crypto plugin for XML Security Library
-Group: Development/Libraries
 Requires: xmlsec1 = %{version}
 Requires: xmlsec1-devel = %{version}
 Requires: xmlsec1-nss = %{version}
-Requires: libxml2-devel >= 2.8.0
-Requires: libxslt-devel >= 1.0.20
-Requires: mozilla-nss-devel >= 1.4
+Requires: libxml2-devel >= 2.9.13
+Requires: libxslt-devel >= 1.1.35
+Requires: nss-devel >= 3.91
+Requires: nspr-devel >= 4.34.1
 
 %description nss-devel
-Libraries, includes, etc. for developing XML Security applications with NSS
+Libraries, includes, etc. for developing XML Security applications with NSS.
+%endif
+
+%if %{no_gnutls} == 0
+%package gnutls
+Summary: GnuTLS crypto plugin for XML Security Library
+Requires: xmlsec1 = %{version}
+Requires: libxml2 >= 2.9.13
+Requires: libxslt >= 1.1.35
+Requires: gnutls >= 3.8.3
+
+%post -n %{name}-gnutls
+/sbin/ldconfig
+
+%postun -n %{name}-gnutls
+/sbin/ldconfig
+
+%description gnutls
+GnuTLS plugin for XML Security Library provides GnuTLS based crypto services
+for the xmlsec library.
+
+%package gnutls-devel
+Summary: GnuTLS crypto plugin for XML Security Library
+Requires: xmlsec1 = %{version}
+Requires: xmlsec1-devel = %{version}
+Requires: xmlsec1-gnutls = %{version}
+Requires: libxml2-devel >= 2.9.13
+Requires: libxslt-devel >= 1.1.35
+Requires: gnutls-devel >= 3.8.3
+
+%description gnutls-devel
+Libraries, includes, etc. for developing XML Security applications with GnuTLS.
+%endif
+
+%if %{no_gcrypt} == 0
+%package gcrypt
+Summary: GCrypt crypto plugin for XML Security Library
+Requires: xmlsec1 = %{version}
+Requires: libxml2 >= 2.9.13
+Requires: libxslt >= 1.1.35
+Requires: libgcrypt >= 1.4.0
+
+%post -n %{name}-gcrypt
+/sbin/ldconfig
+
+%postun -n %{name}-gcrypt
+/sbin/ldconfig
+
+%description gcrypt
+GCrypt plugin for XML Security Library provides GCrypt based crypto services
+for the xmlsec library.
+
+%package gcrypt-devel
+Summary: GCrypt crypto plugin for XML Security Library
+Requires: xmlsec1 = %{version}
+Requires: xmlsec1-devel = %{version}
+Requires: xmlsec1-gcrypt = %{version}
+Requires: libxml2-devel >= 2.9.13
+Requires: libxslt-devel >= 1.1.35
+Requires: libgcrypt-devel >= 1.4.0
+
+%description gcrypt-devel
+Libraries, includes, etc. for developing XML Security applications with GCrypt.
+%endif
 
 %prep
 %setup -q
@@ -99,88 +203,109 @@ Libraries, includes, etc. for developing XML Security applications with NSS
 %build
 # Needed for snapshot releases.
 if [ ! -f configure ]; then
-%ifarch alpha
-  CFLAGS="$RPM_OPT_FLAGS" ./autogen.sh --host=alpha-redhat-linux --prefix=%prefix --sysconfdir="/etc" --mandir=%{_mandir}
-%else
-  CFLAGS="$RPM_OPT_FLAGS" ./autogen.sh --prefix=%prefix --sysconfdir="/etc" --mandir=%{_mandir}
-%endif
+  CFLAGS="$RPM_OPT_FLAGS" ./autogen.sh --prefix=%{_prefix} --sysconfdir="/etc" --mandir=%{_mandir} --libdir=%{_libdir}
 else
-%ifarch alpha
-  CFLAGS="$RPM_OPT_FLAGS" ./configure --host=alpha-redhat-linux --prefix=%prefix --sysconfdir="/etc" --mandir=%{_mandir}
-%else
-  CFLAGS="$RPM_OPT_FLAGS" ./configure --prefix=%prefix --sysconfdir="/etc" --mandir=%{_mandir}
-%endif
+  CFLAGS="$RPM_OPT_FLAGS" ./configure --prefix=%{_prefix} --sysconfdir="/etc" --mandir=%{_mandir} --libdir=%{_libdir}
 fi
-if [ "$SMP" != "" ]; then
-  (make "MAKE=make -k -j $SMP"; exit 0)
-  make
-else
-  make
-fi
+%make_build
 
 %install
 rm -rf $RPM_BUILD_ROOT
-mkdir -p $RPM_BUILD_ROOT/usr/bin
-mkdir -p $RPM_BUILD_ROOT/usr/include/xmlsec1
-mkdir -p $RPM_BUILD_ROOT/usr/lib
-mkdir -p $RPM_BUILD_ROOT/usr/man/man1
-make prefix=$RPM_BUILD_ROOT%{prefix} mandir=$RPM_BUILD_ROOT%{_mandir} install
+mkdir -p $RPM_BUILD_ROOT%{_bindir}
+mkdir -p $RPM_BUILD_ROOT%{_includedir}/xmlsec1
+mkdir -p $RPM_BUILD_ROOT%{_libdir}
+mkdir -p $RPM_BUILD_ROOT%{_mandir}/man1
+make -C man docs
+make prefix=$RPM_BUILD_ROOT%{_prefix} mandir=$RPM_BUILD_ROOT%{_mandir} libdir=$RPM_BUILD_ROOT%{_libdir} install
 
 %clean
 rm -rf $RPM_BUILD_ROOT
 
-%post -p /sbin/ldconfig
+%post /sbin/ldconfig
 
-%postun -p /sbin/ldconfig
+%postun /sbin/ldconfig
 
 %files
 %defattr(-, root, root)
 
-%doc AUTHORS ChangeLog NEWS README Copyright
+%doc AUTHORS.md ChangeLog NEWS README.md Copyright
 %doc %{_mandir}/man1/xmlsec1.1*
 
-%{prefix}/lib/libxmlsec1.so.*
-%{prefix}/lib/libxmlsec1.so
-%{prefix}/bin/xmlsec1
+%{_libdir}/libxmlsec1.so.*
+%{_bindir}/xmlsec1
 
 %files devel
 %defattr(-, root, root)
 
-%{prefix}/bin/xmlsec1-config
-%{prefix}/include/xmlsec1/xmlsec/*.h
-%{prefix}/include/xmlsec1/xmlsec/private/*.h
-%{prefix}/lib/libxmlsec1.*a
-%{prefix}/lib/pkgconfig/xmlsec1.pc
-%{prefix}/lib/xmlsec1Conf.sh
-%{prefix}/share/doc/xmlsec1/*
-%{prefix}/share/aclocal/xmlsec1.m4
-%doc AUTHORS HACKING ChangeLog NEWS README Copyright
+%{_bindir}/xmlsec1-config
+%{_includedir}/xmlsec1/xmlsec/*.h
+%{_libdir}/libxmlsec1.so
+%{_libdir}/libxmlsec1.*a
+%{_libdir}/pkgconfig/xmlsec1.pc
+%{_libdir}/xmlsec1Conf.sh
+%{_datadir}/doc/xmlsec1/*
+%{_datadir}/aclocal/xmlsec1.m4
+%doc AUTHORS.md HACKING ChangeLog NEWS README.md Copyright
 %doc %{_mandir}/man1/xmlsec1-config.1*
 
+%if %{no_openssl} == 0
 %files openssl
 %defattr(-, root, root)
 
-%{prefix}/lib/libxmlsec1-openssl.so.*
-%{prefix}/lib/libxmlsec1-openssl.so
+%{_libdir}/libxmlsec1-openssl.so.*
 
 %files openssl-devel
 %defattr(-, root, root)
 
-%{prefix}/include/xmlsec1/xmlsec/openssl/*.h
-%{prefix}/lib/libxmlsec1-openssl.*a
-%{prefix}/lib/pkgconfig/xmlsec1-openssl.pc
+%{_includedir}/xmlsec1/xmlsec/openssl/*.h
+%{_libdir}/libxmlsec1-openssl.so
+%{_libdir}/libxmlsec1-openssl.*a
+%{_libdir}/pkgconfig/xmlsec1-openssl.pc
+%endif
 
+%if %{no_nss} == 0
 %files nss
 %defattr(-, root, root)
 
-%{prefix}/lib/libxmlsec1-nss.so.*
-%{prefix}/lib/libxmlsec1-nss.so
+%{_libdir}/libxmlsec1-nss.so.*
 
 %files nss-devel
 %defattr(-, root, root)
 
-%{prefix}/include/xmlsec1/xmlsec/nss/*.h
-%{prefix}/lib/libxmlsec1-nss.*a
-%{prefix}/lib/pkgconfig/xmlsec1-nss.pc
+%{_includedir}/xmlsec1/xmlsec/nss/*.h
+%{_libdir}/libxmlsec1-nss.so
+%{_libdir}/libxmlsec1-nss.*a
+%{_libdir}/pkgconfig/xmlsec1-nss.pc
+%endif
+
+%if %{no_gnutls} == 0
+%files gnutls
+%defattr(-, root, root)
+
+%{_libdir}/libxmlsec1-gnutls.so.*
+
+%files gnutls-devel
+%defattr(-, root, root)
+
+%{_includedir}/xmlsec1/xmlsec/gnutls/*.h
+%{_libdir}/libxmlsec1-gnutls.so
+%{_libdir}/libxmlsec1-gnutls.*a
+%{_libdir}/pkgconfig/xmlsec1-gnutls.pc
+%endif
+
+%if %{no_gcrypt} == 0
+%files gcrypt
+%defattr(-, root, root)
+
+%{_libdir}/libxmlsec1-gcrypt.so.*
+
+%files gcrypt-devel
+%defattr(-, root, root)
+
+%{_includedir}/xmlsec1/xmlsec/gcrypt/*.h
+%{_libdir}/libxmlsec1-gcrypt.so
+%{_libdir}/libxmlsec1-gcrypt.*a
+%{_libdir}/pkgconfig/xmlsec1-gcrypt.pc
+%endif
 
 %changelog

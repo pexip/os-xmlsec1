@@ -1,31 +1,21 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
 /**
- * SECTION:digests
- * @Short_description: Digests transforms implementation for Microsoft Cryptography API: Next Generation (CNG).
- * @Stability: Private
- *
+ * @addtogroup xmlsec_mscng_crypto
+ * @brief Digests transforms implementation for MSCng.
  */
-
 #include "globals.h"
 
 #include <string.h>
 
-#define WIN32_NO_STATUS
-#include <windows.h>
-#undef WIN32_NO_STATUS
-#include <ntstatus.h>
-#include <bcrypt.h>
-
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/keys.h>
+#include <xmlsec/buffer.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/strings.h>
@@ -48,7 +38,7 @@ struct _xmlSecMSCngDigestCtx {
  *
  * MSCng Digest transforms
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(MSCngDigest, xmlSecMSCngDigestCtx)
 #define xmlSecMSCngDigestSize XMLSEC_TRANSFORM_SIZE(MSCngDigest)
 
@@ -62,6 +52,31 @@ static int      xmlSecMSCngDigestExecute     (xmlSecTransformPtr transform,
                                               int last,
                                               xmlSecTransformCtxPtr transformCtx);
 static int      xmlSecMSCngDigestCheckId     (xmlSecTransformPtr transform);
+
+#define XMLSEC_MSCNG_DIGEST_KLASS_EX(name)                                                         \
+static xmlSecTransformKlass xmlSecMSCng ## name ## Klass = {                                      \
+    sizeof(xmlSecTransformKlass),              /* size_t klassSize */                              \
+    xmlSecMSCngDigestSize,                     /* size_t objSize */                                \
+                                                                                                   \
+    xmlSecName ## name,                        /* const xmlChar* name; */                          \
+    xmlSecHref ## name,                        /* const xmlChar* href; */                          \
+    xmlSecTransformUsageDigestMethod,          /* xmlSecTransformUsage usage; */                   \
+    xmlSecMSCngDigestInitialize,               /* xmlSecTransformInitializeMethod initialize; */   \
+    xmlSecMSCngDigestFinalize,                 /* xmlSecTransformFinalizeMethod finalize; */       \
+    NULL,                                      /* xmlSecTransformNodeReadMethod readNode; */       \
+    NULL,                                      /* xmlSecTransformNodeWriteMethod writeNode; */     \
+    NULL,                                      /* xmlSecTransformSetKeyReqMethod setKeyReq; */     \
+    NULL,                                      /* xmlSecTransformSetKeyMethod setKey; */           \
+    xmlSecMSCngDigestVerify,                   /* xmlSecTransformVerifyMethod verify; */           \
+    xmlSecTransformDefaultGetDataType,         /* xmlSecTransformGetDataTypeMethod getDataType; */ \
+    xmlSecTransformDefaultPushBin,             /* xmlSecTransformPushBinMethod pushBin; */         \
+    xmlSecTransformDefaultPopBin,              /* xmlSecTransformPopBinMethod popBin; */           \
+    NULL,                                      /* xmlSecTransformPushXmlMethod pushXml; */         \
+    NULL,                                      /* xmlSecTransformPopXmlMethod popXml; */           \
+    xmlSecMSCngDigestExecute,                  /* xmlSecTransformExecuteMethod execute; */         \
+    NULL,                                      /* void* reserved0; */                              \
+    NULL,                                      /* void* reserved1; */                              \
+};
 
 
 static int
@@ -92,6 +107,17 @@ xmlSecMSCngDigestCheckId(xmlSecTransformPtr transform) {
         return(1);
     } else
 #endif /* XMLSEC_NO_SHA512 */
+#ifndef XMLSEC_NO_SHA3
+    if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformSha3_256Id)) {
+        return(1);
+    } else
+    if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformSha3_384Id)) {
+        return(1);
+    } else
+    if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformSha3_512Id)) {
+        return(1);
+    } else
+#endif /* XMLSEC_NO_SHA3 */
 
     return(0);
 }
@@ -139,8 +165,20 @@ xmlSecMSCngDigestInitialize(xmlSecTransformPtr transform) {
     } else
 #endif /* XMLSEC_NO_SHA512 */
 
+#ifndef XMLSEC_NO_SHA3
+    if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformSha3_256Id)) {
+        ctx->pszAlgId = BCRYPT_SHA3_256_ALGORITHM;
+    } else
+    if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformSha3_384Id)) {
+        ctx->pszAlgId = BCRYPT_SHA3_384_ALGORITHM;
+    } else
+    if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformSha3_512Id)) {
+        ctx->pszAlgId = BCRYPT_SHA3_512_ALGORITHM;
+    } else
+#endif /* XMLSEC_NO_SHA3 */
+
     {
-        xmlSecInvalidTransfromError(transform);
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -156,12 +194,14 @@ static void xmlSecMSCngDigestFinalize(xmlSecTransformPtr transform) {
     ctx = xmlSecMSCngDigestGetCtx(transform);
     xmlSecAssert(ctx != NULL);
 
-    if(ctx->hAlg != 0) {
-        BCryptCloseAlgorithmProvider(ctx->hAlg, 0);
-    }
-
+    /* NTSTATUS is intentionally ignored: failures at finalization time are not
+     * recoverable and cannot be reported from a void finalize method */
     if(ctx->hHash != 0) {
         BCryptDestroyHash(ctx->hHash);
+    }
+
+    if(ctx->hAlg != 0) {
+        BCryptCloseAlgorithmProvider(ctx->hAlg, 0);
     }
 
     if(ctx->pbHashObject != NULL) {
@@ -182,6 +222,7 @@ xmlSecMSCngDigestVerify(xmlSecTransformPtr transform,
                         xmlSecTransformCtxPtr transformCtx) {
     xmlSecMSCngDigestCtxPtr ctx;
     xmlSecSize hashSize;
+    int ret;
 
     xmlSecAssert2(xmlSecMSCngDigestCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngDigestSize), -1);
@@ -202,7 +243,12 @@ xmlSecMSCngDigestVerify(xmlSecTransformPtr transform,
         return(0);
     }
 
-    if(memcmp(ctx->pbHash, data, hashSize) != 0) {
+    ret = xmlSecMemEqual(ctx->pbHash, data, hashSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMemEqual", xmlSecTransformGetName(transform));
+        return(-1);
+    }
+    if(ret == 0) {
         xmlSecInvalidDataError("data and digest do not match",
             xmlSecTransformGetName(transform));
         transform->status = xmlSecTransformStatusFail;
@@ -239,6 +285,13 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
     xmlSecAssert2(ctx != NULL, -1);
 
     if(transform->status == xmlSecTransformStatusNone) {
+        /* Note: the error paths below may leave hAlg/pbHashObject/pbHash
+         * partially acquired on purpose; xmlSecTransformDestroy() invokes this
+         * klass's finalize() unconditionally when the transform is destroyed,
+         * and it releases any of these resources. The xmlsec transform framework
+         * does not re-invoke execute() after a failure, so the handle is never
+         * re-opened (and thus never leaked) on a retry. */
+
         /* open an algorithm handle */
         status = BCryptOpenAlgorithmProvider(
             &ctx->hAlg,
@@ -246,6 +299,9 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
             NULL,
             0);
         if(status != STATUS_SUCCESS) {
+            /* the out-handle is not guaranteed to be zeroed on failure; reset it so
+             * finalize() does not attempt to close an indeterminate handle */
+            ctx->hAlg = NULL;
             xmlSecMSCngNtError("BCryptOpenAlgorithmProvider", xmlSecTransformGetName(transform), status);
             return(-1);
         }
@@ -264,6 +320,7 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
         }
 
         /* allocate the hash object on the heap */
+        xmlSecAssert2(ctx->pbHashObject == NULL, -1);
         ctx->pbHashObject = (PBYTE)xmlMalloc(cbHashObject);
         if(ctx->pbHashObject == NULL) {
             xmlSecMallocError(cbHashObject, NULL);
@@ -282,8 +339,10 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
             xmlSecMSCngNtError("BCryptGetProperty", xmlSecTransformGetName(transform), status);
             return(-1);
         }
+        xmlSecAssert2(ctx->cbHash > 0, -1);
 
         /* allocate the hash buffer on the heap */
+        xmlSecAssert2(ctx->pbHash == NULL, -1);
         ctx->pbHash = (PBYTE)xmlMalloc(ctx->cbHash);
         if(ctx->pbHash == NULL) {
             xmlSecMallocError(ctx->cbHash, NULL);
@@ -291,6 +350,7 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
         }
 
         /* create the hash */
+        xmlSecAssert2(ctx->hHash == NULL, -1);
         status = BCryptCreateHash(
             ctx->hAlg,
             &ctx->hHash,
@@ -300,6 +360,9 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
             0,
             0);
         if(status != STATUS_SUCCESS) {
+            /* the out-handle is not guaranteed to be zeroed on failure; reset it so
+             * finalize() does not attempt to destroy an indeterminate handle */
+            ctx->hHash = NULL;
             xmlSecMSCngNtError("BCryptCreateHash", xmlSecTransformGetName(transform), status);
             return(-1);
         }
@@ -345,8 +408,6 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
                 return(-1);
             }
 
-            xmlSecAssert2(ctx->cbHash > 0, -1);
-
             /* copy result to output */
             if(transform->operation == xmlSecTransformOperationSign) {
                 ret = xmlSecBufferAppend(out, ctx->pbHash, ctx->cbHash);
@@ -361,7 +422,7 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
     } else if(transform->status == xmlSecTransformStatusFinished) {
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -373,38 +434,12 @@ xmlSecMSCngDigestExecute(xmlSecTransformPtr transform,
  *
  * MD5
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngMd5Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),              /* size_t klassSize */
-    xmlSecMSCngDigestSize,                     /* size_t objSize */
-
-    xmlSecNameMd5,                             /* const xmlChar* name; */
-    xmlSecHrefMd5,                             /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,          /* xmlSecTransformUsage usage; */
-    xmlSecMSCngDigestInitialize,               /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngDigestFinalize,                 /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                      /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                      /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                      /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngDigestVerify,                   /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,         /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,             /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,              /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                      /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                      /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngDigestExecute,                  /* xmlSecTransformExecuteMethod execute; */
-    NULL,                                      /* void* reserved0; */
-    NULL,                                      /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_DIGEST_KLASS_EX(Md5)
 
 /**
- * xmlSecMSCngTransformMd5GetKlass:
- *
- * MD-5 digest transform klass.
- *
- * Returns: pointer to MD-5 digest transform klass.
+ * @brief MD-5 digest transform klass.
+ * @return pointer to MD-5 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformMd5GetKlass(void) {
@@ -417,38 +452,12 @@ xmlSecMSCngTransformMd5GetKlass(void) {
  *
  * SHA1
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngSha1Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),              /* size_t klassSize */
-    xmlSecMSCngDigestSize,                  /* size_t objSize */
-
-    xmlSecNameSha1,                          /* const xmlChar* name; */
-    xmlSecHrefSha1,                          /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,          /* xmlSecTransformUsage usage; */
-    xmlSecMSCngDigestInitialize,               /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngDigestFinalize,                 /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                      /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                      /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                      /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngDigestVerify,                   /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,         /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,             /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,              /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                      /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                      /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngDigestExecute,                  /* xmlSecTransformExecuteMethod execute; */
-    NULL,                                      /* void* reserved0; */
-    NULL,                                      /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_DIGEST_KLASS_EX(Sha1)
 
 /**
- * xmlSecMSCngTransformSha1GetKlass:
- *
- * SHA-1 digest transform klass.
- *
- * Returns: pointer to SHA-1 digest transform klass.
+ * @brief SHA-1 digest transform klass.
+ * @return pointer to SHA-1 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformSha1GetKlass(void) {
@@ -461,38 +470,12 @@ xmlSecMSCngTransformSha1GetKlass(void) {
  *
  * SHA256
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngSha256Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),              /* size_t klassSize */
-    xmlSecMSCngDigestSize,                  /* size_t objSize */
-
-    xmlSecNameSha256,                          /* const xmlChar* name; */
-    xmlSecHrefSha256,                          /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,          /* xmlSecTransformUsage usage; */
-    xmlSecMSCngDigestInitialize,               /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngDigestFinalize,                 /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                      /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                      /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                      /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngDigestVerify,                   /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,         /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,             /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,              /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                      /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                      /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngDigestExecute,                  /* xmlSecTransformExecuteMethod execute; */
-    NULL,                                      /* void* reserved0; */
-    NULL,                                      /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_DIGEST_KLASS_EX(Sha256)
 
 /**
- * xmlSecMSCngTransformSha256GetKlass:
- *
- * SHA-256 digest transform klass.
- *
- * Returns: pointer to SHA-256 digest transform klass.
+ * @brief SHA-256 digest transform klass.
+ * @return pointer to SHA-256 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformSha256GetKlass(void) {
@@ -505,38 +488,12 @@ xmlSecMSCngTransformSha256GetKlass(void) {
  *
  * SHA384
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngSha384Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),              /* size_t klassSize */
-    xmlSecMSCngDigestSize,                  /* size_t objSize */
-
-    xmlSecNameSha384,                          /* const xmlChar* name; */
-    xmlSecHrefSha384,                          /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,          /* xmlSecTransformUsage usage; */
-    xmlSecMSCngDigestInitialize,               /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngDigestFinalize,                 /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                      /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                      /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                      /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngDigestVerify,                   /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,         /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,             /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,              /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                      /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                      /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngDigestExecute,                  /* xmlSecTransformExecuteMethod execute; */
-    NULL,                                      /* void* reserved0; */
-    NULL,                                      /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_DIGEST_KLASS_EX(Sha384)
 
 /**
- * xmlSecMSCngTransformSha384GetKlass:
- *
- * SHA-256 digest transform klass.
- *
- * Returns: pointer to SHA-256 digest transform klass.
+ * @brief SHA-384 digest transform klass.
+ * @return pointer to SHA-384 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformSha384GetKlass(void) {
@@ -549,41 +506,65 @@ xmlSecMSCngTransformSha384GetKlass(void) {
  *
  * SHA512
  *
- *****************************************************************************/
-static xmlSecTransformKlass xmlSecMSCngSha512Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),              /* size_t klassSize */
-    xmlSecMSCngDigestSize,                  /* size_t objSize */
-
-    xmlSecNameSha512,                          /* const xmlChar* name; */
-    xmlSecHrefSha512,                          /* const xmlChar* href; */
-    xmlSecTransformUsageDigestMethod,          /* xmlSecTransformUsage usage; */
-    xmlSecMSCngDigestInitialize,               /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCngDigestFinalize,                 /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                      /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                      /* xmlSecTransformNodeWriteMethod writeNode; */
-    NULL,                                      /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    NULL,                                      /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCngDigestVerify,                   /* xmlSecTransformVerifyMethod verify; */
-    xmlSecTransformDefaultGetDataType,         /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,             /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,              /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                      /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                      /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCngDigestExecute,                  /* xmlSecTransformExecuteMethod execute; */
-    NULL,                                      /* void* reserved0; */
-    NULL,                                      /* void* reserved1; */
-};
+  *****************************************************************************/
+XMLSEC_MSCNG_DIGEST_KLASS_EX(Sha512)
 
 /**
- * xmlSecMSCngTransformSha512GetKlass:
- *
- * SHA-512 digest transform klass.
- *
- * Returns: pointer to SHA-512 digest transform klass.
+ * @brief SHA-512 digest transform klass.
+ * @return pointer to SHA-512 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformSha512GetKlass(void) {
     return(&xmlSecMSCngSha512Klass);
 }
 #endif /* XMLSEC_NO_SHA512 */
+
+#ifndef XMLSEC_NO_SHA3
+/******************************************************************************
+ *
+ * SHA3-256
+ *
+  *****************************************************************************/
+XMLSEC_MSCNG_DIGEST_KLASS_EX(Sha3_256)
+
+/**
+ * @brief SHA3-256 digest transform klass.
+ * @return pointer to SHA3-256 digest transform klass.
+ */
+xmlSecTransformId
+xmlSecMSCngTransformSha3_256GetKlass(void) {
+    return(&xmlSecMSCngSha3_256Klass);
+}
+
+/******************************************************************************
+ *
+ * SHA3-384
+ *
+  *****************************************************************************/
+XMLSEC_MSCNG_DIGEST_KLASS_EX(Sha3_384)
+
+/**
+ * @brief SHA3-384 digest transform klass.
+ * @return pointer to SHA3-384 digest transform klass.
+ */
+xmlSecTransformId
+xmlSecMSCngTransformSha3_384GetKlass(void) {
+    return(&xmlSecMSCngSha3_384Klass);
+}
+
+/******************************************************************************
+ *
+ * SHA3-512
+ *
+  *****************************************************************************/
+XMLSEC_MSCNG_DIGEST_KLASS_EX(Sha3_512)
+
+/**
+ * @brief SHA3-512 digest transform klass.
+ * @return pointer to SHA3-512 digest transform klass.
+ */
+xmlSecTransformId
+xmlSecMSCngTransformSha3_512GetKlass(void) {
+    return(&xmlSecMSCngSha3_512Klass);
+}
+#endif /* XMLSEC_NO_SHA3 */

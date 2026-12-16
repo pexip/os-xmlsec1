@@ -8,7 +8,7 @@ AM_CFLAGS = \
 	-I../include \
 	-I$(top_srcdir)/include \
 	$(XMLSEC_DEFINES) \
-	$(XMLSEC_DL_INCLUDES) \
+	$(LIBLTDL_CFLAGS) \
 	$(LIBXSLT_CFLAGS) \
 	$(LIBXML_CFLAGS) \
 	$(NULL)
@@ -18,11 +18,10 @@ EXTRA_DIST = \
 	errors_helpers.h \
 	keysdata_helpers.h \
 	transform_helpers.h \
+	x509_helpers.h \
 	globals.h \
-	kw_aes_des.h \
+	kw_helpers.h \
 	xslt.h \
-	skeleton \
-	mscrypto \
 	$(XMLSEC_CRYPTO_DISABLED_LIST) \
 	$(NULL)
 
@@ -31,7 +30,6 @@ lib_LTLIBRARIES = \
 	$(NULL)
 
 libxmlsec1_la_SOURCES = \
-	$(LTDL_SOURCE_FILES) \
 	app.c \
 	base64.c \
 	bn.c \
@@ -44,8 +42,9 @@ libxmlsec1_la_SOURCES = \
 	keyinfo.c \
 	keys.c \
 	keysdata.c \
+	keysdata_helpers.c \
 	keysmngr.c \
-	kw_aes_des.c \
+	kw_helpers.c \
 	list.c \
 	membuf.c \
 	nodeset.c \
@@ -53,28 +52,24 @@ libxmlsec1_la_SOURCES = \
 	relationship.c \
 	strings.c \
 	templates.c \
+	transform_helpers.c \
 	transforms.c \
-	x509.c \
 	xmldsig.c \
 	xmlenc.c \
 	xmlsec.c \
 	xmltree.c \
 	xpath.c \
 	xslt.c \
+	x509_helpers.c \
 	$(NULL)
-
-if XMLSEC_ENABLE_SOAP
-libxmlsec1_la_SOURCES += soap.c
-endif
 
 libxmlsec1_la_LIBADD = \
 	$(LIBXSLT_LIBS) \
 	$(LIBXML_LIBS) \
-	$(XMLSEC_DL_LIBS) \
+	$(LIBLTDL_LIBS) \
 	$(NULL)
 
 libxmlsec1_la_LDFLAGS = \
 	@XMLSEC_EXTRA_LDFLAGS@ \
 	-version-info @XMLSEC_VERSION_INFO@ \
 	$(NULL)
-

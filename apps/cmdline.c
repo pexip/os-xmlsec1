@@ -1,21 +1,21 @@
 /**
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * XMLSec library
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- *
- * See Copyright for the status of this software.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#if defined(_MSC_VER) && _MSC_VER < 1900
-#define snprintf _snprintf
-#endif
-
+/**
+ * @brief XML Security Library command line utility: command line parsing routines.
+ */
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <time.h>
 #include <string.h>
 #include <assert.h>
+#include <errno.h>
+#include <limits.h>
 
 #include <xmlsec/xmlsec.h>
 #include "cmdline.h"
@@ -24,21 +24,21 @@ static int                      xmlSecAppCmdLineMatchParam      (const char* arg
                                                                  const char* paramName,
                                                                  int canHaveNameString);
 static xmlSecAppCmdLineParamPtr xmlSecAppCmdLineParamsListFind  (xmlSecAppCmdLineParamPtr* params,
-                                                                 xmlSecAppCmdLineParamTopic topics,
+                                                                 xmlSecAppCmdLineTopic topics,
                                                                  const char* name);
 static int                      xmlSecAppCmdLineParamRead       (xmlSecAppCmdLineParamPtr param,
                                                                  const char** argv,
                                                                  int argc,
                                                                  int pos);
+static int                      xmlSecAppCmdLineIntParamRead    (const char* str,
+                                                                  int* value);
 static int                      xmlSecAppCmdLineTimeParamRead   (const char* str,
-                                                                 time_t* t,
-                                                                 int is_gmt_time);
+                                                                  time_t* t,
+                                                                  int is_gmt_time);
 
 #if defined(_MSC_VER)
-#define XMLSEC_SCANF     sscanf_s
 #define XMLSEC_MKGMTIME  _mkgmtime
 #else /* defined(_MSC_VER) */
-#define XMLSEC_SCANF      sscanf
 #define XMLSEC_MKGMTIME  xmlSecAppGetGmtTime
 
 static time_t                   xmlSecAppGetGmtTime             (struct tm* timeptr);
@@ -51,6 +51,10 @@ xmlSecAppCmdLineParamIsSet(xmlSecAppCmdLineParamPtr param) {
 
 const char*
 xmlSecAppCmdLineParamGetString(xmlSecAppCmdLineParamPtr param) {
+    if(param == NULL) {
+        fprintf(stderr, "Error: parameter is NULL.\n");
+        return(NULL);
+    }
     if(param->type != xmlSecAppCmdLineParamTypeString) {
         fprintf(stderr, "Error: parameter \"%s\" is not string.\n", param->fullName);
         return(NULL);
@@ -58,8 +62,13 @@ xmlSecAppCmdLineParamGetString(xmlSecAppCmdLineParamPtr param) {
     return((param->value != NULL) ? param->value->strValue : NULL);
 }
 
+/**< Returns the value as a NUL-separated list of strings (with a terminating NUL). */
 const char*
 xmlSecAppCmdLineParamGetStringList(xmlSecAppCmdLineParamPtr param) {
+    if(param == NULL) {
+        fprintf(stderr, "Error: parameter is NULL.\n");
+        return(NULL);
+    }
     if(param->type != xmlSecAppCmdLineParamTypeStringList) {
         fprintf(stderr, "Error: parameter \"%s\" is not string list.\n", param->fullName);
         return(NULL);
@@ -69,6 +78,10 @@ xmlSecAppCmdLineParamGetStringList(xmlSecAppCmdLineParamPtr param) {
 
 int
 xmlSecAppCmdLineParamGetInt(xmlSecAppCmdLineParamPtr param, int def) {
+    if(param == NULL) {
+        fprintf(stderr, "Error: parameter is NULL.\n");
+        return(def);
+    }
     if(param->type != xmlSecAppCmdLineParamTypeNumber) {
         fprintf(stderr, "Error: parameter \"%s\" is not integer.\n", param->fullName);
         return(def);
@@ -78,6 +91,10 @@ xmlSecAppCmdLineParamGetInt(xmlSecAppCmdLineParamPtr param, int def) {
 
 time_t
 xmlSecAppCmdLineParamGetTime(xmlSecAppCmdLineParamPtr param, time_t def) {
+    if(param == NULL) {
+        fprintf(stderr, "Error: parameter is NULL.\n");
+        return(def);
+    }
     if((param->type != xmlSecAppCmdLineParamTypeTime) && (param->type != xmlSecAppCmdLineParamTypeGmtTime)) {
         fprintf(stderr, "Error: parameter \"%s\" is not time.\n", param->fullName);
         return(def);
@@ -87,8 +104,8 @@ xmlSecAppCmdLineParamGetTime(xmlSecAppCmdLineParamPtr param, time_t def) {
 
 int
 xmlSecAppCmdLineParamsListParse(xmlSecAppCmdLineParamPtr* params,
-                                xmlSecAppCmdLineParamTopic topics,
-                                const char** argv, int argc, int pos) {
+                                xmlSecAppCmdLineTopic topics,
+                                int argc, const char** argv, int pos) {
     xmlSecAppCmdLineParamPtr param;
     int ii;
     int ret;
@@ -113,7 +130,7 @@ xmlSecAppCmdLineParamsListParse(xmlSecAppCmdLineParamPtr* params,
 
     /* check that all parameters at the end are filenames */
     for(ii = pos; (ii < argc); ++ii) {
-        if((argv[ii][0] == '-') && (strcmp(argv[pos], XMLSEC_STDOUT_FILENAME) != 0)) {
+        if((argv[ii][0] == '-') && (strcmp(argv[ii], XMLSEC_STDOUT_FILENAME) != 0)) {
             fprintf(stderr, "Error: filename is expected instead of parameter \"%s\".\n", argv[ii]);
             return(-1);
         }
@@ -141,7 +158,7 @@ xmlSecAppCmdLineParamsListClean(xmlSecAppCmdLineParamPtr* params) {
 
 void
 xmlSecAppCmdLineParamsListPrint(xmlSecAppCmdLineParamPtr* params,
-                                xmlSecAppCmdLineParamTopic topics,
+                                xmlSecAppCmdLineTopic topics,
                                 FILE* output) {
     size_t i;
 
@@ -156,7 +173,7 @@ xmlSecAppCmdLineParamsListPrint(xmlSecAppCmdLineParamPtr* params,
 }
 
 xmlSecAppCmdLineValuePtr
-xmlSecAppCmdLineValueCreate(xmlSecAppCmdLineParamPtr param, int pos) {
+xmlSecAppCmdLineValueCreate(xmlSecAppCmdLineParamPtr param) {
     xmlSecAppCmdLineValuePtr value;
 
     assert(param != NULL);
@@ -169,7 +186,6 @@ xmlSecAppCmdLineValueCreate(xmlSecAppCmdLineParamPtr param, int pos) {
     memset(value, 0, sizeof(xmlSecAppCmdLineValue));
 
     value->param = param;
-    value->pos = pos;
     return(value);
 }
 
@@ -191,11 +207,13 @@ xmlSecAppCmdLineMatchParam(const char* argvParam, const char* paramName,
 
     if(canHaveNameString != 0) {
         size_t len = strlen(paramName);
-        if((strncmp(argvParam, paramName, len) == 0) &&
-           ((argvParam[len] == '\0') || (argvParam[len] == ':'))) {
-
-           return(1);
+        if(strncmp(argvParam, paramName, len) != 0) {
+            return(0);
         }
+        if((argvParam[len] != '\0') && (argvParam[len] != ':')) {
+            return(0);
+        }
+        return(1);
     } else if(strcmp(argvParam, paramName) == 0) {
         return(1);
     }
@@ -203,7 +221,7 @@ xmlSecAppCmdLineMatchParam(const char* argvParam, const char* paramName,
 }
 
 static xmlSecAppCmdLineParamPtr
-xmlSecAppCmdLineParamsListFind(xmlSecAppCmdLineParamPtr* params, xmlSecAppCmdLineParamTopic topics,
+xmlSecAppCmdLineParamsListFind(xmlSecAppCmdLineParamPtr* params, xmlSecAppCmdLineTopic topics,
                                 const char* name) {
     size_t i;
     int canHaveNameString;
@@ -215,18 +233,16 @@ xmlSecAppCmdLineParamsListFind(xmlSecAppCmdLineParamPtr* params, xmlSecAppCmdLin
         if((params[i]->topics & topics) == 0) {
             continue;
         }
-
         canHaveNameString = ((params[i]->flags & xmlSecAppCmdLineParamFlagParamNameValue) != 0) ? 1 : 0;
-        if((params[i]->fullName != NULL) &&
-           (xmlSecAppCmdLineMatchParam(name, params[i]->fullName, canHaveNameString) == 1)) {
-
-            return(params[i]);
+        if(params[i]->fullName != NULL) {
+            if(xmlSecAppCmdLineMatchParam(name, params[i]->fullName, canHaveNameString) == 1) {
+                return(params[i]);
+            }
         }
-
-        if((params[i]->shortName != NULL) &&
-           (xmlSecAppCmdLineMatchParam(name, params[i]->shortName, canHaveNameString) == 1)) {
-
-            return(params[i]);
+        if(params[i]->shortName != NULL) {
+            if(xmlSecAppCmdLineMatchParam(name, params[i]->shortName, canHaveNameString) == 1) {
+                return(params[i]);
+            }
         }
     }
 
@@ -255,7 +271,7 @@ xmlSecAppCmdLineParamRead(xmlSecAppCmdLineParamPtr param, const char** argv, int
     }
 
     /* create new value and add to the list */
-    value = xmlSecAppCmdLineValueCreate(param, pos);
+    value = xmlSecAppCmdLineValueCreate(param);
     if(value == NULL) {
         fprintf(stderr, "Error: failed to create value for parameter \"%s\".\n", argv[pos]);
         return(-1);
@@ -269,7 +285,9 @@ xmlSecAppCmdLineParamRead(xmlSecAppCmdLineParamPtr param, const char** argv, int
 
     /* if we can have a string value after the name, parse it */
     if((param->flags & xmlSecAppCmdLineParamFlagParamNameValue) != 0) {
-        value->paramNameValue = strchr(argv[pos], ':');
+        /* argv[] entries are const char*, while strchr() takes a non-const
+         * char*; the cast is safe because strchr() does not modify the string. */
+        value->paramNameValue = strchr((char*)argv[pos], ':');
         if(value->paramNameValue != NULL) {
             ++value->paramNameValue;
         }
@@ -288,11 +306,23 @@ xmlSecAppCmdLineParamRead(xmlSecAppCmdLineParamPtr param, const char** argv, int
             break;
         case xmlSecAppCmdLineParamTypeStringList:
             if(pos + 1 >= argc) {
-                fprintf(stderr, "Error: string list argument expected for parameter \"%s\".\n",
-                    argv[pos]);
+                fprintf(stderr, "Error: string list argument expected for parameter \"%s\".\n", argv[pos]);
                 return(-1);
             }
             value->strValue = argv[++pos];
+            /*
+             * reject lists with empty entries (an empty string, a leading or
+             * a trailing comma, or a doubled comma) before the NUL conversion
+             * below; a zero-length entry would silently truncate the list
+             * walk in the consumers of the list
+             */
+            if((value->strValue[0] == '\0') || (value->strValue[0] == ',') ||
+               (strstr(value->strValue, ",,") != NULL) ||
+               ((strlen(value->strValue) > 1) && (value->strValue[strlen(value->strValue) - 1] == ','))) {
+                fprintf(stderr, "Error: empty entry found in the comma-separated list for parameter \"%s\".\n", argv[pos - 1]);
+                return(-1);
+            }
+            /* we need +2 here to include \0 for the end of the string itself plus additional \0 to indicate end of the list */
             buf = (char*)malloc(strlen(value->strValue) + 2);
             if(buf == NULL) {
                 fprintf(stderr, "Error: failed to allocate memory (" XMLSEC_SIZE_T_FMT " bytes).\n",
@@ -315,7 +345,7 @@ xmlSecAppCmdLineParamRead(xmlSecAppCmdLineParamPtr param, const char** argv, int
                 return(-1);
             }
             value->strValue = argv[++pos];
-            if(XMLSEC_SCANF(value->strValue, "%d", &(value->intValue)) != 1) {
+            if(xmlSecAppCmdLineIntParamRead(value->strValue, &(value->intValue)) < 0) {
                 fprintf(stderr, "Error: integer argument \"%s\" is invalid.\n", value->strValue);
                 return(-1);
             }
@@ -349,56 +379,205 @@ xmlSecAppCmdLineParamRead(xmlSecAppCmdLineParamPtr param, const char** argv, int
 #if !defined(_MSC_VER)
 static time_t
 xmlSecAppGetGmtTime(struct tm* timeptr) {
-    time_t t1, t2;
+    long long year, month, day;
+    long long era, yoe, doy, doe, days, secs;
+    time_t res;
 
     if(timeptr == NULL) {
-        return(0);
+        return(-1);
     }
 
-    /* t1 is gmt time "mapped" to localtime as-is */
-    t1 = mktime(timeptr);
+    /* Compute the GMT time_t directly from the civil date, independent of the
+     * local timezone. The previous mktime()/gmtime()/mktime() round-trip was
+     * off by the DST delta (1 hour) for times that fall in the local DST
+     * period, because gmtime() sets tm_isdst=0 and the second mktime() then
+     * forces the standard-time offset. */
+    year  = timeptr->tm_year + 1900;
+    month = timeptr->tm_mon + 1;
+    day   = timeptr->tm_mday;
 
-    /* t2 is "mapped" gmt time converted to gmt */
-    t2 = mktime(gmtime(&t1));
+    year -= (month <= 2) ? 1 : 0;
+    era   = (year >= 0) ? year / 400 : (year - 399) / 400;
+    yoe   = year - era * 400;
+    doy   = (153 * (month + ((month > 2) ? -3 : 9)) + 2) / 5 + day - 1;
+    doe   = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    days  = era * 146097 + doe - 719468;
 
-    /* shift t1 back by the (t2 - t1) delta */
-    return(t1 - (t2 - t1));
+    secs  = days * 86400LL
+          + (long long)timeptr->tm_hour * 3600LL
+          + (long long)timeptr->tm_min * 60LL
+          + timeptr->tm_sec;
+    res = (time_t)secs;
+    if(((long long)res) != secs) {
+        return(-1);
+    }
+    return(res);
 }
 #endif /* !defined(_MSC_VER) */
 
 static int
+xmlSecAppCmdLineIntParamRead(const char* str, int* value) {
+    char* end = NULL;
+    long v;
+
+    if((str == NULL) || (value == NULL)) {
+        return(-1);
+    }
+
+    /* strtol() rejects out-of-range values (errno=ERANGE) and reports the
+     * first unparsed character, unlike sscanf("%d") which is undefined
+     * behavior on overflow. */
+    errno = 0;
+    v = strtol(str, &end, 10);
+    if((end == str) || (*end != '\0') || (errno == ERANGE) ||
+       (v < INT_MIN) || (v > INT_MAX)) {
+        return(-1);
+    }
+
+    (*value) = (int)v;
+    return(0);
+}
+
+static int
+xmlSecAppIsValidDate(int year, int month, int day) {
+    static const int daysInMonth[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int maxDay;
+
+    if((month < 1) || (month > 12)) {
+        return(0);
+    }
+    maxDay = daysInMonth[month - 1];
+    if((month == 2) && (((year % 4) == 0) && (((year % 100) != 0) || ((year % 400) == 0)))) {
+        maxDay = 29;
+    }
+    return((day >= 1) && (day <= maxDay));
+}
+
+/**
+ * Reads 1 to maxDigits digits from *pp, advancing *pp past them.
+ * Returns the numeric value, or -1 if no digit is present.
+ */
+static int
+xmlSecAppCmdLineParseDigits(const char** pp, int maxDigits) {
+    int value = 0;
+    int count = 0;
+    const char* p = *pp;
+
+    while((count < maxDigits) && (*p >= '0') && (*p <= '9')) {
+        value = (value * 10) + (*p - '0');
+        p++;
+        count++;
+    }
+    if(count == 0) {
+        return(-1);
+    }
+    *pp = p;
+    return(value);
+}
+
+static int
 xmlSecAppCmdLineTimeParamRead(const char* str, time_t* t, int is_gmt_time) {
     struct tm tm;
-    int n;
+    int year, month, day, hour, minute, second;
+    const char* p;
 
     if((str == NULL) || (t == NULL)) {
         return(-1);
     }
     memset(&tm, 0, sizeof(tm));
     tm.tm_isdst = -1;
-    n = XMLSEC_SCANF(str, "%4d-%2d-%2d%*c%2d:%2d:%2d",
-                        &tm.tm_year, &tm.tm_mon, &tm.tm_mday,
-                        &tm.tm_hour, &tm.tm_min, &tm.tm_sec);
-    if(n != 6) {
+
+    /* Parse the documented "YYYY-MM-DD HH:MM:SS" format. The date and time
+     * parts are separated by a single character (any character, e.g. a space,
+     * 'T', or '+'), followed by optional whitespace. Parsing is done manually
+     * (rather than with sscanf("%n")) so that it behaves identically on MSVC,
+     * where sscanf_s does not support the %n specifier. */
+    p = str;
+
+    year = xmlSecAppCmdLineParseDigits(&p, 4);
+    if((year < 0) || (*p != '-')) {
+        return(-1);
+    }
+    p++;
+
+    month = xmlSecAppCmdLineParseDigits(&p, 2);
+    if((month < 0) || (*p != '-')) {
+        return(-1);
+    }
+    p++;
+
+    day = xmlSecAppCmdLineParseDigits(&p, 2);
+    if(day < 0) {
         return(-1);
     }
 
-    if((tm.tm_year < 1900)
-      || (tm.tm_mon  < 1) || (tm.tm_mon  > 12)
-      || (tm.tm_mday < 1) || (tm.tm_mday > 31)
-      || (tm.tm_hour < 0) || (tm.tm_hour > 23)
-      || (tm.tm_min  < 0) || (tm.tm_min  > 59)
-      || (tm.tm_sec  < 0) || (tm.tm_sec  > 61)) {
+    /* Skip exactly one separator character between the date and the time,
+     * matching the original sscanf "%*c" (which accepts any single character,
+     * e.g. a space, 'T', or '+'), then any additional leading whitespace. */
+    if(*p == '\0') {
+        return(-1);
+    }
+    p++;
+    while(isspace((unsigned char)*p)) {
+        p++;
+    }
+
+    hour = xmlSecAppCmdLineParseDigits(&p, 2);
+    if((hour < 0) || (*p != ':')) {
+        return(-1);
+    }
+    p++;
+
+    minute = xmlSecAppCmdLineParseDigits(&p, 2);
+    if((minute < 0) || (*p != ':')) {
+        return(-1);
+    }
+    p++;
+
+    second = xmlSecAppCmdLineParseDigits(&p, 2);
+    if(second < 0) {
         return(-1);
     }
 
-    tm.tm_year -= 1900; /* tm relative format year */
-    tm.tm_mon  -= 1; /* tm relative format month */
+    /* reject trailing garbage (trailing whitespaces are allowed) */
+    while(isspace((unsigned char)*p)) {
+        p++;
+    }
+    if((*p) != '\0') {
+        return(-1);
+    }
+
+    /* check values for basic validity */
+    if((year < 1900)
+      || (month  < 1) || (month  > 12)
+      || (day    < 1) || (day    > 31)
+      || (hour   < 0) || (hour   > 23)
+      || (minute < 0) || (minute > 59)
+      || (second < 0) || (second > 61)
+    ) {
+        return(-1);
+    }
+
+    /* reject invalid calendar dates (e.g. "2020-02-30") that the field
+     * range checks above would otherwise let mktime() silently normalize */
+    if(xmlSecAppIsValidDate(year, month, day) == 0) {
+        return(-1);
+    }
+
+    tm.tm_year = year - 1900; /* tm relative format year */
+    tm.tm_mon  = month - 1; /* tm relative format month */
+    tm.tm_mday = day;
+    tm.tm_hour = hour;
+    tm.tm_min  = minute;
+    tm.tm_sec  = second;
 
     if(is_gmt_time != 0) {
         (*t) = XMLSEC_MKGMTIME(&tm);
     } else {
         (*t) = mktime(&tm);
+    }
+    if((*t) == (time_t)-1) {
+        return(-1);
     }
     return(0);
 }

@@ -1,15 +1,21 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Simple Big Numbers processing.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_BN_H__
-#define __XMLSEC_BN_H__
+#ifndef XMLSEC_BN_H
+#define XMLSEC_BN_H
+
+/**
+ * @defgroup xmlsec_core_bn Big Numbers
+ * @ingroup xmlsec_core
+ * @brief Big-number (arbitrary-precision integer) utility functions.
+ * @details Values are always treated as unsigned magnitudes; operations that would
+ * produce a result below zero return an error.
+ * @{
+ */
 
 #include <libxml/tree.h>
 
@@ -21,21 +27,22 @@
 extern "C" {
 #endif /* __cplusplus */
 
-typedef xmlSecBuffer                                            xmlSecBn,
-                                                                *xmlSecBnPtr;
+/**
+ * @brief Big Number (arbitrary-precision integer).
+ */
+typedef xmlSecBuffer                                            xmlSecBn;
+/**
+ * @brief Pointer to #xmlSecBn.
+ */
+typedef xmlSecBn                                                *xmlSecBnPtr;
 
 /**
- * xmlSecBnFormat:
- * @xmlSecBnBase64:             the base64 decoded binary blob.
- * @xmlSecBnHex:                the hex number.
- * @xmlSecBnDec:                the decimal number.
- *
- * The big numbers formats.
+ * @brief The big number formats.
  */
 typedef enum {
-    xmlSecBnBase64,
-    xmlSecBnHex,
-    xmlSecBnDec
+    xmlSecBnBase64,  /**< the base64 encoded node content. */
+    xmlSecBnHex,  /**< the hex number. */
+    xmlSecBnDec  /**< the decimal number. */
 } xmlSecBnFormat;
 
 XMLSEC_EXPORT xmlSecBnPtr       xmlSecBnCreate                  (xmlSecSize size);
@@ -71,6 +78,7 @@ XMLSEC_EXPORT int               xmlSecBnDiv                     (xmlSecBnPtr bn,
 XMLSEC_EXPORT int               xmlSecBnAdd                     (xmlSecBnPtr bn,
                                                                  int delta);
 XMLSEC_EXPORT int               xmlSecBnReverse                 (xmlSecBnPtr bn);
+XMLSEC_EXPORT int               xmlSecBnPrependZeroIfMsbSet     (xmlSecBnPtr bn);
 XMLSEC_EXPORT int               xmlSecBnCompare                 (xmlSecBnPtr bn,
                                                                  const xmlSecByte* data,
                                                                  xmlSecSize dataSize);
@@ -97,5 +105,6 @@ XMLSEC_EXPORT int               xmlSecBnBlobSetNodeValue        (const xmlSecByt
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_BN_H__ */
+/** @} */ /* xmlsec_core_bn */
 
+#endif /* XMLSEC_BN_H */

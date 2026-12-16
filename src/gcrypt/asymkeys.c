@@ -1,19 +1,14 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:asymkeys
- * @Short_description: Asymmetric keys implementation for GCrypt.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_gcrypt_crypto
+ * @brief Private/public keys implementation for GCrypt.
  */
-
 #include "globals.h"
 
 #include <string.h>
@@ -26,25 +21,26 @@
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
+#include <xmlsec/private.h>
 
 #include <xmlsec/gcrypt/crypto.h>
 
 #include "../cast_helpers.h"
 #include "../keysdata_helpers.h"
 
-/**************************************************************************
+/******************************************************************************
  *
  * Helpers
  *
- *************************************************************************/
+  *****************************************************************************/
 static gcry_sexp_t             xmlSecGCryptAsymSExpDup    (gcry_sexp_t sexp);
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * Internal GCrypt asym key CTX
  *
- *************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecGCryptAsymKeyDataCtx       xmlSecGCryptAsymKeyDataCtx,
                                                 *xmlSecGCryptAsymKeyDataCtxPtr;
 struct _xmlSecGCryptAsymKeyDataCtx {
@@ -54,9 +50,9 @@ struct _xmlSecGCryptAsymKeyDataCtx {
 
 /******************************************************************************
  *
- * GCrypt asym key data (dsa/rsa)
+ * GCrypt asym key data (dsa/rsa/ec)
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_KEY_DATA_DECLARE(GCryptAsymKeyData, xmlSecGCryptAsymKeyDataCtx)
 #define xmlSecGCryptAsymKeyDataSize XMLSEC_KEY_DATA_SIZE(GCryptAsymKeyData)
 
@@ -182,6 +178,9 @@ xmlSecGCryptAsymKeyDataAdoptKey(xmlSecKeyDataPtr data, gcry_sexp_t key_pair) {
     }
     pub_key = NULL; /* data owns it now */
     priv_key = NULL; /* data owns it now */
+
+   /* Adopt functions assume ownership on success thus the caller would expect this to be released */
+    gcry_sexp_release(key_pair);
 
     /* success */
     res = 0;
@@ -335,21 +334,25 @@ static xmlSecSize
 xmlSecGCryptAsymKeyDataGetSize(xmlSecKeyDataPtr data) {
     xmlSecGCryptAsymKeyDataCtxPtr ctx;
 
-    xmlSecAssert2(xmlSecKeyDataIsValid(data), xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecGCryptAsymKeyDataSize), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), 0);
+    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecGCryptAsymKeyDataSize), 0);
 
     ctx = xmlSecGCryptAsymKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, 0);
 
-    /* use pub key since it is more often you have it than not */
-    return (ctx->pub_key != NULL) ? gcry_pk_get_nbits(ctx->pub_key) : 0;
+    if(ctx->priv_key != NULL) {
+        return gcry_pk_get_nbits(ctx->priv_key);
+    } else if(ctx->pub_key != NULL) {
+        return gcry_pk_get_nbits(ctx->pub_key);
+    }
+    return(0);
 }
 
 /******************************************************************************
  *
  * helper functions
  *
- *****************************************************************************/
+  *****************************************************************************/
 static gcry_sexp_t
 xmlSecGCryptAsymSExpDup(gcry_sexp_t pKey) {
     gcry_sexp_t res = NULL;
@@ -386,24 +389,47 @@ xmlSecGCryptAsymSExpDup(gcry_sexp_t pKey) {
 
 done:
     if(buf != NULL) {
+        xmlSecMemCleanse(buf, size);
         xmlFree(buf);
     }
     return (res);
 }
 
 /**
- * xmlSecGCryptSetSExpTokValue:
- * @sexp: the sexp
- * @tok:  the token
- * @buf:  the output buffer.
- * @addLineBreaks: if the flag is equal to 1 then
- *              linebreaks will be added before and after
- *              new buffer content.
+ * @brief Checks that a GCrypt key S-expression is of the expected algorithm type.
+ * @param key the pointer to the GCrypt key S-expression (public key, private key, or key pair).
+ * @param alg the expected algorithm token ("dsa", "rsa", or "ecdsa").
+ * @return 0 if the key is of the expected type or -1 otherwise.
+ */
+static int
+xmlSecGCryptAsymKeyDataCheckKeyAlg(gcry_sexp_t key, const char* alg) {
+    gcry_sexp_t tok;
+
+    xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(alg != NULL, -1);
+
+    /* the algorithm token (dsa/rsa/ecdsa) is present in the public-key,
+       private-key and key-pair S-expressions alike, so its presence
+       unambiguously identifies the key type */
+    tok = gcry_sexp_find_token(key, alg, 0);
+    if(tok == NULL) {
+        return(-1);
+    }
+    gcry_sexp_release(tok);
+
+    /* success */
+    return(0);
+}
+
+/**
+ * @brief Converts MPI to CryptoBinary string
+ * @param sexp the sexp
+ * @param tok the token
+ * @param buf the output buffer.
  *
- * Converts MPI to CryptoBinary string
  * (http://www.w3.org/TR/xmldsig-core/#sec-CryptoBinary).
  *
- * Returns: 0 on success or -1 otherwise.
+ * @return 0 on success or -1 otherwise.
  */
 static int
 xmlSecGCryptSetSExpTokValue(const gcry_sexp_t sexp, const char * tok,
@@ -411,8 +437,7 @@ xmlSecGCryptSetSExpTokValue(const gcry_sexp_t sexp, const char * tok,
 {
     gcry_sexp_t val = NULL;
     gcry_mpi_t mpi = NULL;
-    xmlSecSize writtenSize;
-    size_t written = 0;
+    xmlSecSize writtenSize = 0;
     gcry_error_t err;
     int ret;
     int res = -1;
@@ -436,14 +461,13 @@ xmlSecGCryptSetSExpTokValue(const gcry_sexp_t sexp, const char * tok,
     }
 
     /* get the estimated size for output buffer */
-    written = 0;
-    err = gcry_mpi_print(GCRYMPI_FMT_USG, NULL, 0, &written, mpi);
-    if((err != GPG_ERR_NO_ERROR) || (written == 0)) {
+    writtenSize = 0;
+    err = gcry_mpi_print(GCRYMPI_FMT_USG, NULL, 0, &writtenSize, mpi);
+    if((err != GPG_ERR_NO_ERROR) || (writtenSize == 0)) {
         xmlSecGCryptError2("gcry_mpi_print", err, NULL,
                            "tok=%s", xmlSecErrorsSafeString(tok));
         goto done;
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(written, writtenSize, goto done, NULL);
 
     /* allocate the output buffer */
     ret = xmlSecBufferSetMaxSize(buf, writtenSize + 1);
@@ -454,17 +478,16 @@ xmlSecGCryptSetSExpTokValue(const gcry_sexp_t sexp, const char * tok,
     }
 
     /* write to the buffer */
-    written = 0;
+    writtenSize = 0;
     err = gcry_mpi_print(GCRYMPI_FMT_USG,
             xmlSecBufferGetData(buf),
             xmlSecBufferGetMaxSize(buf),
-            &written, mpi);
-    if((err != GPG_ERR_NO_ERROR) || (written == 0)) {
+            &writtenSize, mpi);
+    if((err != GPG_ERR_NO_ERROR) || (writtenSize == 0)) {
         xmlSecGCryptError2("gcry_mpi_print", err, NULL,
                            "tok=%s", xmlSecErrorsSafeString(tok));
         goto done;
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(written, writtenSize, goto done, NULL);
 
     ret = xmlSecBufferSetSize(buf, writtenSize);
     if(ret < 0) {
@@ -488,9 +511,9 @@ done:
 }
 
 #ifndef XMLSEC_NO_DSA
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:DSAKeyValue> processing
+ * &lt;dsig:DSAKeyValue/&gt; processing
  *
  *
  * The DSAKeyValue Element (http://www.w3.org/TR/xmldsig-core/#sec-DSAKeyValue)
@@ -557,10 +580,11 @@ done:
  * ============================================================================
  *
  * To support reading/writing private keys an X element added (before Y).
- * todo: The current implementation does not support Seed and PgenCounter!
+ *
+ * The current implementation does not support Seed and PgenCounter!
  * by this the P, Q and G are *required*!
  *
- *************************************************************************/
+  *****************************************************************************/
 static int              xmlSecGCryptKeyDataDsaInitialize        (xmlSecKeyDataPtr data);
 static int              xmlSecGCryptKeyDataDsaDuplicate         (xmlSecKeyDataPtr dst,
                                                                  xmlSecKeyDataPtr src);
@@ -597,14 +621,14 @@ static xmlSecKeyDataKlass xmlSecGCryptKeyDataDsaKlass = {
 
     /* data */
     xmlSecNameDSAKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
                                                 /* xmlSecKeyDataUsage usage; */
     xmlSecHrefDSAKeyValue,                      /* const xmlChar* href; */
     xmlSecNodeDSAKeyValue,                      /* const xmlChar* dataNodeName; */
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecGCryptKeyDataDsaInitialize,          /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecGCryptKeyDataDsaInitialize,          /* xmlSecKeyDataInitMethod initialize; */
     xmlSecGCryptKeyDataDsaDuplicate,           /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecGCryptKeyDataDsaFinalize,            /* xmlSecKeyDataFinalizeMethod finalize; */
     xmlSecGCryptKeyDataDsaGenerate,            /* xmlSecKeyDataGenerateMethod generate; */
@@ -612,7 +636,7 @@ static xmlSecKeyDataKlass xmlSecGCryptKeyDataDsaKlass = {
     /* get info */
     xmlSecGCryptKeyDataDsaGetType,             /* xmlSecKeyDataGetTypeMethod getType; */
     xmlSecGCryptKeyDataDsaGetSize,             /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                                       /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     xmlSecGCryptKeyDataDsaXmlRead,             /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -630,11 +654,8 @@ static xmlSecKeyDataKlass xmlSecGCryptKeyDataDsaKlass = {
 };
 
 /**
- * xmlSecGCryptKeyDataDsaGetKlass:
- *
- * The DSA key data klass.
- *
- * Returns: pointer to DSA key data klass.
+ * @brief The DSA key data klass.
+ * @return pointer to DSA key data klass.
  */
 xmlSecKeyDataId
 xmlSecGCryptKeyDataDsaGetKlass(void) {
@@ -642,48 +663,57 @@ xmlSecGCryptKeyDataDsaGetKlass(void) {
 }
 
 /**
- * xmlSecGCryptKeyDataDsaAdoptKey:
- * @data:               the pointer to DSA key data.
- * @dsa_key:            the pointer to GCrypt DSA key.
- *
- * Sets the value of DSA key data.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Sets the value of DSA key data.
+ * @details On success, @p dsa_key will be owned by the @p data; on failure the
+ * caller retains ownership.
+ * @param data the pointer to DSA key data.
+ * @param dsa_key the pointer to GCrypt DSA key.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGCryptKeyDataDsaAdoptKey(xmlSecKeyDataPtr data, gcry_sexp_t dsa_key) {
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataDsaId), -1);
     xmlSecAssert2(dsa_key != NULL, -1);
 
+    if(xmlSecGCryptAsymKeyDataCheckKeyAlg(dsa_key, "dsa") < 0) {
+        xmlSecInvalidDataError("the provided key is not a DSA key", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+
     return xmlSecGCryptAsymKeyDataAdoptKey(data, dsa_key);
 }
 
 
 /**
- * xmlSecGCryptKeyDataDsaAdoptKeyPair:
- * @data:               the pointer to DSA key data.
- * @pub_key:            the pointer to GCrypt DSA pub key.
- * @priv_key:           the pointer to GCrypt DSA priv key.
- *
- * Sets the value of DSA key data.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Sets the value of DSA key data.
+ * @details On success, @p pub_key and @p priv_key will be owned by the @p data;
+ * on failure the caller retains ownership.
+ * @param data the pointer to DSA key data.
+ * @param pub_key the pointer to GCrypt DSA pub key.
+ * @param priv_key the pointer to GCrypt DSA priv key.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGCryptKeyDataDsaAdoptKeyPair(xmlSecKeyDataPtr data, gcry_sexp_t pub_key, gcry_sexp_t priv_key) {
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataDsaId), -1);
     xmlSecAssert2(pub_key != NULL, -1);
 
+    if(xmlSecGCryptAsymKeyDataCheckKeyAlg(pub_key, "dsa") < 0) {
+        xmlSecInvalidDataError("the provided key is not a DSA key", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+    if((priv_key != NULL) && (xmlSecGCryptAsymKeyDataCheckKeyAlg(priv_key, "dsa") < 0)) {
+        xmlSecInvalidDataError("the provided key is not a DSA key", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+
     return xmlSecGCryptAsymKeyDataAdoptKeyPair(data, pub_key, priv_key);
 }
 
 /**
- * xmlSecGCryptKeyDataDsaGetPublicKey:
- * @data:               the pointer to DSA key data.
- *
- * Gets the GCrypt DSA public key from DSA key data.
- *
- * Returns: pointer to GCrypt public DSA key or NULL if an error occurs.
+ * @brief Gets the GCrypt DSA public key from DSA key data.
+ * @param data the pointer to DSA key data.
+ * @return pointer to GCrypt public DSA key or NULL if an error occurs.
  */
 gcry_sexp_t
 xmlSecGCryptKeyDataDsaGetPublicKey(xmlSecKeyDataPtr data) {
@@ -692,12 +722,9 @@ xmlSecGCryptKeyDataDsaGetPublicKey(xmlSecKeyDataPtr data) {
 }
 
 /**
- * xmlSecGCryptKeyDataDsaGetPrivateKey:
- * @data:               the pointer to DSA key data.
- *
- * Gets the GCrypt DSA private key from DSA key data.
- *
- * Returns: pointer to GCrypt private DSA key or NULL if an error occurs.
+ * @brief Gets the GCrypt DSA private key from DSA key data.
+ * @param data the pointer to DSA key data.
+ * @return pointer to GCrypt private DSA key or NULL if an error occurs.
  */
 gcry_sexp_t
 xmlSecGCryptKeyDataDsaGetPrivateKey(xmlSecKeyDataPtr data) {
@@ -728,7 +755,7 @@ xmlSecGCryptKeyDataDsaFinalize(xmlSecKeyDataPtr data) {
 }
 
 static int
-xmlSecGCryptKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type ATTRIBUTE_UNUSED) {
+xmlSecGCryptKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataDsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
 
@@ -787,6 +814,31 @@ xmlSecGCryptKeyDataDsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
         xmlSecGCryptKeyDataDsaWrite));
 }
 
+static int
+xmlSecGCryptKeyDataDsaReadMpi(xmlSecBufferPtr buf, gcry_mpi_t* mpi) {
+    const xmlSecByte* data;
+    xmlSecSize size;
+    gpg_error_t err;
+
+    xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2(mpi != NULL, -1);
+
+    data = xmlSecBufferGetData(buf);
+    size = xmlSecBufferGetSize(buf);
+    if((data == NULL) || (size == 0)) {
+        xmlSecInvalidZeroKeyDataSizeError(NULL);
+        return(-1);
+    }
+    err = gcry_mpi_scan(mpi, GCRYMPI_FMT_USG, data, size, NULL);
+    if((err != GPG_ERR_NO_ERROR) || (*mpi == NULL)) {
+        xmlSecGCryptError("gcry_mpi_scan", err, NULL);
+        return(-1);
+    }
+
+    /* success */
+    return(0);
+}
+
 static xmlSecKeyDataPtr
 xmlSecGCryptKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     xmlSecKeyDataPtr data = NULL;
@@ -804,64 +856,41 @@ xmlSecGCryptKeyDataDsaRead(xmlSecKeyDataId id, xmlSecKeyValueDsaPtr dsaValue) {
     xmlSecAssert2(id == xmlSecGCryptKeyDataDsaId, NULL);
     xmlSecAssert2(dsaValue != NULL, NULL);
 
-    /*** p ***/
-    err = gcry_mpi_scan(&p, GCRYMPI_FMT_USG,
-        xmlSecBufferGetData(&(dsaValue->p)), xmlSecBufferGetSize(&(dsaValue->p)),
-        NULL);
-    if((err != GPG_ERR_NO_ERROR) || (p == NULL)) {
-        xmlSecGCryptError("gcry_mpi_scan(p)", err,
-            xmlSecKeyDataKlassGetName(id));
+    /* p */
+    ret = xmlSecGCryptKeyDataDsaReadMpi(&(dsaValue->p), &p);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGCryptKeyDataDsaReadMpi(p)", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
-    /*** q ***/
-    err = gcry_mpi_scan(&q, GCRYMPI_FMT_USG,
-        xmlSecBufferGetData(&(dsaValue->q)), xmlSecBufferGetSize(&(dsaValue->q)),
-        NULL);
-    if((err != GPG_ERR_NO_ERROR) || (q == NULL)) {
-        xmlSecGCryptError("gcry_mpi_scan(q)", err,
-            xmlSecKeyDataKlassGetName(id));
+    /* q */
+    ret = xmlSecGCryptKeyDataDsaReadMpi(&(dsaValue->q), &q);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGCryptKeyDataDsaReadMpi(q)", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
-    /*** g ***/
-    err = gcry_mpi_scan(&g, GCRYMPI_FMT_USG,
-        xmlSecBufferGetData(&(dsaValue->g)), xmlSecBufferGetSize(&(dsaValue->g)),
-        NULL);
-    if((err != GPG_ERR_NO_ERROR) || (g == NULL)) {
-        xmlSecGCryptError("gcry_mpi_scan(g)", err,
-            xmlSecKeyDataKlassGetName(id));
+    /* g */
+    ret = xmlSecGCryptKeyDataDsaReadMpi(&(dsaValue->g), &g);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGCryptKeyDataDsaReadMpi(g)", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
-    /*** x (only for private key) ***/
-    if(xmlSecBufferGetSize(&(dsaValue->x)) > 0) {
-        err = gcry_mpi_scan(&x, GCRYMPI_FMT_USG,
-            xmlSecBufferGetData(&(dsaValue->x)), xmlSecBufferGetSize(&(dsaValue->x)),
-            NULL);
-        if((err != GPG_ERR_NO_ERROR) || (x == NULL)) {
-            xmlSecGCryptError("gcry_mpi_scan(x)", err,
-                xmlSecKeyDataKlassGetName(id));
+    /* x (only for private key) */
+    if(!xmlSecBufferIsEmpty(&(dsaValue->x))) {
+        ret = xmlSecGCryptKeyDataDsaReadMpi(&(dsaValue->x), &x);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecGCryptKeyDataDsaReadMpi(x)", xmlSecKeyDataKlassGetName(id));
             goto done;
         }
     }
 
-    /*** y ***/
-    err = gcry_mpi_scan(&y, GCRYMPI_FMT_USG,
-        xmlSecBufferGetData(&(dsaValue->y)), xmlSecBufferGetSize(&(dsaValue->y)),
-        NULL);
-    if((err != GPG_ERR_NO_ERROR) || (y == NULL)) {
-        xmlSecGCryptError("gcry_mpi_scan(y)", err,
-            xmlSecKeyDataKlassGetName(id));
+    /* y */
+    ret = xmlSecGCryptKeyDataDsaReadMpi(&(dsaValue->y), &y);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGCryptKeyDataDsaReadMpi(y)", xmlSecKeyDataKlassGetName(id));
         goto done;
-    }
-
-    /* todo: add support for J , seed, pgencounter */
-
-    /* Convert from OpenSSL parameter ordering to the OpenPGP order. */
-    /* First check that x < y; if not swap x and y  */
-    if((x != NULL) && (gcry_mpi_cmp (x, y) > 0)) {
-        gcry_mpi_swap (x, y);
     }
 
     /* construct pub/priv key pairs */
@@ -975,7 +1004,7 @@ xmlSecGCryptKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /*** p ***/
+    /* p */
     ret = xmlSecGCryptSetSExpTokValue(dsa, "p", &(dsaValue->p));
     if(ret < 0) {
         xmlSecInternalError("xmlSecGCryptSetSExpTokValue(p)",
@@ -983,7 +1012,7 @@ xmlSecGCryptKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /*** q ***/
+    /* q */
     ret = xmlSecGCryptSetSExpTokValue(dsa, "q", &(dsaValue->q));
     if(ret < 0) {
         xmlSecInternalError("xmlSecGCryptSetSExpTokValue(q)",
@@ -991,7 +1020,7 @@ xmlSecGCryptKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /*** g ***/
+    /* g */
     ret = xmlSecGCryptSetSExpTokValue(dsa, "g", &(dsaValue->g));
     if(ret < 0) {
         xmlSecInternalError("xmlSecGCryptSetSExpTokValue(g)",
@@ -999,7 +1028,7 @@ xmlSecGCryptKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /*** x (only if available and requested) ***/
+    /* x (only if available and requested) */
     if((writePrivateKey != 0) && (private != 0)) {
         ret = xmlSecGCryptSetSExpTokValue(dsa, "x", &(dsaValue->x));
         if(ret < 0) {
@@ -1009,7 +1038,7 @@ xmlSecGCryptKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         }
     }
 
-    /*** y ***/
+    /* y */
     ret = xmlSecGCryptSetSExpTokValue(dsa, "y", &(dsaValue->y));
     if(ret < 0) {
         xmlSecInternalError("xmlSecGCryptSetSExpTokValue(y)",
@@ -1032,9 +1061,9 @@ done:
 
 
 #ifndef XMLSEC_NO_RSA
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:RSAKeyValue> processing
+ * &lt;dsig:RSAKeyValue/&gt; processing
  *
  * http://www.w3.org/TR/xmldsig-core/#sec-RSAKeyValue
  * The RSAKeyValue Element
@@ -1073,7 +1102,7 @@ done:
  * To support reading/writing private keys an PrivateExponent element is added
  * to the end
  *
- *************************************************************************/
+  *****************************************************************************/
 
 static int              xmlSecGCryptKeyDataRsaInitialize       (xmlSecKeyDataPtr data);
 static int              xmlSecGCryptKeyDataRsaDuplicate        (xmlSecKeyDataPtr dst,
@@ -1111,14 +1140,14 @@ static xmlSecKeyDataKlass xmlSecGCryptKeyDataRsaKlass = {
 
     /* data */
     xmlSecNameRSAKeyValue,
-    xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
                                                 /* xmlSecKeyDataUsage usage; */
     xmlSecHrefRSAKeyValue,                      /* const xmlChar* href; */
     xmlSecNodeRSAKeyValue,                      /* const xmlChar* dataNodeName; */
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecGCryptKeyDataRsaInitialize,          /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecGCryptKeyDataRsaInitialize,          /* xmlSecKeyDataInitMethod initialize; */
     xmlSecGCryptKeyDataRsaDuplicate,           /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecGCryptKeyDataRsaFinalize,            /* xmlSecKeyDataFinalizeMethod finalize; */
     xmlSecGCryptKeyDataRsaGenerate,            /* xmlSecKeyDataGenerateMethod generate; */
@@ -1126,7 +1155,7 @@ static xmlSecKeyDataKlass xmlSecGCryptKeyDataRsaKlass = {
     /* get info */
     xmlSecGCryptKeyDataRsaGetType,             /* xmlSecKeyDataGetTypeMethod getType; */
     xmlSecGCryptKeyDataRsaGetSize,             /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                                       /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     xmlSecGCryptKeyDataRsaXmlRead,             /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -1144,11 +1173,8 @@ static xmlSecKeyDataKlass xmlSecGCryptKeyDataRsaKlass = {
 };
 
 /**
- * xmlSecGCryptKeyDataRsaGetKlass:
- *
- * The GCrypt RSA key data klass.
- *
- * Returns: pointer to GCrypt RSA key data klass.
+ * @brief The GCrypt RSA key data klass.
+ * @return pointer to GCrypt RSA key data klass.
  */
 xmlSecKeyDataId
 xmlSecGCryptKeyDataRsaGetKlass(void) {
@@ -1156,48 +1182,57 @@ xmlSecGCryptKeyDataRsaGetKlass(void) {
 }
 
 /**
- * xmlSecGCryptKeyDataRsaAdoptKey:
- * @data:               the pointer to RSA key data.
- * @rsa_key:            the pointer to GCrypt RSA key.
- *
- * Sets the value of RSA key data.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Sets the value of RSA key data.
+ * @details On success, @p rsa_key will be owned by the @p data; on failure the
+ * caller retains ownership.
+ * @param data the pointer to RSA key data.
+ * @param rsa_key the pointer to GCrypt RSA key.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGCryptKeyDataRsaAdoptKey(xmlSecKeyDataPtr data, gcry_sexp_t rsa_key) {
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataRsaId), -1);
     xmlSecAssert2(rsa_key != NULL, -1);
 
+    if(xmlSecGCryptAsymKeyDataCheckKeyAlg(rsa_key, "rsa") < 0) {
+        xmlSecInvalidDataError("the provided key is not an RSA key", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+
     return xmlSecGCryptAsymKeyDataAdoptKey(data, rsa_key);
 }
 
 
 /**
- * xmlSecGCryptKeyDataRsaAdoptKeyPair:
- * @data:               the pointer to RSA key data.
- * @pub_key:            the pointer to GCrypt RSA pub key.
- * @priv_key:           the pointer to GCrypt RSA priv key.
- *
- * Sets the value of RSA key data.
- *
- * Returns: 0 on success or a negative value otherwise.
+ * @brief Sets the value of RSA key data.
+ * @details On success, @p pub_key and @p priv_key will be owned by the @p data;
+ * on failure the caller retains ownership.
+ * @param data the pointer to RSA key data.
+ * @param pub_key the pointer to GCrypt RSA pub key.
+ * @param priv_key the pointer to GCrypt RSA priv key.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecGCryptKeyDataRsaAdoptKeyPair(xmlSecKeyDataPtr data, gcry_sexp_t pub_key, gcry_sexp_t priv_key) {
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataRsaId), -1);
     xmlSecAssert2(pub_key != NULL, -1);
 
+    if(xmlSecGCryptAsymKeyDataCheckKeyAlg(pub_key, "rsa") < 0) {
+        xmlSecInvalidDataError("the provided key is not an RSA key", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+    if((priv_key != NULL) && (xmlSecGCryptAsymKeyDataCheckKeyAlg(priv_key, "rsa") < 0)) {
+        xmlSecInvalidDataError("the provided key is not an RSA key", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+
     return xmlSecGCryptAsymKeyDataAdoptKeyPair(data, pub_key, priv_key);
 }
 
 /**
- * xmlSecGCryptKeyDataRsaGetPublicKey:
- * @data:               the pointer to RSA key data.
- *
- * Gets the GCrypt RSA public key from RSA key data.
- *
- * Returns: pointer to GCrypt public RSA key or NULL if an error occurs.
+ * @brief Gets the GCrypt RSA public key from RSA key data.
+ * @param data the pointer to RSA key data.
+ * @return pointer to GCrypt public RSA key or NULL if an error occurs.
  */
 gcry_sexp_t
 xmlSecGCryptKeyDataRsaGetPublicKey(xmlSecKeyDataPtr data) {
@@ -1206,12 +1241,9 @@ xmlSecGCryptKeyDataRsaGetPublicKey(xmlSecKeyDataPtr data) {
 }
 
 /**
- * xmlSecGCryptKeyDataRsaGetPrivateKey:
- * @data:               the pointer to RSA key data.
- *
- * Gets the GCrypt RSA private key from RSA key data.
- *
- * Returns: pointer to GCrypt private RSA key or NULL if an error occurs.
+ * @brief Gets the GCrypt RSA private key from RSA key data.
+ * @param data the pointer to RSA key data.
+ * @return pointer to GCrypt private RSA key or NULL if an error occurs.
  */
 gcry_sexp_t
 xmlSecGCryptKeyDataRsaGetPrivateKey(xmlSecKeyDataPtr data) {
@@ -1242,7 +1274,7 @@ xmlSecGCryptKeyDataRsaFinalize(xmlSecKeyDataPtr data) {
 }
 
 static int
-xmlSecGCryptKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type ATTRIBUTE_UNUSED) {
+xmlSecGCryptKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataRsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
 
@@ -1312,7 +1344,11 @@ xmlSecGCryptKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
     xmlSecAssert2(id == xmlSecGCryptKeyDataRsaId, NULL);
     xmlSecAssert2(rsaValue != NULL, NULL);
 
-    /*** Modulus ***/
+    /* Modulus */
+    if(xmlSecBufferGetSize(&(rsaValue->modulus)) == 0) {
+        xmlSecInvalidZeroKeyDataSizeError(xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
     err = gcry_mpi_scan(&modulus, GCRYMPI_FMT_USG,
         xmlSecBufferGetData(&(rsaValue->modulus)),
         xmlSecBufferGetSize(&(rsaValue->modulus)),
@@ -1323,7 +1359,11 @@ xmlSecGCryptKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
         goto done;
     }
 
-    /*** Exponent ***/
+    /* Exponent */
+    if(xmlSecBufferGetSize(&(rsaValue->publicExponent)) == 0) {
+        xmlSecInvalidZeroKeyDataSizeError(xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
     err = gcry_mpi_scan(&publicExponent, GCRYMPI_FMT_USG,
         xmlSecBufferGetData(&(rsaValue->publicExponent)),
         xmlSecBufferGetSize(&(rsaValue->publicExponent)),
@@ -1334,7 +1374,7 @@ xmlSecGCryptKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
         goto done;
     }
 
-    /*** PrivateExponent (only for private key) ***/
+    /* PrivateExponent (only for private key) */
     if(xmlSecBufferGetSize(&(rsaValue->privateExponent)) > 0) {
         err = gcry_mpi_scan(&privateExponent, GCRYMPI_FMT_USG,
             xmlSecBufferGetData(&(rsaValue->privateExponent)),
@@ -1353,16 +1393,16 @@ xmlSecGCryptKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
              modulus, publicExponent);
     if((err != GPG_ERR_NO_ERROR) || (pub_key == NULL)) {
         xmlSecGCryptError("gcry_sexp_build(public)", err,
-                          xmlSecKeyDataGetName(data));
+                          xmlSecKeyDataKlassGetName(id));
         goto done;
     }
     if(privateExponent != NULL) {
         err = gcry_sexp_build(&priv_key, NULL,
-                 "(private-key(rsa(n%m)(e%m)(d%m)))",
-                 modulus, publicExponent, privateExponent);
+                  "(private-key(rsa(n%m)(e%m)(d%m)))",
+                  modulus, publicExponent, privateExponent);
         if((err != GPG_ERR_NO_ERROR) || (priv_key == NULL)) {
             xmlSecGCryptError("gcry_sexp_build(private)", err,
-                              xmlSecKeyDataGetName(data));
+                              xmlSecKeyDataKlassGetName(id));
             goto done;
         }
     }
@@ -1450,7 +1490,7 @@ xmlSecGCryptKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /*** Modulus ***/
+    /* Modulus */
     ret = xmlSecGCryptSetSExpTokValue(rsa, "n", &(rsaValue->modulus));
     if(ret < 0) {
         xmlSecInternalError("xmlSecGCryptSetSExpTokValue(Modulus)",
@@ -1458,7 +1498,7 @@ xmlSecGCryptKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /*** Exponent ***/
+    /* Exponent */
     ret = xmlSecGCryptSetSExpTokValue(rsa, "e", &(rsaValue->publicExponent));
     if(ret < 0) {
         xmlSecInternalError("xmlSecGCryptSetSExpTokValue(Exponent)",
@@ -1466,7 +1506,7 @@ xmlSecGCryptKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
         goto done;
     }
 
-    /*** PrivateExponent (only if available and requested) ***/
+    /* PrivateExponent (only if available and requested) */
     if((writePrivateKey != 0) && (private != 0)) {
         ret = xmlSecGCryptSetSExpTokValue(rsa, "d", &(rsaValue->privateExponent));
         if(ret < 0) {
@@ -1487,3 +1527,532 @@ done:
     return(res);
 }
 #endif /* XMLSEC_NO_RSA */
+
+
+
+#ifndef XMLSEC_NO_EC
+/******************************************************************************
+ *
+ * EC Keys.
+ *
+  *****************************************************************************/
+
+static int              xmlSecGCryptKeyDataEcInitialize         (xmlSecKeyDataPtr data);
+static int              xmlSecGCryptKeyDataEcDuplicate          (xmlSecKeyDataPtr dst,
+                                                                 xmlSecKeyDataPtr src);
+static void             xmlSecGCryptKeyDataEcFinalize           (xmlSecKeyDataPtr data);
+
+static xmlSecKeyDataType xmlSecGCryptKeyDataEcGetType           (xmlSecKeyDataPtr data);
+static xmlSecSize       xmlSecGCryptKeyDataEcGetSize            (xmlSecKeyDataPtr data);
+static void             xmlSecGCryptKeyDataEcDebugDump          (xmlSecKeyDataPtr data,
+                                                                 FILE* output);
+static void             xmlSecGCryptKeyDataEcDebugXmlDump       (xmlSecKeyDataPtr data,
+                                                                 FILE* output);
+
+static int              xmlSecGCryptKeyDataEcXmlRead            (xmlSecKeyDataId id,
+                                                                 xmlSecKeyPtr key,
+                                                                 xmlNodePtr node,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
+static int              xmlSecGCryptKeyDataEcXmlWrite           (xmlSecKeyDataId id,
+                                                                 xmlSecKeyPtr key,
+                                                                 xmlNodePtr node,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
+
+static xmlSecKeyDataPtr xmlSecGCryptKeyDataEcRead               (xmlSecKeyDataId id,
+                                                                 xmlSecKeyValueEcPtr ecValue);
+static int              xmlSecGCryptKeyDataEcWrite              (xmlSecKeyDataId id,
+                                                                 xmlSecKeyDataPtr data,
+                                                                 xmlSecKeyValueEcPtr ecValue);
+
+static xmlSecKeyDataKlass xmlSecGCryptKeyDataEcKlass = {
+    sizeof(xmlSecKeyDataKlass),
+    xmlSecGCryptAsymKeyDataSize,
+
+    /* data */
+    xmlSecNameECKeyValue,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+                                                /* xmlSecKeyDataUsage usage; */
+    xmlSecHrefECKeyValue,                       /* const xmlChar* href; */
+    xmlSecNodeECKeyValue,                       /* const xmlChar* dataNodeName; */
+    xmlSecDSig11Ns,                             /* const xmlChar* dataNodeNs; */
+
+    /* constructors/destructor */
+    xmlSecGCryptKeyDataEcInitialize,            /* xmlSecKeyDataInitMethod initialize; */
+    xmlSecGCryptKeyDataEcDuplicate,             /* xmlSecKeyDataDuplicateMethod duplicate; */
+    xmlSecGCryptKeyDataEcFinalize,              /* xmlSecKeyDataFinalizeMethod finalize; */
+    NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
+
+    /* get info */
+    xmlSecGCryptKeyDataEcGetType,               /* xmlSecKeyDataGetTypeMethod getType; */
+    xmlSecGCryptKeyDataEcGetSize,               /* xmlSecKeyDataGetSizeMethod getSize; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
+
+    /* read/write */
+    xmlSecGCryptKeyDataEcXmlRead,               /* xmlSecKeyDataXmlReadMethod xmlRead; */
+    xmlSecGCryptKeyDataEcXmlWrite,              /* xmlSecKeyDataXmlWriteMethod xmlWrite; */
+    NULL,                                       /* xmlSecKeyDataBinReadMethod binRead; */
+    NULL,                                       /* xmlSecKeyDataBinWriteMethod binWrite; */
+
+    /* debug */
+    xmlSecGCryptKeyDataEcDebugDump,             /* xmlSecKeyDataDebugDumpMethod debugDump; */
+    xmlSecGCryptKeyDataEcDebugXmlDump,          /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */
+
+    /* reserved for the future */
+    NULL,                                       /* void* reserved0; */
+    NULL,                                       /* void* reserved1; */
+};
+
+/**
+ * @brief The GCrypt EC key data klass.
+ * @return pointer to GCrypt EC key data klass.
+ */
+xmlSecKeyDataId
+xmlSecGCryptKeyDataEcGetKlass(void) {
+    return(&xmlSecGCryptKeyDataEcKlass);
+}
+
+/**
+ * @brief Checks that a GCrypt key S-expression is an EC key.
+ * @details Accepts both the "ecdsa" and the "ecc" algorithm token: "ecdsa" is
+ * the token used in the S-expressions constructed by this back-end, while "ecc"
+ * is the token that libgcrypt itself uses in the EC keys it creates
+ * (e.g. with gcry_pk_genkey).
+ * @param key the pointer to the GCrypt key S-expression (public key, private key, or key pair).
+ * @return 0 if the key is an EC key or -1 otherwise.
+ */
+static int
+xmlSecGCryptKeyDataEcCheckKeyAlg(gcry_sexp_t key) {
+    gcry_sexp_t tok;
+
+    xmlSecAssert2(key != NULL, -1);
+
+    /* the algorithm token (ecdsa/ecc) is present in the public-key,
+       private-key and key-pair S-expressions alike, so its presence
+       unambiguously identifies the key type */
+    tok = gcry_sexp_find_token(key, "ecdsa", 0);
+    if(tok == NULL) {
+        tok = gcry_sexp_find_token(key, "ecc", 0);
+    }
+    if(tok == NULL) {
+        return(-1);
+    }
+    gcry_sexp_release(tok);
+
+    /* success */
+    return(0);
+}
+
+/**
+ * @brief Sets the value of EC key data.
+ * @details On success, @p ec_key will be owned by the @p data; on failure the
+ * caller retains ownership.
+ * @param data the pointer to EC key data.
+ * @param ec_key the pointer to GCrypt EC key.
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecGCryptKeyDataEcAdoptKey(xmlSecKeyDataPtr data, gcry_sexp_t ec_key) {
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId), -1);
+    xmlSecAssert2(ec_key != NULL, -1);
+
+    if(xmlSecGCryptKeyDataEcCheckKeyAlg(ec_key) < 0) {
+        xmlSecInvalidDataError("the provided key is not an EC key", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+
+    return(xmlSecGCryptAsymKeyDataAdoptKey(data, ec_key));
+}
+
+/**
+ * @brief Sets the value of EC key data.
+ * @details On success, @p pub_key and @p priv_key will be owned by the @p data;
+ * on failure the caller retains ownership.
+ * @param data the pointer to EC key data.
+ * @param pub_key the pointer to GCrypt EC pub key.
+ * @param priv_key the pointer to GCrypt EC priv key.
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecGCryptKeyDataEcAdoptKeyPair(xmlSecKeyDataPtr data, gcry_sexp_t pub_key, gcry_sexp_t priv_key) {
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId), -1);
+    xmlSecAssert2(pub_key != NULL, -1);
+
+    if(xmlSecGCryptKeyDataEcCheckKeyAlg(pub_key) < 0) {
+        xmlSecInvalidDataError("the provided key is not an EC key", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+    if((priv_key != NULL) && (xmlSecGCryptKeyDataEcCheckKeyAlg(priv_key) < 0)) {
+        xmlSecInvalidDataError("the provided key is not an EC key", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+
+    return(xmlSecGCryptAsymKeyDataAdoptKeyPair(data, pub_key, priv_key));
+}
+
+/**
+ * @brief Gets the GCrypt EC public key from EC key data.
+ * @param data the pointer to EC key data.
+ * @return pointer to GCrypt public EC key or NULL if an error occurs.
+ */
+gcry_sexp_t
+xmlSecGCryptKeyDataEcGetPublicKey(xmlSecKeyDataPtr data) {
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId), NULL);
+    return(xmlSecGCryptAsymKeyDataGetPublicKey(data));
+}
+
+/**
+ * @brief Gets the GCrypt EC private key from EC key data.
+ * @param data the pointer to EC key data.
+ * @return pointer to GCrypt private EC key or NULL if an error occurs.
+ */
+gcry_sexp_t
+xmlSecGCryptKeyDataEcGetPrivateKey(xmlSecKeyDataPtr data) {
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId), NULL);
+    return(xmlSecGCryptAsymKeyDataGetPrivateKey(data));
+}
+
+static int
+xmlSecGCryptKeyDataEcInitialize(xmlSecKeyDataPtr data) {
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId), -1);
+
+    return(xmlSecGCryptAsymKeyDataInitialize(data));
+}
+
+static int
+xmlSecGCryptKeyDataEcDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
+    xmlSecAssert2(xmlSecKeyDataCheckId(dst, xmlSecGCryptKeyDataEcId), -1);
+    xmlSecAssert2(xmlSecKeyDataCheckId(src, xmlSecGCryptKeyDataEcId), -1);
+
+    return(xmlSecGCryptAsymKeyDataDuplicate(dst, src));
+}
+
+static void
+xmlSecGCryptKeyDataEcFinalize(xmlSecKeyDataPtr data) {
+    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId));
+
+    xmlSecGCryptAsymKeyDataFinalize(data);
+}
+
+static xmlSecKeyDataType
+xmlSecGCryptKeyDataEcGetType(xmlSecKeyDataPtr data) {
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId), xmlSecKeyDataTypeUnknown);
+
+    return xmlSecGCryptAsymKeyDataGetType(data);
+}
+
+static xmlSecSize
+xmlSecGCryptKeyDataEcGetSize(xmlSecKeyDataPtr data) {
+    xmlSecGCryptAsymKeyDataCtxPtr ctx;
+    gcry_sexp_t key;
+    unsigned int nbits = 0;
+    const char *curve;
+
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId), 0);
+
+    ctx = xmlSecGCryptAsymKeyDataGetCtx(data);
+    xmlSecAssert2(ctx != NULL, 0);
+
+    if(ctx->priv_key != NULL) {
+        key = ctx->priv_key;
+    } else if(ctx->pub_key != NULL) {
+        key = ctx->pub_key;
+    } else {
+        return(0);
+    }
+
+    curve = gcry_pk_get_curve(key, 0, &nbits);
+    XMLSEC_UNREFERENCED(curve);
+    return(nbits);
+}
+
+static void
+xmlSecGCryptKeyDataEcDebugDump(xmlSecKeyDataPtr data, FILE* output) {
+    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId));
+    xmlSecAssert(output != NULL);
+
+    fprintf(output, "=== ec key: size = " XMLSEC_SIZE_FMT "\n",
+            xmlSecGCryptKeyDataEcGetSize(data));
+}
+
+static void
+xmlSecGCryptKeyDataEcDebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
+    xmlSecAssert(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId));
+    xmlSecAssert(output != NULL);
+
+    fprintf(output, "<ECKeyValue size=\"" XMLSEC_SIZE_FMT "\" />\n",
+            xmlSecGCryptKeyDataEcGetSize(data));
+}
+
+static int
+xmlSecGCryptKeyDataEcXmlRead(xmlSecKeyDataId id,
+                              xmlSecKeyPtr key,
+                              xmlNodePtr node,
+                              xmlSecKeyInfoCtxPtr keyInfoCtx)
+{
+    xmlSecAssert2(id == xmlSecGCryptKeyDataEcId, -1);
+    return(xmlSecKeyDataEcXmlRead(id, key, node, keyInfoCtx,
+        xmlSecGCryptKeyDataEcRead));
+}
+
+static int
+xmlSecGCryptKeyDataEcXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
+                                xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    xmlSecAssert2(id == xmlSecGCryptKeyDataEcId, -1);
+    return(xmlSecKeyDataEcXmlWrite(id, key, node, keyInfoCtx,
+        xmlSecBase64GetDefaultLineSize(), 1, /* add line breaks */
+        xmlSecGCryptKeyDataEcWrite));
+}
+
+
+typedef struct _xmlSecGCryptKeyDataEcCurveOidToName {
+    char curveName[20];
+    xmlChar curveOid[64];
+} xmlSecGCryptKeyDataEcCurveOidToName;
+
+/* The table contains both the curve names accepted by libgcrypt in the
+   S-expressions (secpNnnr1, primeNnnv1, secp256k1, brainpoolPNNNr1) and the
+   canonical names that libgcrypt itself stores in the S-expressions of the
+   keys it creates (e.g. "NIST P-256" for secp256r1/prime256v1), so that both
+   the keys constructed by this back-end and the libgcrypt-created keys can be
+   written to XML. */
+static xmlSecGCryptKeyDataEcCurveOidToName g_xmlSecGCryptKeyDataEcCurveOidToName[] = {
+    { "prime192v1",      "1.2.840.10045.3.1.1" },
+    { "prime256v1",      "1.2.840.10045.3.1.7" },
+    { "secp192r1",       "1.3.132.0.32" },
+    { "secp224r1",       "1.3.132.0.33" },
+    { "secp256r1",       "1.2.840.10045.3.1.7" },
+    { "secp384r1",       "1.3.132.0.34" },
+    { "secp521r1",       "1.3.132.0.35" },
+    { "secp256k1",       "1.3.132.0.10" },
+    { "brainpoolP160r1", "1.3.36.3.3.2.8.1.1.1" },
+    { "brainpoolP192r1", "1.3.36.3.3.2.8.1.1.3" },
+    { "brainpoolP224r1", "1.3.36.3.3.2.8.1.1.5" },
+    { "brainpoolP256r1", "1.3.36.3.3.2.8.1.1.7" },
+    { "brainpoolP320r1", "1.3.36.3.3.2.8.1.1.9" },
+    { "brainpoolP384r1", "1.3.36.3.3.2.8.1.1.11" },
+    { "brainpoolP512r1", "1.3.36.3.3.2.8.1.1.13" },
+    { "NIST P-192",      "1.2.840.10045.3.1.1" },
+    { "NIST P-224",      "1.3.132.0.33" },
+    { "NIST P-256",      "1.2.840.10045.3.1.7" },
+    { "NIST P-384",      "1.3.132.0.34" },
+    { "NIST P-521",      "1.3.132.0.35" }
+};
+
+static const char*
+xmlSecGCryptKeyDataEcCurveGetNameFromOid(const xmlChar * curveOid) {
+    xmlSecSize size = sizeof(g_xmlSecGCryptKeyDataEcCurveOidToName) / sizeof(g_xmlSecGCryptKeyDataEcCurveOidToName[0]);
+
+    xmlSecAssert2(curveOid != NULL, NULL);
+    for(xmlSecSize ii = 0; ii < size; ++ii) {
+        if(xmlStrcmp(curveOid, g_xmlSecGCryptKeyDataEcCurveOidToName[ii].curveOid) == 0) {
+            return(g_xmlSecGCryptKeyDataEcCurveOidToName[ii].curveName);
+        }
+    }
+    return(NULL);
+}
+
+static const xmlChar*
+xmlSecGCryptKeyDataEcCurveGetOidFromName(const char * curveName) {
+    xmlSecSize size = sizeof(g_xmlSecGCryptKeyDataEcCurveOidToName) / sizeof(g_xmlSecGCryptKeyDataEcCurveOidToName[0]);
+
+    xmlSecAssert2(curveName != NULL, NULL);
+    for(xmlSecSize ii = 0; ii < size; ++ii) {
+        if(strcmp(curveName, g_xmlSecGCryptKeyDataEcCurveOidToName[ii].curveName) == 0) {
+            return(g_xmlSecGCryptKeyDataEcCurveOidToName[ii].curveOid);
+        }
+    }
+    return(NULL);
+}
+
+static xmlSecKeyDataPtr
+xmlSecGCryptKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
+    xmlSecKeyDataPtr data = NULL;
+    xmlSecKeyDataPtr res = NULL;
+    gcry_mpi_t pubkey = NULL;
+    gcry_sexp_t s_pub_key = NULL;
+    gcry_error_t err;
+    const char* curveName;
+    int ret;
+
+    xmlSecAssert2(id == xmlSecGCryptKeyDataEcId, NULL);
+    xmlSecAssert2(ecValue != NULL, NULL);
+    xmlSecAssert2(ecValue->curve != NULL, NULL);
+
+    /* get curve name */
+    curveName = xmlSecGCryptKeyDataEcCurveGetNameFromOid(ecValue->curve);
+    if(curveName == NULL) {
+        xmlSecInternalError2("xmlSecGCryptKeyDataEcCurveGetNameFromOid", xmlSecKeyDataKlassGetName(id),
+            "curveOid=%s", xmlSecErrorsSafeString(ecValue->curve));
+        goto done;
+    }
+
+    /* check that the public key point is well-formed (odd size > 1 and the
+       leading uncompressed point magic byte 0x04); note that the point cannot
+       be validated to be on the curve, because libgcrypt does not expose the
+       curve parameters for that */
+    ret = xmlSecKeyDataEcPublicKeySplitComponents(ecValue);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecKeyDataEcPublicKeySplitComponents", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* pubkey */
+    err = gcry_mpi_scan(&pubkey, GCRYMPI_FMT_USG,
+        xmlSecBufferGetData(&(ecValue->pubkey)), xmlSecBufferGetSize(&(ecValue->pubkey)),
+        NULL);
+    if((err != GPG_ERR_NO_ERROR) || (pubkey == NULL)) {
+        xmlSecGCryptError("gcry_mpi_scan(pubkey)", err, xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* construct pub key */
+    err = gcry_sexp_build (&s_pub_key, NULL,
+        "(public-key"
+        " (ecdsa"
+        " (curve %s)"
+        " (q %m)"
+        " ))",
+        curveName, pubkey
+    );
+    if((err != GPG_ERR_NO_ERROR) || (s_pub_key == NULL)) {
+        xmlSecGCryptError("gcry_sexp_build(public)", err, xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* create key data */
+    data = xmlSecKeyDataCreate(id);
+    if(data == NULL ) {
+        xmlSecInternalError("xmlSecKeyDataCreate", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    ret = xmlSecGCryptKeyDataEcAdoptKeyPair(data, s_pub_key, NULL);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGCryptKeyDataEcAdoptKeyPair", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+    s_pub_key = NULL; /* pub_key is owned by data now */
+
+    /* success */
+    res = data;
+    data = NULL;
+
+done:
+    /* cleanup */
+    if(pubkey != NULL) {
+        gcry_mpi_release(pubkey);
+    }
+    if(s_pub_key != NULL) {
+        gcry_sexp_release(s_pub_key);
+    }
+    if(data != NULL) {
+        xmlSecKeyDataDestroy(data);
+    }
+    return(res);
+}
+
+/* use gcry_free() to deallocate returned string */
+static char*
+xmlSecGCryptGetStringFromSExp(const gcry_sexp_t sexp, const char * tok)
+{
+    gcry_sexp_t val = NULL;
+    char* res = NULL;
+
+    xmlSecAssert2(sexp != NULL, NULL);
+    xmlSecAssert2(tok != NULL, NULL);
+
+    val = gcry_sexp_find_token(sexp, tok, 0);
+    if(val == NULL) {
+        xmlSecGCryptError2("gcry_sexp_find_token", (gcry_error_t)GPG_ERR_NO_ERROR, NULL,
+            "tok=%s", xmlSecErrorsSafeString(tok));
+        goto done;
+    }
+
+    res = gcry_sexp_nth_string(val, 1);
+    if(res == NULL) {
+        xmlSecGCryptError2("gcry_sexp_nth_string", (gcry_error_t)GPG_ERR_NO_ERROR, NULL,
+            "tok=%s", xmlSecErrorsSafeString(tok));
+        goto done;
+    }
+
+done:
+    if(val != NULL) {
+        gcry_sexp_release(val);
+    }
+    return(res);
+}
+
+
+static int
+xmlSecGCryptKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKeyValueEcPtr ecValue) {
+    gcry_sexp_t s_pub_key;
+    gcry_sexp_t s_ecdsa = NULL;
+    char* curveName = NULL;
+    const xmlChar* curveOid;
+    int res = -1;
+    int ret;
+
+    xmlSecAssert2(id == xmlSecGCryptKeyDataEcId, -1);
+    xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGCryptKeyDataEcId), -1);
+    xmlSecAssert2(ecValue != NULL, -1);
+
+    /* find the private or public key */
+    s_pub_key = xmlSecGCryptKeyDataEcGetPublicKey(data);
+    if(s_pub_key == NULL) {
+        xmlSecInternalError("xmlSecGCryptKeyDataEcGetPublicKey()", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* the algorithm token is "ecdsa" for the S-expressions constructed by this
+       back-end and "ecc" for the keys created by libgcrypt itself */
+    s_ecdsa = gcry_sexp_find_token(s_pub_key, "ecdsa", 0);
+    if(s_ecdsa == NULL) {
+        s_ecdsa = gcry_sexp_find_token(s_pub_key, "ecc", 0);
+    }
+    if(s_ecdsa == NULL) {
+        xmlSecGCryptError("gcry_sexp_find_token(ecdsa/ecc)", (gcry_error_t)GPG_ERR_NO_ERROR,
+            xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* curve */
+    curveName = xmlSecGCryptGetStringFromSExp(s_ecdsa,  "curve");
+    if(curveName == NULL) {
+        xmlSecInternalError("xmlSecGCryptGetStringFromSExp(curve)", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+    curveOid = xmlSecGCryptKeyDataEcCurveGetOidFromName(curveName);
+    if(curveOid == NULL) {
+        xmlSecInternalError2("xmlSecGCryptKeyDataEcCurveGetOidFromName", xmlSecKeyDataKlassGetName(id),
+            "curveName=%s", xmlSecErrorsSafeString(curveName));
+        goto done;
+    }
+    ecValue->curve = xmlStrdup(curveOid);
+    if(ecValue->curve == NULL) {
+        xmlSecStrdupError(curveOid, xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* pubkey */
+    ret = xmlSecGCryptSetSExpTokValue(s_ecdsa, "q", &(ecValue->pubkey));
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecGCryptSetSExpTokValue(q)", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* success */
+    res = 0;
+
+done:
+    if(curveName != NULL) {
+        gcry_free(curveName);
+    }
+    if(s_ecdsa != NULL) {
+        gcry_sexp_release(s_ecdsa);
+    }
+
+    return(res);
+}
+
+#endif /* XMLSEC_NO_EC */

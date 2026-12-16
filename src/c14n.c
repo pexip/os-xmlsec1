@@ -1,29 +1,20 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:c14n
- * @Short_description: C14N transform implementation.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_core_transforms
+ * @brief C14N canonicalization transform implementation.
  */
 #include "globals.h"
-
-#include <stdlib.h>
-#include <stdio.h>
-#include <string.h>
 
 #include <libxml/tree.h>
 #include <libxml/c14n.h>
 
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/keys.h>
 #include <xmlsec/list.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/xmltree.h>
@@ -37,7 +28,7 @@
  *
  * xmlSecTransform + xmlSecStringList (inclusive namespaces list for ExclC14N).
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(C14N, xmlSecPtrList)
 #define xmlSecC14NSize XMLSEC_TRANSFORM_SIZE(C14N)
 
@@ -57,7 +48,7 @@ XMLSEC_TRANSFORM_DECLARE(C14N, xmlSecPtrList)
 
 #define xmlSecTransformExclC14NCheckId(transform) \
     (xmlSecTransformCheckId((transform), xmlSecTransformExclC14NId) || \
-     xmlSecTransformCheckId((transform), xmlSecTransformExclC14NWithCommentsId) )
+     xmlSecTransformCheckId((transform), xmlSecTransformExclC14NWithCommentsId))
 
 
 static int              xmlSecTransformC14NInitialize   (xmlSecTransformPtr transform);
@@ -77,6 +68,10 @@ static int              xmlSecTransformC14NExecute      (xmlSecTransformId id,
                                                          xmlSecNodeSetPtr nodes,
                                                          xmlSecPtrListPtr nsList,
                                                          xmlOutputBufferPtr buf);
+
+#define XMLSEC_IS_XML_SPACE(ch) \
+    (((ch) == ' ') || ((ch) == '\t') || ((ch) == '\n') || ((ch) == '\r'))
+
 static int
 xmlSecTransformC14NInitialize(xmlSecTransformPtr transform) {
     xmlSecPtrListPtr nsList;
@@ -138,14 +133,24 @@ xmlSecTransformC14NNodeRead(xmlSecTransformPtr transform, xmlNodePtr node, xmlSe
         if(list == NULL) {
             xmlSecInvalidNodeAttributeError(cur, xmlSecAttrPrefixList,
                                             xmlSecTransformGetName(transform),
-                                            "empty");
+                                            "missing");
             return(-1);
         }
 
-        /* the list of namespaces is space separated */
-        for(p = n = list; ((p != NULL) && ((*p) != '\0')); p = n) {
-            n = (xmlChar*)xmlStrchr(p, ' ');
-            if(n != NULL) {
+        /* the list of namespaces is XML whitespace separated */
+        for(p = list; ((p != NULL) && ((*p) != '\0')); p = n) {
+            while((*p != '\0') && XMLSEC_IS_XML_SPACE(*p)) {
+                ++p;
+            }
+            if(*p == '\0') {
+                break;
+            }
+
+            n = p;
+            while((*n != '\0') && !XMLSEC_IS_XML_SPACE(*n)) {
+                ++n;
+            }
+            if(*n != '\0') {
                 *(n++) = '\0';
             }
 
@@ -187,9 +192,16 @@ xmlSecTransformC14NNodeRead(xmlSecTransformPtr transform, xmlNodePtr node, xmlSe
     return(0);
 }
 
+/*
+ * Note: in case of failure, the transform status is set to
+ * #xmlSecTransformStatusFail and any partial output in the output buffer
+ * is discarded, so a subsequent push operation will fail explicitly
+ * instead of returning success without producing any output. The rest
+ * of the transform state is undefined until the #xmlSecTransformDestroy
+ * function is called.
+ */
 static int
-xmlSecTransformC14NPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr nodes,
-                            xmlSecTransformCtxPtr transformCtx) {
+xmlSecTransformC14NPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr nodes, xmlSecTransformCtxPtr transformCtx) {
     xmlOutputBufferPtr buf;
     int ret;
 
@@ -207,7 +219,7 @@ xmlSecTransformC14NPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr nodes,
     case xmlSecTransformStatusFinished:
         return(0);
     default:
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     xmlSecAssert2(transform->status == xmlSecTransformStatusWorking, -1);
@@ -216,31 +228,38 @@ xmlSecTransformC14NPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr nodes,
     if(transform->next != NULL) {
         buf = xmlSecTransformCreateOutputBuffer(transform->next, transformCtx);
         if(buf == NULL) {
-            xmlSecInternalError("xmlSecTransformCreateOutputBuffer",
-                                xmlSecTransformGetName(transform));
+            xmlSecInternalError("xmlSecTransformCreateOutputBuffer", xmlSecTransformGetName(transform));
+            transform->status = xmlSecTransformStatusFail;
             return(-1);
         }
     } else {
         buf = xmlSecBufferCreateOutputBuffer(&(transform->outBuf));
         if(buf == NULL) {
-            xmlSecInternalError("xmlSecBufferCreateOutputBuffer",
-                                xmlSecTransformGetName(transform));
+            xmlSecInternalError("xmlSecBufferCreateOutputBuffer", xmlSecTransformGetName(transform));
+            transform->status = xmlSecTransformStatusFail;
             return(-1);
         }
     }
 
-    ret = xmlSecTransformC14NExecute(transform->id, nodes,
-            xmlSecC14NGetCtx(transform), buf);
+    ret = xmlSecTransformC14NExecute(transform->id, nodes, xmlSecC14NGetCtx(transform), buf);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformC14NExecute",
-                            xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecTransformC14NExecute", xmlSecTransformGetName(transform));
+        /* the buffer must be closed to release it (the IO buffer is only
+         * freed by its close callback). The close pushes the partial data
+         * into the next transform, which is harmless here: the whole
+         * operation is aborted and the produced data is discarded */
         (void)xmlOutputBufferClose(buf);
+        /* discard any partial output produced before the failure so it
+         * cannot be picked up by a later operation and mark the transform as failed */
+        xmlSecBufferEmpty(&(transform->outBuf));
+        transform->status = xmlSecTransformStatusFail;
         return(-1);
     }
 
     ret = xmlOutputBufferClose(buf);
     if(ret < 0) {
         xmlSecXmlError("xmlOutputBufferClose", xmlSecTransformGetName(transform));
+        transform->status = xmlSecTransformStatusFail;
         return(-1);
     }
     transform->status = xmlSecTransformStatusFinished;
@@ -249,103 +268,31 @@ xmlSecTransformC14NPushXml(xmlSecTransformPtr transform, xmlSecNodeSetPtr nodes,
 
 static int
 xmlSecTransformC14NPopBin(xmlSecTransformPtr transform, xmlSecByte* data,
-                            xmlSecSize maxDataSize, xmlSecSize* dataSize,
-                            xmlSecTransformCtxPtr transformCtx) {
-    xmlSecBufferPtr out;
-    int ret;
-
-    xmlSecAssert2(xmlSecTransformC14NCheckId(transform), -1);
-    xmlSecAssert2(data != NULL, -1);
-    xmlSecAssert2(dataSize != NULL, -1);
-    xmlSecAssert2(transformCtx != NULL, -1);
-
-    out = &(transform->outBuf);
-    if(transform->status == xmlSecTransformStatusNone) {
-        xmlOutputBufferPtr buf;
-
-        xmlSecAssert2(transform->inNodes == NULL, -1);
-
-        /* todo: isn't it an error? */
-        if(transform->prev == NULL) {
-            (*dataSize) = 0;
-            transform->status = xmlSecTransformStatusFinished;
-            return(0);
-        }
-
-        /* get xml data from previous transform */
-        ret = xmlSecTransformPopXml(transform->prev, &(transform->inNodes), transformCtx);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformPopXml",
-                                xmlSecTransformGetName(transform));
-            return(-1);
-        }
-
-        /* dump everything to internal buffer */
-        buf = xmlSecBufferCreateOutputBuffer(out);
-        if(buf == NULL) {
-            xmlSecInternalError("xmlSecBufferCreateOutputBuffer",
-                                xmlSecTransformGetName(transform));
-            return(-1);
-        }
-
-        /* we are using a semi-hack here: we know that xmlSecPtrList keeps
-         * all pointers in the big array */
-        ret = xmlSecTransformC14NExecute(transform->id, transform->inNodes,
-                xmlSecC14NGetCtx(transform), buf);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecTransformC14NExecute",
-                                xmlSecTransformGetName(transform));
-            (void)xmlOutputBufferClose(buf);
-            return(-1);
-        }
-        ret = xmlOutputBufferClose(buf);
-        if(ret < 0) {
-            xmlSecXmlError("xmlOutputBufferClose", xmlSecTransformGetName(transform));
-            return(-1);
-        }
-        transform->status = xmlSecTransformStatusWorking;
-    }
-
-    if(transform->status == xmlSecTransformStatusWorking) {
-        xmlSecSize outSize;
-
-        /* return chunk after chunk */
-        outSize = xmlSecBufferGetSize(out);
-        if(outSize > maxDataSize) {
-            outSize = maxDataSize;
-        }
-        if(outSize > XMLSEC_TRANSFORM_BINARY_CHUNK) {
-            outSize = XMLSEC_TRANSFORM_BINARY_CHUNK;
-        }
-        if(outSize > 0) {
-            xmlSecAssert2(xmlSecBufferGetData(&(transform->outBuf)), -1);
-
-            memcpy(data, xmlSecBufferGetData(&(transform->outBuf)), outSize);
-            ret = xmlSecBufferRemoveHead(&(transform->outBuf), outSize);
-            if(ret < 0) {
-                xmlSecInternalError2("xmlSecBufferRemoveHead", xmlSecTransformGetName(transform),
-                    "size=" XMLSEC_SIZE_FMT, outSize);
-                return(-1);
-            }
-        } else if(xmlSecBufferGetSize(out) == 0) {
-            transform->status = xmlSecTransformStatusFinished;
-        }
-        (*dataSize) = outSize;
-    } else if(transform->status == xmlSecTransformStatusFinished) {
-        /* the only way we can get here is if there is no output */
-        xmlSecAssert2(xmlSecBufferGetSize(out) == 0, -1);
-        (*dataSize) = 0;
-    } else {
-        xmlSecInvalidTransfromStatusError(transform);
-        return(-1);
-    }
-
-    return(0);
+                             xmlSecSize maxDataSize, xmlSecSize* dataSize,
+                             xmlSecTransformCtxPtr transformCtx) {
+    /*
+     * Intentionally unimplemented. The xmlsec1 sign/verify and encrypt/decrypt flows drive
+     * the transform chain in push mode only: a C14N transform is always fed via PushXml and
+     * writes its canonicalized result straight into the following transform, so this
+     * pull-style PopBin entry point is never reached (the only pump call site pulls from the
+     * InputURI source). The popBin method pointer is kept set solely so that data-type
+     * negotiation (xmlSecTransformConnect) still reports a "Bin" output and connects this
+     * transform to a binary consumer; if it is ever invoked we fail loudly rather than
+     * produce output.
+     */
+    (void)transform;
+    (void)data;
+    (void)maxDataSize;
+    (void)dataSize;
+    (void)transformCtx;
+    xmlSecNotImplementedError("xmlSecTransformC14NPopBin");
+    return(-1);
 }
 
 static int
 xmlSecTransformC14NExecute(xmlSecTransformId id, xmlSecNodeSetPtr nodes, xmlSecPtrListPtr nsList,
-                           xmlOutputBufferPtr buf) {
+                            xmlOutputBufferPtr buf) {
+    const char* failedFunc;
     int ret;
 
     xmlSecAssert2(id != xmlSecTransformIdUnknown, -1);
@@ -355,13 +302,15 @@ xmlSecTransformC14NExecute(xmlSecTransformId id, xmlSecNodeSetPtr nodes, xmlSecP
     xmlSecAssert2(xmlSecPtrListCheckId(nsList, xmlSecStringListId), -1);
     xmlSecAssert2(buf != NULL, -1);
 
+    failedFunc = "xmlC14NExecute";
+
     /* execute c14n transform */
     if(id == xmlSecTransformInclC14NId) {
         ret = xmlC14NExecute(nodes->doc,
                         (xmlC14NIsVisibleCallback)xmlSecNodeSetContains,
                         nodes, XML_C14N_1_0, NULL, 0, buf);
     } else if(id == xmlSecTransformInclC14NWithCommentsId) {
-         ret = xmlC14NExecute(nodes->doc,
+        ret = xmlC14NExecute(nodes->doc,
                         (xmlC14NIsVisibleCallback)xmlSecNodeSetContains,
                         nodes, XML_C14N_1_0, NULL, 1, buf);
     } else if(id == xmlSecTransformInclC14N11Id) {
@@ -369,43 +318,60 @@ xmlSecTransformC14NExecute(xmlSecTransformId id, xmlSecNodeSetPtr nodes, xmlSecP
                         (xmlC14NIsVisibleCallback)xmlSecNodeSetContains,
                         nodes, XML_C14N_1_1, NULL, 0, buf);
     } else if(id == xmlSecTransformInclC14N11WithCommentsId) {
-         ret = xmlC14NExecute(nodes->doc,
+        ret = xmlC14NExecute(nodes->doc,
                         (xmlC14NIsVisibleCallback)xmlSecNodeSetContains,
                         nodes, XML_C14N_1_1, NULL, 1, buf);
     } else if(id == xmlSecTransformExclC14NId) {
-        /* we are using a semi-hack here: we know that xmlSecPtrList keeps
+        /* LibXML2 expects the list of inclusive namespace prefixes ended with a NULL,
+         * we will add a NULL to the list to ensure it is properly terminated */
+        ret = xmlSecPtrListAdd(nsList, NULL);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecPtrListAdd", NULL);
+            return(-1);
+        }
+
+        /* HACK: we are using a semi-hack here: we know that xmlSecPtrList keeps
          * all pointers in the big array */
         ret = xmlC14NExecute(nodes->doc,
                         (xmlC14NIsVisibleCallback)xmlSecNodeSetContains,
                         nodes, XML_C14N_EXCLUSIVE_1_0, (xmlChar**)(nsList->data), 0, buf);
     } else if(id == xmlSecTransformExclC14NWithCommentsId) {
-        /* we are using a semi-hack here: we know that xmlSecPtrList keeps
+        /* LibXML2 expects the list of inclusive namespace prefixes ended with a NULL,
+         * we will add a NULL to the list to ensure it is properly terminated */
+        ret = xmlSecPtrListAdd(nsList, NULL);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecPtrListAdd", NULL);
+            return(-1);
+        }
+
+        /* HACK: we are using a semi-hack here: we know that xmlSecPtrList keeps
          * all pointers in the big array */
         ret = xmlC14NExecute(nodes->doc,
                         (xmlC14NIsVisibleCallback)xmlSecNodeSetContains,
                         nodes, XML_C14N_EXCLUSIVE_1_0, (xmlChar**)(nsList->data), 1, buf);
     } else if(id == xmlSecTransformRemoveXmlTagsC14NId) {
+        failedFunc = "xmlSecNodeSetDumpTextNodes";
         ret = xmlSecNodeSetDumpTextNodes(nodes, buf);
     } else {
-        /* shoudn't be possible to come here, actually */
+        /* shouldn't be possible to come here, actually */
         xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_TRANSFORM,
                          xmlSecTransformKlassGetName(id), NULL);
         return(-1);
     }
 
     if(ret < 0) {
-        xmlSecXmlError("xmlC14NExecute", xmlSecTransformKlassGetName(id));
+        xmlSecXmlError(failedFunc, xmlSecTransformKlassGetName(id));
         return(-1);
     }
 
     return(0);
 }
 
-/***************************************************************************
+/******************************************************************************
  *
  * C14N
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecTransformInclC14NKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
@@ -422,7 +388,7 @@ static xmlSecTransformKlass xmlSecTransformInclC14NKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformC14NPopBin,                  /* xmlSecTransformPopBinMethod popBin; */
@@ -435,30 +401,27 @@ static xmlSecTransformKlass xmlSecTransformInclC14NKlass = {
 };
 
 /**
- * xmlSecTransformInclC14NGetKlass:
- *
- * Inclusive (regular) canonicalization that omits comments transform klass
+ * @brief Gets the inclusive C14N transform klass.
+ * @details Inclusive (regular) canonicalization that omits comments transform klass
  * (http://www.w3.org/TR/xmldsig-core/#sec-c14nAlg and
  * http://www.w3.org/TR/2001/REC-xml-c14n-20010315).
- *
- * Returns: c14n transform id.
+ * @return c14n transform id.
  */
 xmlSecTransformId
 xmlSecTransformInclC14NGetKlass(void) {
     return(&xmlSecTransformInclC14NKlass);
 }
 
-/***************************************************************************
+/******************************************************************************
  *
  * C14N With Comments
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecTransformInclC14NWithCommentsKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
     xmlSecC14NSize,                             /* xmlSecSize objSize */
 
-    /* same as xmlSecTransformId */
     xmlSecNameC14NWithComments,                 /* const xmlChar* name; */
     xmlSecHrefC14NWithComments,                 /* const xmlChar* href; */
     xmlSecTransformUsageC14NMethod | xmlSecTransformUsageDSigTransform,
@@ -466,11 +429,11 @@ static xmlSecTransformKlass xmlSecTransformInclC14NWithCommentsKlass = {
 
     xmlSecTransformC14NInitialize,              /* xmlSecTransformInitializeMethod initialize; */
     xmlSecTransformC14NFinalize,                /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                       /* xmlSecTransformNodeReadMethod read; */
+    NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformC14NPopBin,                  /* xmlSecTransformPopBinMethod popBin; */
@@ -483,24 +446,22 @@ static xmlSecTransformKlass xmlSecTransformInclC14NWithCommentsKlass = {
 };
 
 /**
- * xmlSecTransformInclC14NWithCommentsGetKlass:
- *
- * Inclusive (regular) canonicalization that includes comments transform klass
+ * @brief Gets the inclusive C14N with comments transform klass.
+ * @details Inclusive (regular) canonicalization that includes comments transform klass
  * (http://www.w3.org/TR/xmldsig-core/#sec-c14nAlg and
  * http://www.w3.org/TR/2001/REC-xml-c14n-20010315).
- *
- * Returns: c14n with comments transform id.
+ * @return c14n with comments transform id.
  */
 xmlSecTransformId
 xmlSecTransformInclC14NWithCommentsGetKlass(void) {
     return(&xmlSecTransformInclC14NWithCommentsKlass);
 }
 
-/***************************************************************************
+/******************************************************************************
  *
  * C14N v1.1
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecTransformInclC14N11Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
@@ -517,7 +478,7 @@ static xmlSecTransformKlass xmlSecTransformInclC14N11Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformC14NPopBin,                  /* xmlSecTransformPopBinMethod popBin; */
@@ -530,28 +491,25 @@ static xmlSecTransformKlass xmlSecTransformInclC14N11Klass = {
 };
 
 /**
- * xmlSecTransformInclC14N11GetKlass:
- *
- * C14N version 1.1 (http://www.w3.org/TR/xml-c14n11)
- *
- * Returns: c14n v1.1 transform id.
+ * @brief Gets the C14N v1.1 transform klass.
+ * @details C14N version 1.1 (http://www.w3.org/TR/xml-c14n11)
+ * @return c14n v1.1 transform id.
  */
 xmlSecTransformId
 xmlSecTransformInclC14N11GetKlass(void) {
     return(&xmlSecTransformInclC14N11Klass);
 }
 
-/***************************************************************************
+/******************************************************************************
  *
  * C14N v1.1 With Comments
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecTransformInclC14N11WithCommentsKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
     xmlSecC14NSize,                             /* xmlSecSize objSize */
 
-    /* same as xmlSecTransformId */
     xmlSecNameC14N11WithComments,               /* const xmlChar* name; */
     xmlSecHrefC14N11WithComments,               /* const xmlChar* href; */
     xmlSecTransformUsageC14NMethod | xmlSecTransformUsageDSigTransform,
@@ -559,11 +517,11 @@ static xmlSecTransformKlass xmlSecTransformInclC14N11WithCommentsKlass = {
 
     xmlSecTransformC14NInitialize,              /* xmlSecTransformInitializeMethod initialize; */
     xmlSecTransformC14NFinalize,                /* xmlSecTransformFinalizeMethod finalize; */
-    NULL,                                       /* xmlSecTransformNodeReadMethod read; */
+    NULL,                                       /* xmlSecTransformNodeReadMethod readNode; */
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformC14NPopBin,                  /* xmlSecTransformPopBinMethod popBin; */
@@ -576,11 +534,9 @@ static xmlSecTransformKlass xmlSecTransformInclC14N11WithCommentsKlass = {
 };
 
 /**
- * xmlSecTransformInclC14N11WithCommentsGetKlass:
- *
- * C14N version 1.1 (http://www.w3.org/TR/xml-c14n11) with comments
- *
- * Returns: c14n v1.1 with comments transform id.
+ * @brief Gets the C14N v1.1 with comments transform klass.
+ * @details C14N version 1.1 (http://www.w3.org/TR/xml-c14n11) with comments
+ * @return c14n v1.1 with comments transform id.
  */
 xmlSecTransformId
 xmlSecTransformInclC14N11WithCommentsGetKlass(void) {
@@ -588,11 +544,11 @@ xmlSecTransformInclC14N11WithCommentsGetKlass(void) {
 }
 
 
-/***************************************************************************
+/******************************************************************************
  *
  * Excl C14N
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecTransformExclC14NKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
@@ -609,7 +565,7 @@ static xmlSecTransformKlass xmlSecTransformExclC14NKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformC14NPopBin,                  /* xmlSecTransformPopBinMethod popBin; */
@@ -622,23 +578,21 @@ static xmlSecTransformKlass xmlSecTransformExclC14NKlass = {
 };
 
 /**
- * xmlSecTransformExclC14NGetKlass:
- *
- * Exclusive canoncicalization that omits comments transform klass
+ * @brief Gets the exclusive C14N transform klass.
+ * @details Exclusive canonicalization that omits comments transform klass
  * (http://www.w3.org/TR/xml-exc-c14n/).
- *
- * Returns: exclusive c14n transform id.
+ * @return exclusive c14n transform id.
  */
 xmlSecTransformId
 xmlSecTransformExclC14NGetKlass(void) {
     return(&xmlSecTransformExclC14NKlass);
 }
 
-/***************************************************************************
+/******************************************************************************
  *
  * Excl C14N With Comments
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecTransformExclC14NWithCommentsKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
@@ -655,7 +609,7 @@ static xmlSecTransformKlass xmlSecTransformExclC14NWithCommentsKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformC14NPopBin,                  /* xmlSecTransformPopBinMethod popBin; */
@@ -668,23 +622,21 @@ static xmlSecTransformKlass xmlSecTransformExclC14NWithCommentsKlass = {
 };
 
 /**
- * xmlSecTransformExclC14NWithCommentsGetKlass:
- *
- * Exclusive canoncicalization that includes comments transform klass
+ * @brief Gets the exclusive C14N with comments transform klass.
+ * @details Exclusive canonicalization that includes comments transform klass
  * (http://www.w3.org/TR/xml-exc-c14n/).
- *
- * Returns: exclusive c14n with comments transform id.
+ * @return exclusive c14n with comments transform id.
  */
 xmlSecTransformId
 xmlSecTransformExclC14NWithCommentsGetKlass(void) {
     return(&xmlSecTransformExclC14NWithCommentsKlass);
 }
 
-/***************************************************************************
+/******************************************************************************
  *
  * Remove XML tags C14N
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecTransformRemoveXmlTagsC14NKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
@@ -701,7 +653,7 @@ static xmlSecTransformKlass xmlSecTransformRemoveXmlTagsC14NKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformC14NPopBin,                  /* xmlSecTransformPopBinMethod popBin; */
@@ -714,9 +666,8 @@ static xmlSecTransformKlass xmlSecTransformRemoveXmlTagsC14NKlass = {
 };
 
 /**
- * xmlSecTransformRemoveXmlTagsC14NGetKlass:
- *
- * The "remove xml tags" transform klass (http://www.w3.org/TR/xmldsig-core/#sec-Base-64):
+ * @brief Gets the 'remove xml tags' transform klass.
+ * @details The "remove xml tags" transform klass (http://www.w3.org/TR/xmldsig-core/#sec-Base-64):
  * Base64 transform requires an octet stream for input. If an XPath node-set
  * (or sufficiently functional alternative) is given as input, then it is
  * converted to an octet stream by performing operations logically equivalent
@@ -727,11 +678,9 @@ static xmlSecTransformKlass xmlSecTransformRemoveXmlTagsC14NKlass = {
  * automatically strips away the start and end tags of the identified element
  * and any of its descendant elements as well as any descendant comments and
  * processing instructions. The output of this transform is an octet stream.
- *
- * Returns: "remove xml tags" transform id.
+ * @return "remove xml tags" transform id.
  */
 xmlSecTransformId
 xmlSecTransformRemoveXmlTagsC14NGetKlass(void) {
     return(&xmlSecTransformRemoveXmlTagsC14NKlass);
 }
-

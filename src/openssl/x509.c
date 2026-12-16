@@ -1,28 +1,20 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:x509
- * @Short_description: X509 certificates implementation for OpenSSL.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_openssl_x509
+ * @brief X509 certificates implementation for OpenSSL.
+ * @details X509 key data implementation.
  */
-
 #include "globals.h"
-
-#ifndef XMLSEC_NO_X509
 
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
-#include <errno.h>
 #include <time.h>
 
 #include <xmlsec/xmlsec.h>
@@ -31,8 +23,8 @@
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/keysmngr.h>
 #include <xmlsec/x509.h>
-#include <xmlsec/base64.h>
 #include <xmlsec/errors.h>
+#include <openssl/pem.h>
 #include <xmlsec/private.h>
 #include <xmlsec/xmltree.h>
 
@@ -47,50 +39,54 @@
 #include <openssl/x509v3.h>
 #include <openssl/asn1.h>
 
-#ifdef OPENSSL_IS_BORINGSSL
+#if defined(OPENSSL_IS_BORINGSSL) || defined(OPENSSL_IS_AWSLC)
 #include <openssl/mem.h>
-#endif /* OPENSSL_IS_BORINGSSL */
+#endif /* OPENSSL_IS_BORINGSSL || OPENSSL_IS_AWSLC */
 
 #include "../cast_helpers.h"
-#include "../keysdata_helpers.h"
+#include "../x509_helpers.h"
 
 #include "openssl_compat.h"
+#include "private.h"
 
-/*************************************************************************
+#ifndef XMLSEC_NO_X509
+
+
+/******************************************************************************
  *
  * X509 utility functions
  *
- ************************************************************************/
-static int              xmlSecOpenSSLKeyDataX509VerifyAndExtractKey(xmlSecKeyDataPtr data,
-                                                                xmlSecKeyPtr key,
-                                                                xmlSecKeyInfoCtxPtr keyInfoCtx);
+  *****************************************************************************/
+static int              xmlSecOpenSSLVerifyAndAdoptX509KeyData  (xmlSecKeyPtr key,
+                                                                 xmlSecKeyDataPtr data,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
 static X509*            xmlSecOpenSSLX509CertDerRead            (const xmlSecByte* buf,
                                                                  xmlSecSize size);
-static X509_CRL*        xmlSecOpenSSLX509CrlDerRead             (xmlSecByte* buf,
+static X509_CRL*        xmlSecOpenSSLX509CrlDerRead             (const xmlSecByte* buf,
                                                                  xmlSecSize size);
 static void             xmlSecOpenSSLX509CertDebugDump          (X509* cert,
                                                                  FILE* output);
 static void             xmlSecOpenSSLX509CertDebugXmlDump       (X509* cert,
                                                                  FILE* output);
 
-/*************************************************************************
+/******************************************************************************
  *
  * Internal OpenSSL X509 data CTX
  *
- ************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecOpenSSLX509DataCtx                xmlSecOpenSSLX509DataCtx,
                                                         *xmlSecOpenSSLX509DataCtxPtr;
 struct _xmlSecOpenSSLX509DataCtx {
-    X509*               keyCert;
+    X509*               keyCert;    /* OWNED BY certsList */
     STACK_OF(X509)*     certsList;
     STACK_OF(X509_CRL)* crlsList;
 };
 
-/**************************************************************************
+/******************************************************************************
  *
- * <dsig:X509Data> processing (http://www.w3.org/TR/xmldsig-core/#sec-X509Data)
+ * &lt;dsig:X509Data/&gt; processing (http://www.w3.org/TR/xmldsig-core/#sec-X509Data)
  *
- *************************************************************************/
+  *****************************************************************************/
 XMLSEC_KEY_DATA_DECLARE(OpenSSLX509Data, xmlSecOpenSSLX509DataCtx)
 #define xmlSecOpenSSLX509DataSize XMLSEC_KEY_DATA_SIZE(OpenSSLX509Data)
 
@@ -106,8 +102,6 @@ static int              xmlSecOpenSSLKeyDataX509XmlWrite        (xmlSecKeyDataId
                                                                  xmlSecKeyPtr key,
                                                                  xmlNodePtr node,
                                                                  xmlSecKeyInfoCtxPtr keyInfoCtx);
-static xmlSecKeyDataType xmlSecOpenSSLKeyDataX509GetType        (xmlSecKeyDataPtr data);
-static const xmlChar*   xmlSecOpenSSLKeyDataX509GetIdentifier   (xmlSecKeyDataPtr data);
 
 static void             xmlSecOpenSSLKeyDataX509DebugDump       (xmlSecKeyDataPtr data,
                                                                  FILE* output);
@@ -123,11 +117,12 @@ typedef struct _xmlSecOpenSSLKeyDataX509Context {
 } xmlSecOpenSSLKeyDataX509Context;
 
 static int              xmlSecOpenSSLKeyDataX509Read            (xmlSecKeyDataPtr data,
-                                                                 xmlSecKeyValueX509Ptr x509Value,
+                                                                 xmlSecKeyX509DataValuePtr x509Value,
                                                                  xmlSecKeysMngrPtr keysMngr,
                                                                  unsigned int flags);
+
 static int              xmlSecOpenSSLKeyDataX509Write           (xmlSecKeyDataPtr data,
-                                                                  xmlSecKeyValueX509Ptr x509Value,
+                                                                  xmlSecKeyX509DataValuePtr x509Value,
                                                                   int content,
                                                                   void* context);
 
@@ -137,22 +132,22 @@ static xmlSecKeyDataKlass xmlSecOpenSSLKeyDataX509Klass = {
 
     /* data */
     xmlSecNameX509Data,
-    xmlSecKeyDataUsageKeyInfoNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
+    xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyInfoNode | xmlSecKeyDataUsageRetrievalMethodNodeXml,
                                                 /* xmlSecKeyDataUsage usage; */
     xmlSecHrefX509Data,                         /* const xmlChar* href; */
     xmlSecNodeX509Data,                         /* const xmlChar* dataNodeName; */
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecOpenSSLKeyDataX509Initialize,         /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecOpenSSLKeyDataX509Initialize,         /* xmlSecKeyDataInitMethod initialize; */
     xmlSecOpenSSLKeyDataX509Duplicate,          /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecOpenSSLKeyDataX509Finalize,           /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
 
     /* get info */
-    xmlSecOpenSSLKeyDataX509GetType,            /* xmlSecKeyDataGetTypeMethod getType; */
+    NULL,                                       /* xmlSecKeyDataGetTypeMethod getType; */
     NULL,                                       /* xmlSecKeyDataGetSizeMethod getSize; */
-    xmlSecOpenSSLKeyDataX509GetIdentifier,      /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     xmlSecOpenSSLKeyDataX509XmlRead,            /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -170,11 +165,9 @@ static xmlSecKeyDataKlass xmlSecOpenSSLKeyDataX509Klass = {
 };
 
 /**
- * xmlSecOpenSSLKeyDataX509GetKlass:
- *
- * The OpenSSL X509 key data klass (http://www.w3.org/TR/xmldsig-core/#sec-X509Data).
- *
- * Returns: the X509 data klass.
+ * @brief The OpenSSL X509 key data klass.
+ * @details The OpenSSL X509 key data klass (http://www.w3.org/TR/xmldsig-core/#sec-X509Data).
+ * @return the X509 data klass.
  */
 xmlSecKeyDataId
 xmlSecOpenSSLKeyDataX509GetKlass(void) {
@@ -182,13 +175,10 @@ xmlSecOpenSSLKeyDataX509GetKlass(void) {
 }
 
 /**
- * xmlSecOpenSSLKeyDataX509GetKeyCert:
- * @data:               the pointer to X509 key data.
- *
- * Gets the certificate from which the key was extracted.
- *
- * Returns: the key's certificate or NULL if key data was not used for key
- * extraction or an error occurs.
+ * @brief Gets the certificate from which the key was extracted.
+ * @param data the pointer to X509 key data.
+ * @return a borrowed pointer to the key's certificate, or NULL if key data was not used for key
+ * extraction or an error occurs; the caller must NOT free it.
  */
 X509*
 xmlSecOpenSSLKeyDataX509GetKeyCert(xmlSecKeyDataPtr data) {
@@ -202,40 +192,84 @@ xmlSecOpenSSLKeyDataX509GetKeyCert(xmlSecKeyDataPtr data) {
     return(ctx->keyCert);
 }
 
+
+static int
+xmlSecOpenSSLKeyDataX509AddCertInternal(xmlSecOpenSSLX509DataCtxPtr ctx, X509* cert, int keyCert) {
+    xmlSecOpenSSLSizeT ret;
+
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(cert != NULL, -1);
+
+    if(ctx->certsList == NULL) {
+        ctx->certsList = sk_X509_new_null();
+        if(ctx->certsList == NULL) {
+            xmlSecOpenSSLError("sk_X509_new_null", NULL);
+            return(-1);
+        }
+    }
+
+    /* we don't want duplicates: if this exact cert object is already in the list,
+       remove it so it can be re-inserted below (do not free it - we re-add the
+       same object) */
+    (void)sk_X509_delete_ptr(ctx->certsList, cert);
+
+    /* ensure that key cert is the first one */
+    if(keyCert != 0) {
+        ret = sk_X509_insert(ctx->certsList, cert, 0);
+        if(ret <= 0) {
+            xmlSecOpenSSLError("sk_X509_insert(0)", NULL);
+            return(-1);
+        }
+    } else {
+        ret = sk_X509_push(ctx->certsList, cert);
+        if(ret <= 0) {
+            xmlSecOpenSSLError("sk_X509_push", NULL);
+            return(-1);
+        }
+    }
+
+    /* done */
+    return(0);
+}
+
 /**
- * xmlSecOpenSSLKeyDataX509AdoptKeyCert:
- * @data:               the pointer to X509 key data.
- * @cert:               the pointer to OpenSSL X509 certificate.
- *
- * Sets the key's certificate in @data.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Adds certificate to the X509 key data and sets it as the key's certificate.
+ * @details On success, ownership of @p cert transfers to xmlsec; on failure the caller retains ownership.
+ * This function DOES NOT check if the key matches the key cert
+ * (use #xmlSecOpenSSLAppKeyCertLoadBIO that performs this check).
+ * @param data the pointer to X509 key data.
+ * @param cert the pointer to OpenSSL X509 certificate.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecOpenSSLKeyDataX509AdoptKeyCert(xmlSecKeyDataPtr data, X509* cert) {
     xmlSecOpenSSLX509DataCtxPtr ctx;
+    int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), -1);
     xmlSecAssert2(cert != NULL, -1);
 
     ctx = xmlSecOpenSSLX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->keyCert == NULL, -1);
 
-    if(ctx->keyCert != NULL) {
-        X509_free(ctx->keyCert);
+    ret = xmlSecOpenSSLKeyDataX509AddCertInternal(ctx, cert, 1); /* key cert */
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecOpenSSLKeyDataX509AddCertInternal", xmlSecKeyDataGetName(data));
+        return(-1);
     }
+
+    /* cert is now owned by data, we can't fail or there will be a double free */
     ctx->keyCert = cert;
     return(0);
 }
 
 /**
- * xmlSecOpenSSLKeyDataX509AdoptCert:
- * @data:               the pointer to X509 key data.
- * @cert:               the pointer to OpenSSL X509 certificate.
- *
- * Adds certificate to the X509 key data.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Adds certificate to the X509 key data.
+ * @details On success, ownership of @p cert transfers to xmlsec; on failure the caller retains ownership.
+ * @param data the pointer to X509 key data.
+ * @param cert the pointer to OpenSSL X509 certificate.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecOpenSSLKeyDataX509AdoptCert(xmlSecKeyDataPtr data, X509* cert) {
@@ -248,39 +282,37 @@ xmlSecOpenSSLKeyDataX509AdoptCert(xmlSecKeyDataPtr data, X509* cert) {
     ctx = xmlSecOpenSSLX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
 
-    if(ctx->certsList == NULL) {
-        ctx->certsList = sk_X509_new_null();
-        if(ctx->certsList == NULL) {
-            xmlSecOpenSSLError("sk_X509_new_null",
-                               xmlSecKeyDataGetName(data));
-            return(-1);
-        }
+    /* pkcs12 files sometimes have key cert twice: as the key cert and as the cert in the chain,
+     * if this ever change -- fix xmlSecOpenSSLCreateKey that relies on this check */
+    if((ctx->keyCert != NULL) && ((ctx->keyCert == cert) || (X509_cmp(ctx->keyCert, cert) == 0))) {
+        /* ownership contract: cert must be a caller-owned object. When it is
+         * pointer-identical to ctx->keyCert, the caller must have X509_up_ref()'d
+         * it (as the app.c/pkcs12 paths do) so this X509_free() only drops the
+         * extra reference and the key cert itself stays alive. */
+        X509_free(cert); /* caller expects data to own the cert on success. */
+        return(0);
     }
-
-    ret = sk_X509_push(ctx->certsList, cert);
-    if(ret < 1) {
-        xmlSecOpenSSLError("sk_X509_push",
-                           xmlSecKeyDataGetName(data));
+    ret = xmlSecOpenSSLKeyDataX509AddCertInternal(ctx, cert, 0); /* not a key cert */
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecOpenSSLKeyDataX509AddCertInternal", xmlSecKeyDataGetName(data));
         return(-1);
     }
 
+    /* success: cert is now owned by data */
     return(0);
 }
 
 /**
- * xmlSecOpenSSLKeyDataX509GetCert:
- * @data:               the pointer to X509 key data.
- * @pos:                the desired certificate position.
- *
- * Gets a certificate from X509 key data.
- *
- * Returns: the pointer to certificate or NULL if @pos is larger than the
- * number of certificates in @data or an error occurs.
+ * @brief Gets a certificate from X509 key data.
+ * @param data the pointer to X509 key data.
+ * @param pos the desired certificate position.
+ * @return a borrowed pointer to the certificate, or NULL if @p pos is larger than the
+ * number of certificates in @p data or an error occurs; the caller must NOT free it.
  */
 X509*
 xmlSecOpenSSLKeyDataX509GetCert(xmlSecKeyDataPtr data, xmlSecSize pos) {
     xmlSecOpenSSLX509DataCtxPtr ctx;
-    int iPos;
+    xmlSecOpenSSLSizeT iPos;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), NULL);
 
@@ -288,23 +320,22 @@ xmlSecOpenSSLKeyDataX509GetCert(xmlSecKeyDataPtr data, xmlSecSize pos) {
     xmlSecAssert2(ctx != NULL, NULL);
     xmlSecAssert2(ctx->certsList != NULL, NULL);
 
-    XMLSEC_SAFE_CAST_SIZE_TO_INT(pos, iPos, return(NULL), NULL);
+    /* to ensure that key cert is always first we put it at the first position
+     * in xmlSecOpenSSLKeyDataX509AddCertInternal */
+    XMLSEC_OPENSSL_SAFE_CAST_SIZE_TO_SIZE_T(pos, iPos, return(NULL), NULL);
     xmlSecAssert2(iPos < sk_X509_num(ctx->certsList), NULL);
     return(sk_X509_value(ctx->certsList, iPos));
 }
 
 /**
- * xmlSecOpenSSLKeyDataX509GetCertsSize:
- * @data:               the pointer to X509 key data.
- *
- * Gets the number of certificates in @data.
- *
- * Returns: te number of certificates in @data.
+ * @brief Gets the number of certificates in @p data.
+ * @param data the pointer to X509 key data.
+ * @return the number of certificates in @p data.
  */
 xmlSecSize
 xmlSecOpenSSLKeyDataX509GetCertsSize(xmlSecKeyDataPtr data) {
     xmlSecOpenSSLX509DataCtxPtr ctx;
-    int ret;
+    xmlSecOpenSSLSizeT ret;
     xmlSecSize res;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), 0);
@@ -317,28 +348,21 @@ xmlSecOpenSSLKeyDataX509GetCertsSize(xmlSecKeyDataPtr data) {
     }
 
     ret = sk_X509_num(ctx->certsList);
-    if(ret < 0) {
-        xmlSecOpenSSLError("sk_X509_num", NULL);
-        return(0);
-    }
-    XMLSEC_SAFE_CAST_INT_TO_SIZE(ret, res, return(0), NULL);
-
+    XMLSEC_OPENSSL_SAFE_CAST_SIZE_T_TO_SIZE(ret, res, return(0), NULL);
     return(res);
 }
 
 /**
- * xmlSecOpenSSLKeyDataX509AdoptCrl:
- * @data:               the pointer to X509 key data.
- * @crl:                the pointer to OpenSSL X509 CRL.
- *
- * Adds CRL to the X509 key data.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Adds CRL to the X509 key data.
+ * @details On success, ownership of @p crl transfers to xmlsec; on failure the caller retains ownership.
+ * @param data the pointer to X509 key data.
+ * @param crl the pointer to OpenSSL X509 CRL.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecOpenSSLKeyDataX509AdoptCrl(xmlSecKeyDataPtr data, X509_CRL* crl) {
     xmlSecOpenSSLX509DataCtxPtr ctx;
-    int ret;
+    xmlSecOpenSSLSizeT ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), -1);
     xmlSecAssert2(crl != NULL, -1);
@@ -349,16 +373,14 @@ xmlSecOpenSSLKeyDataX509AdoptCrl(xmlSecKeyDataPtr data, X509_CRL* crl) {
     if(ctx->crlsList == NULL) {
         ctx->crlsList = sk_X509_CRL_new_null();
         if(ctx->crlsList == NULL) {
-            xmlSecOpenSSLError("sk_X509_CRL_new_null",
-                               xmlSecKeyDataGetName(data));
+            xmlSecOpenSSLError("sk_X509_CRL_new_null", xmlSecKeyDataGetName(data));
             return(-1);
         }
     }
 
     ret = sk_X509_CRL_push(ctx->crlsList, crl);
-    if(ret < 1) {
-        xmlSecOpenSSLError("sk_X509_CRL_push",
-                           xmlSecKeyDataGetName(data));
+    if(ret <= 0) {
+        xmlSecOpenSSLError("sk_X509_CRL_push", xmlSecKeyDataGetName(data));
         return(-1);
     }
 
@@ -366,19 +388,16 @@ xmlSecOpenSSLKeyDataX509AdoptCrl(xmlSecKeyDataPtr data, X509_CRL* crl) {
 }
 
 /**
- * xmlSecOpenSSLKeyDataX509GetCrl:
- * @data:               the pointer to X509 key data.
- * @pos:                the desired CRL position.
- *
- * Gets a CRL from X509 key data.
- *
- * Returns: the pointer to CRL or NULL if @pos is larger than the
- * number of CRLs in @data or an error occurs.
+ * @brief Gets a CRL from X509 key data.
+ * @param data the pointer to X509 key data.
+ * @param pos the desired CRL position.
+ * @return a borrowed pointer to the CRL, or NULL if @p pos is larger than the
+ * number of CRLs in @p data or an error occurs; the caller must NOT free it.
  */
 X509_CRL*
 xmlSecOpenSSLKeyDataX509GetCrl(xmlSecKeyDataPtr data, xmlSecSize pos) {
     xmlSecOpenSSLX509DataCtxPtr ctx;
-    int iPos;
+    xmlSecOpenSSLSizeT iPos;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), NULL);
 
@@ -387,23 +406,20 @@ xmlSecOpenSSLKeyDataX509GetCrl(xmlSecKeyDataPtr data, xmlSecSize pos) {
 
     xmlSecAssert2(ctx->crlsList != NULL, NULL);
 
-    XMLSEC_SAFE_CAST_SIZE_TO_INT(pos, iPos, return(NULL), NULL);
+    XMLSEC_OPENSSL_SAFE_CAST_SIZE_TO_SIZE_T(pos, iPos, return(NULL), NULL);
     xmlSecAssert2(iPos < sk_X509_CRL_num(ctx->crlsList), NULL);
     return(sk_X509_CRL_value(ctx->crlsList, iPos));
 }
 
 /**
- * xmlSecOpenSSLKeyDataX509GetCrlsSize:
- * @data:               the pointer to X509 key data.
- *
- * Gets the number of CRLs in @data.
- *
- * Returns: te number of CRLs in @data.
+ * @brief Gets the number of CRLs in @p data.
+ * @param data the pointer to X509 key data.
+ * @return the number of CRLs in @p data.
  */
 xmlSecSize
 xmlSecOpenSSLKeyDataX509GetCrlsSize(xmlSecKeyDataPtr data) {
     xmlSecOpenSSLX509DataCtxPtr ctx;
-    int ret;
+    xmlSecOpenSSLSizeT ret;
     xmlSecSize res;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), 0);
@@ -416,13 +432,33 @@ xmlSecOpenSSLKeyDataX509GetCrlsSize(xmlSecKeyDataPtr data) {
     }
 
     ret = sk_X509_CRL_num(ctx->crlsList);
-    if(ret < 0) {
-        xmlSecOpenSSLError("sk_X509_CRL_num", NULL);
-        return(0);
-    }
-    XMLSEC_SAFE_CAST_INT_TO_SIZE(ret, res, return(0), NULL);
-
+    XMLSEC_OPENSSL_SAFE_CAST_SIZE_T_TO_SIZE(ret, res, return(0), NULL);
     return(res);
+}
+
+
+STACK_OF(X509)*
+xmlSecOpenSSLKeyDataX509GetCerts(xmlSecKeyDataPtr data) {
+    xmlSecOpenSSLX509DataCtxPtr ctx;
+
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), NULL);
+
+    ctx = xmlSecOpenSSLX509DataGetCtx(data);
+    xmlSecAssert2(ctx != NULL, NULL);
+
+    return(ctx->certsList);
+}
+
+STACK_OF(X509_CRL)*
+xmlSecOpenSSLKeyDataX509GetCrls (xmlSecKeyDataPtr data) {
+    xmlSecOpenSSLX509DataCtxPtr ctx;
+
+    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), NULL);
+
+    ctx = xmlSecOpenSSLX509DataGetCtx(data);
+    xmlSecAssert2(ctx != NULL, NULL);
+
+    return(ctx->crlsList);
 }
 
 static int
@@ -435,92 +471,6 @@ xmlSecOpenSSLKeyDataX509Initialize(xmlSecKeyDataPtr data) {
     xmlSecAssert2(ctx != NULL, -1);
 
     memset(ctx, 0, sizeof(xmlSecOpenSSLX509DataCtx));
-    return(0);
-}
-
-static int
-xmlSecOpenSSLKeyDataX509Duplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
-    X509* certSrc;
-    X509* certDst;
-    X509_CRL* crlSrc;
-    X509_CRL* crlDst;
-    xmlSecSize size, pos;
-    int ret;
-
-    xmlSecAssert2(xmlSecKeyDataCheckId(dst, xmlSecOpenSSLKeyDataX509Id), -1);
-    xmlSecAssert2(xmlSecKeyDataCheckId(src, xmlSecOpenSSLKeyDataX509Id), -1);
-
-    /* copy certsList */
-    size = xmlSecOpenSSLKeyDataX509GetCertsSize(src);
-    for(pos = 0; pos < size; ++pos) {
-        certSrc = xmlSecOpenSSLKeyDataX509GetCert(src, pos);
-        if(certSrc == NULL) {
-            xmlSecInternalError2("xmlSecOpenSSLKeyDataX509GetCert",
-                                 xmlSecErrorsSafeString(xmlSecKeyDataGetName(src)),
-                                 "pos=" XMLSEC_SIZE_FMT, pos);
-            return(-1);
-        }
-
-        certDst = X509_dup(certSrc);
-        if(certDst == NULL) {
-            xmlSecOpenSSLError("X509_dup",
-                               xmlSecKeyDataGetName(dst));
-            return(-1);
-        }
-
-        ret = xmlSecOpenSSLKeyDataX509AdoptCert(dst, certDst);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecOpenSSLKeyDataX509AdoptCert",
-                                xmlSecKeyDataGetName(dst));
-            X509_free(certDst);
-            return(-1);
-        }
-    }
-
-    /* copy crls */
-    size = xmlSecOpenSSLKeyDataX509GetCrlsSize(src);
-    for(pos = 0; pos < size; ++pos) {
-        crlSrc = xmlSecOpenSSLKeyDataX509GetCrl(src, pos);
-        if(crlSrc == NULL) {
-            xmlSecInternalError2("xmlSecOpenSSLKeyDataX509GetCrl",
-                                 xmlSecKeyDataGetName(src),
-                                 "pos=" XMLSEC_SIZE_FMT, pos);
-            return(-1);
-        }
-
-        crlDst = X509_CRL_dup(crlSrc);
-        if(crlDst == NULL) {
-            xmlSecOpenSSLError("X509_CRL_dup",
-                               xmlSecKeyDataGetName(dst));
-            return(-1);
-        }
-
-        ret = xmlSecOpenSSLKeyDataX509AdoptCrl(dst, crlDst);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecOpenSSLKeyDataX509AdoptCrl",
-                                xmlSecKeyDataGetName(dst));
-            X509_CRL_free(crlDst);
-            return(-1);
-        }
-    }
-
-    /* copy key cert if exist */
-    certSrc = xmlSecOpenSSLKeyDataX509GetKeyCert(src);
-    if(certSrc != NULL) {
-        certDst = X509_dup(certSrc);
-        if(certDst == NULL) {
-            xmlSecOpenSSLError("X509_dup",
-                               xmlSecKeyDataGetName(dst));
-            return(-1);
-        }
-        ret = xmlSecOpenSSLKeyDataX509AdoptKeyCert(dst, certDst);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecOpenSSLKeyDataX509AdoptKeyCert",
-                                xmlSecKeyDataGetName(dst));
-            X509_free(certDst);
-            return(-1);
-        }
-    }
     return(0);
 }
 
@@ -539,42 +489,178 @@ xmlSecOpenSSLKeyDataX509Finalize(xmlSecKeyDataPtr data) {
     if(ctx->crlsList != NULL) {
         sk_X509_CRL_pop_free(ctx->crlsList, X509_CRL_free);
     }
-    if(ctx->keyCert != NULL) {
-        X509_free(ctx->keyCert);
-    }
-    memset(ctx, 0, sizeof(xmlSecOpenSSLX509DataCtx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLX509DataCtx));
 }
 
 static int
-xmlSecOpenSSLKeyDataX509XmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
-                                xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx) {
+xmlSecOpenSSLKeyDataX509Duplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
+    xmlSecOpenSSLX509DataCtxPtr ctxSrc, ctxDst;
+
+    xmlSecAssert2(xmlSecKeyDataCheckId(dst, xmlSecOpenSSLKeyDataX509Id), -1);
+    xmlSecAssert2(xmlSecKeyDataCheckId(src, xmlSecOpenSSLKeyDataX509Id), -1);
+
+    ctxSrc = xmlSecOpenSSLX509DataGetCtx(src);
+    xmlSecAssert2(ctxSrc != NULL, -1);
+
+    /* dst should not have any data */
+    ctxDst = xmlSecOpenSSLX509DataGetCtx(dst);
+    xmlSecAssert2(ctxDst != NULL, -1);
+    xmlSecAssert2(ctxDst->keyCert == NULL, -1);
+    xmlSecAssert2(ctxDst->certsList == NULL, -1);
+    xmlSecAssert2(ctxDst->crlsList == NULL, -1);
+
+    /* certs */
+    if(ctxSrc->certsList != NULL) {
+#ifndef XMLSEC_OPENSSL_NO_DEEP_COPY
+#ifndef XMLSEC_OPENSSL_API_300
+        ctxDst->certsList = sk_X509_deep_copy(ctxSrc->certsList, (sk_X509_copyfunc)X509_dup, X509_free);
+#else  /* XMLSEC_OPENSSL_API_300 */
+        ctxDst->certsList = sk_X509_deep_copy(ctxSrc->certsList, X509_dup, X509_free);
+#endif /* XMLSEC_OPENSSL_API_300 */
+        if(ctxDst->certsList == NULL) {
+            xmlSecOpenSSLError("sk_X509_deep_copy", xmlSecKeyDataGetName(dst));
+            return(-1);
+        }
+#else /* XMLSEC_OPENSSL_NO_DEEP_COPY */
+        xmlSecOpenSSLSizeT size, ii;
+        X509* certSrc;
+        X509* certDst;
+        xmlSecOpenSSLSizeT ret;
+
+        ctxDst->certsList = sk_X509_new_null();
+        if(ctxDst->certsList == NULL) {
+            xmlSecOpenSSLError("sk_X509_new_null", xmlSecKeyDataGetName(dst));
+            return(-1);
+        }
+        size = sk_X509_num(ctxSrc->certsList);
+        for(ii = 0; ii < size; ++ii) {
+            certSrc = sk_X509_value(ctxSrc->certsList, ii);
+            if(certSrc == NULL) {
+                continue;
+            }
+            certDst = X509_dup(certSrc);
+            if(certDst == NULL) {
+                xmlSecOpenSSLError("X509_dup", xmlSecKeyDataGetName(dst));
+                return(-1);
+            }
+            ret = sk_X509_push(ctxDst->certsList, certDst);
+            if(ret <= 0) {
+                xmlSecOpenSSLError("sk_X509_push", NULL);
+                X509_free(certDst);
+                return(-1);
+            }
+        }
+#endif /* XMLSEC_OPENSSL_NO_DEEP_COPY */
+    }
+
+    /* crls */
+    if(ctxSrc->crlsList != NULL) {
+#ifndef XMLSEC_OPENSSL_NO_DEEP_COPY
+#ifndef XMLSEC_OPENSSL_API_300
+        ctxDst->crlsList = sk_X509_CRL_deep_copy(ctxSrc->crlsList, (sk_X509_CRL_copyfunc)X509_CRL_dup, X509_CRL_free);
+#else  /* XMLSEC_OPENSSL_API_300 */
+        ctxDst->crlsList = sk_X509_CRL_deep_copy(ctxSrc->crlsList, X509_CRL_dup, X509_CRL_free);
+#endif /* XMLSEC_OPENSSL_API_300 */
+        if(ctxDst->crlsList == NULL) {
+            xmlSecOpenSSLError("sk_X509_CRL_deep_copy", xmlSecKeyDataGetName(dst));
+            return(-1);
+        }
+#else /* XMLSEC_OPENSSL_NO_DEEP_COPY */
+        xmlSecOpenSSLSizeT size, ii;
+        X509_CRL* crlSrc;
+        X509_CRL* crlDst;
+        xmlSecOpenSSLSizeT ret;
+
+        ctxDst->crlsList = sk_X509_CRL_new_null();
+        if(ctxDst->crlsList == NULL) {
+            xmlSecOpenSSLError("sk_X509_CRL_new_null", xmlSecKeyDataGetName(dst));
+            return(-1);
+        }
+        size = sk_X509_CRL_num(ctxSrc->crlsList);
+        for(ii = 0; ii < size; ++ii) {
+            crlSrc = sk_X509_CRL_value(ctxSrc->crlsList, ii);
+            if(crlSrc == NULL) {
+                continue;
+            }
+            crlDst = X509_CRL_dup(crlSrc);
+            if(crlDst == NULL) {
+                xmlSecOpenSSLError("X509_CRL_dup", xmlSecKeyDataGetName(dst));
+                return(-1);
+            }
+            ret = sk_X509_CRL_push(ctxDst->crlsList, crlDst);
+            if(ret <= 0) {
+                xmlSecOpenSSLError("sk_X509_CRL_push", NULL);
+                X509_CRL_free(crlDst);
+                return(-1);
+            }
+        }
+#endif /* XMLSEC_OPENSSL_NO_DEEP_COPY */
+    }
+
+    /* keyCert: should be in the same position in certsList after copy */
+    if(ctxSrc->keyCert != NULL) {
+        xmlSecOpenSSLSizeT ii, len;
+
+        len = sk_X509_num(ctxSrc->certsList);
+        xmlSecAssert2(len == sk_X509_num(ctxDst->certsList), -1);
+        for(ii = 0; ii < len; ++ii) {
+            X509* cert = sk_X509_value(ctxSrc->certsList, ii);
+            if(cert == ctxSrc->keyCert) {
+                ctxDst->keyCert = sk_X509_value(ctxDst->certsList, ii);
+                break;
+            }
+        }
+        /* just to double check */
+        xmlSecAssert2(ctxDst->keyCert != NULL, -1);
+        xmlSecAssert2(X509_cmp(ctxSrc->keyCert, ctxDst->keyCert) == 0, -1);
+    }
+
+    /* done */
+    return(0);
+}
+
+
+static int
+xmlSecOpenSSLKeyDataX509XmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key, xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx) {
     xmlSecKeyDataPtr data;
     int ret;
 
     xmlSecAssert2(id == xmlSecOpenSSLKeyDataX509Id, -1);
     xmlSecAssert2(key != NULL, -1);
 
-    data = xmlSecKeyEnsureData(key, id);
+    data = xmlSecKeyDataCreate(xmlSecOpenSSLKeyDataX509Id);
     if(data == NULL) {
-        xmlSecInternalError("xmlSecKeyEnsureData",
-            xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecKeyDataCreate(xmlSecOpenSSLKeyDataX509Id)", xmlSecKeyDataKlassGetName(id));
         return(-1);
     }
 
-    ret = xmlSecKeyDataX509XmlRead(data, node, keyInfoCtx,
-        xmlSecOpenSSLKeyDataX509Read);
+    ret = xmlSecKeyDataX509XmlRead(key, data, node, keyInfoCtx, xmlSecOpenSSLKeyDataX509Read);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeyDataX509XmlRead",
-            xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecKeyDataX509XmlRead", xmlSecKeyDataKlassGetName(id));
+        xmlSecKeyDataDestroy(data);
         return(-1);
     }
 
-    ret = xmlSecOpenSSLKeyDataX509VerifyAndExtractKey(data, key, keyInfoCtx);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataX509VerifyAndExtractKey",
-            xmlSecKeyDataKlassGetName(id));
-        return(-1);
+    /* did we find the key already? */
+    if(xmlSecKeyGetValue(key) != NULL) {
+        xmlSecKeyDataDestroy(data);
+        return(0);
     }
+
+    /* if not, then try to extract the key from certificates */
+    ret = xmlSecOpenSSLVerifyAndAdoptX509KeyData(key, data, keyInfoCtx);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecOpenSSLVerifyAndAdoptX509KeyData", xmlSecKeyDataKlassGetName(id));
+        xmlSecKeyDataDestroy(data);
+        return(-1);
+    } else if(ret != 1) {
+        /* no errors but key was not found and data was not adopted */
+        xmlSecKeyDataDestroy(data);
+        return(0);
+    }
+    data = NULL; /* owned by key now */
+
+    /* success */
     return(0);
 }
 
@@ -613,23 +699,6 @@ xmlSecOpenSSLKeyDataX509XmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 
     /* success */
     return(0);
-}
-
-
-static xmlSecKeyDataType
-xmlSecOpenSSLKeyDataX509GetType(xmlSecKeyDataPtr data) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), xmlSecKeyDataTypeUnknown);
-
-    /* TODO: return verified/not verified status */
-    return(xmlSecKeyDataTypeUnknown);
-}
-
-static const xmlChar*
-xmlSecOpenSSLKeyDataX509GetIdentifier(xmlSecKeyDataPtr data) {
-    xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), NULL);
-
-    /* TODO */
-    return(NULL);
 }
 
 static void
@@ -697,12 +766,11 @@ xmlSecOpenSSLKeyDataX509DebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
     fprintf(output, "</X509Data>\n");
 }
 
+/* xmlSecKeyDataX509Read: 0 on success and a negative value otherwise */
 static int
-xmlSecOpenSSLKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyValueX509Ptr x509Value,
-                             xmlSecKeysMngrPtr keysMngr, unsigned int flags) {
-    xmlSecKeyDataStorePtr x509Store;
-    int stopOnUnknownCert = 0;
-    X509* storeCert = NULL;
+xmlSecOpenSSLKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x509Value,
+    xmlSecKeysMngrPtr keysMngr, unsigned int flags
+) {
     X509* cert = NULL;
     X509_CRL* crl = NULL;
     int ret;
@@ -713,17 +781,7 @@ xmlSecOpenSSLKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyValueX509Ptr x509Va
     xmlSecAssert2(x509Value != NULL, -1);
     xmlSecAssert2(keysMngr != NULL, -1);
 
-    x509Store = xmlSecKeysMngrGetDataStore(keysMngr, xmlSecOpenSSLX509StoreId);
-    if(x509Store == NULL) {
-        xmlSecInternalError("xmlSecKeysMngrGetDataStore", xmlSecKeyDataGetName(data));
-        goto done;
-    }
-
-    /* determine what to do */
-    if((flags & XMLSEC_KEYINFO_FLAGS_X509DATA_STOP_ON_UNKNOWN_CERT) != 0) {
-        stopOnUnknownCert = 1;
-    }
-
+    /* read CRT or CRL */
     if(xmlSecBufferGetSize(&(x509Value->cert)) > 0) {
         cert = xmlSecOpenSSLX509CertDerRead(xmlSecBufferGetData(&(x509Value->cert)),
             xmlSecBufferGetSize(&(x509Value->cert)));
@@ -731,49 +789,44 @@ xmlSecOpenSSLKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyValueX509Ptr x509Va
             xmlSecInternalError("xmlSecOpenSSLX509CertDerRead", xmlSecKeyDataGetName(data));
             goto done;
         }
-    } else if(xmlSecBufferGetSize(&(x509Value->crl)) > 0) {
+    }
+    if(xmlSecBufferGetSize(&(x509Value->crl)) > 0) {
         crl = xmlSecOpenSSLX509CrlDerRead(xmlSecBufferGetData(&(x509Value->crl)),
             xmlSecBufferGetSize(&(x509Value->crl)));
         if(crl == NULL) {
-            xmlSecInternalError("xmlSecOpenSSLX509CertDerRead", xmlSecKeyDataGetName(data));
-            goto done;
-        }
-    } else if(xmlSecBufferGetSize(&(x509Value->ski)) > 0) {
-        storeCert = xmlSecOpenSSLX509StoreFindCert_ex(x509Store, NULL,  NULL, NULL,
-            xmlSecBufferGetData(&(x509Value->ski)), xmlSecBufferGetSize(&(x509Value->ski)),
-            NULL /* unused */);
-        if((storeCert == NULL) && (stopOnUnknownCert != 0)) {
-            xmlSecOtherError2(XMLSEC_ERRORS_R_CERT_NOT_FOUND, xmlSecKeyDataGetName(data),
-                "skiSize=" XMLSEC_SIZE_FMT, xmlSecBufferGetSize(&(x509Value->ski)));
-            goto done;
-        }
-    } else if(x509Value->subject != NULL) {
-        storeCert = xmlSecOpenSSLX509StoreFindCert_ex(x509Store, x509Value->subject,
-            NULL, NULL, NULL, 0, NULL /* unused */);
-        if((storeCert == NULL) && (stopOnUnknownCert != 0)) {
-            xmlSecOtherError2(XMLSEC_ERRORS_R_CERT_NOT_FOUND, xmlSecKeyDataGetName(data),
-                "subject=%s", xmlSecErrorsSafeString(x509Value->subject));
-            goto done;
-        }
-    } else if((x509Value->issuerName != NULL) && (x509Value->issuerSerial != NULL)) {
-        storeCert = xmlSecOpenSSLX509StoreFindCert_ex(x509Store, NULL,
-            x509Value->issuerName, x509Value->issuerSerial,
-            NULL, 0, NULL /* unused */);
-        if((storeCert == NULL) && (stopOnUnknownCert != 0)) {
-            xmlSecOtherError3(XMLSEC_ERRORS_R_CERT_NOT_FOUND, xmlSecKeyDataGetName(data),
-                "issuerName=%s;issuerSerial=%s",
-                xmlSecErrorsSafeString(x509Value->issuerName),
-                xmlSecErrorsSafeString(x509Value->issuerSerial));
+            xmlSecInternalError("xmlSecOpenSSLX509CrlDerRead", xmlSecKeyDataGetName(data));
             goto done;
         }
     }
 
-    /* if we found cert in a store, then duplicate it for key data */
-    if((cert == NULL) && (storeCert != NULL)) {
-        cert = X509_dup(storeCert);
-        if(cert == NULL) {
-            xmlSecOpenSSLError("X509_dup", xmlSecKeyDataGetName(data));
+    /* if there is no cert in the X509Data node then try to find one */
+    if(cert == NULL) {
+        xmlSecKeyDataStorePtr x509Store;
+        X509* storeCert = NULL;
+        int stopOnUnknownCert = 0;
+
+        x509Store = xmlSecKeysMngrGetDataStore(keysMngr, xmlSecOpenSSLX509StoreId);
+        if (x509Store == NULL) {
+            xmlSecInternalError("xmlSecKeysMngrGetDataStore", xmlSecKeyDataGetName(data));
             goto done;
+        }
+
+        /* determine what to do */
+        if((flags & XMLSEC_KEYINFO_FLAGS_X509DATA_STOP_ON_UNKNOWN_CERT) != 0) {
+            stopOnUnknownCert = 1;
+        }
+        storeCert = xmlSecOpenSSLX509StoreFindCertByValue(x509Store, x509Value);
+        if((storeCert == NULL) && (stopOnUnknownCert != 0)) {
+            xmlSecOtherError(XMLSEC_ERRORS_R_CERT_NOT_FOUND, xmlSecKeyDataGetName(data), "cert lookup");
+            goto done;
+        }
+        /* if we found cert in a store, then duplicate it for key data */
+        if(storeCert != NULL) {
+            cert = X509_dup(storeCert);
+            if(cert == NULL) {
+                xmlSecOpenSSLError("X509_dup", xmlSecKeyDataGetName(data));
+                goto done;
+            }
         }
     }
 
@@ -838,7 +891,7 @@ xmlSecOpenSSLX509CertDerWrite(X509* cert, xmlSecBufferPtr buf) {
         goto done;
     }
 
-    len = BIO_get_mem_data(mem, &data);
+    len = BIO_get_mem_data(mem, (char**)&data);
     if((len <= 0) || (data == NULL)){
         xmlSecOpenSSLError("BIO_get_mem_data", NULL);
         goto done;
@@ -890,7 +943,7 @@ xmlSecOpenSSLX509CrlDerWrite(X509_CRL* crl, xmlSecBufferPtr buf) {
         goto done;
     }
 
-    len = BIO_get_mem_data(mem, &data);
+    len = BIO_get_mem_data(mem, (char**)&data);
     if((len <= 0) || (data == NULL)){
         xmlSecOpenSSLError("BIO_get_mem_data", NULL);
         goto done;
@@ -916,7 +969,7 @@ done:
 
 static int
 xmlSecOpenSSLX509SKIWrite(X509* cert, xmlSecBufferPtr buf) {
-    X509_EXTENSION *ext;
+    XMLSEC_OPENSSL400_CONST X509_EXTENSION *ext;
     ASN1_OCTET_STRING *keyId = NULL;
     const xmlSecByte* keyIdData;
     int index, keyIdLen;
@@ -975,11 +1028,107 @@ done:
     return(res);
 }
 
+const EVP_MD *
+xmlSecOpenSSLX509GetDigestFromAlgorithm(const xmlChar* href) {
+    /* use SHA256 by default */
+    if(href == NULL) {
+#ifndef XMLSEC_NO_SHA256
+        return(EVP_sha256());
+#else  /* XMLSEC_NO_SHA256 */
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
+            "SHA256 is disabled; href=%s", xmlSecErrorsSafeString(href));
+        return(NULL);
+#endif /* XMLSEC_NO_SHA256 */
+    } else
+
+#ifndef XMLSEC_NO_SHA1
+    if(xmlStrcmp(href, xmlSecHrefSha1) == 0) {
+        return(EVP_sha1());
+    } else
+#endif /* XMLSEC_NO_SHA1 */
+
+#ifndef XMLSEC_NO_SHA224
+    if(xmlStrcmp(href, xmlSecHrefSha224) == 0) {
+        return(EVP_sha224());
+    } else
+#endif /* XMLSEC_NO_SHA224 */
+
+#ifndef XMLSEC_NO_SHA256
+    if(xmlStrcmp(href, xmlSecHrefSha256) == 0) {
+        return(EVP_sha256());
+    } else
+#endif /* XMLSEC_NO_SHA256 */
+
+#ifndef XMLSEC_NO_SHA384
+    if(xmlStrcmp(href, xmlSecHrefSha384) == 0) {
+        return(EVP_sha384());
+    } else
+#endif /* XMLSEC_NO_SHA384 */
+
+#ifndef XMLSEC_NO_SHA512
+    if(xmlStrcmp(href, xmlSecHrefSha512) == 0) {
+        return(EVP_sha512());
+    } else
+#endif /* XMLSEC_NO_SHA512 */
+
+#ifndef XMLSEC_NO_SHA3
+    if(xmlStrcmp(href, xmlSecHrefSha3_224) == 0) {
+        return(EVP_sha3_224());
+    } else if(xmlStrcmp(href, xmlSecHrefSha3_256) == 0) {
+        return(EVP_sha3_256());
+    } else if(xmlStrcmp(href, xmlSecHrefSha3_384) == 0) {
+        return(EVP_sha3_384());
+    } else if(xmlStrcmp(href, xmlSecHrefSha3_512) == 0) {
+        return(EVP_sha3_512());
+    } else
+
+#endif /* XMLSEC_NO_SHA3 */
+    {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
+            "href=%s", xmlSecErrorsSafeString(href));
+        return(NULL);
+    }
+}
+
+static int
+xmlSecOpenSSLX509DigestWrite(X509* cert, const xmlChar* algorithm, xmlSecBufferPtr buf) {
+    const EVP_MD * digest;
+    xmlSecByte md[EVP_MAX_MD_SIZE];
+    unsigned int len = 0;
+    int ret;
+
+    xmlSecAssert2(cert != NULL, -1);
+    xmlSecAssert2(buf != NULL, -1);
+
+
+    digest = xmlSecOpenSSLX509GetDigestFromAlgorithm(algorithm);
+    if(digest == NULL) {
+        xmlSecInternalError("xmlSecOpenSSLX509GetDigestFromAlgorithm", NULL);
+        return(-1);
+    }
+
+    ret = X509_digest(cert, digest, md, &len);
+    if((ret != 1) || (len <= 0)) {
+        xmlSecOpenSSLError("X509_digest", NULL);
+        return(-1);
+    }
+
+    ret = xmlSecBufferSetData(buf, md, len);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecBufferSetData", NULL);
+        return(-1);
+    }
+
+    /* success */
+    return(0);
+}
+
 static xmlChar*
-xmlSecOpenSSLX509NameWrite(X509_NAME* nm) {
+xmlSecOpenSSLX509NameWrite(XMLSEC_OPENSSL400_CONST X509_NAME* nm) {
     xmlChar* res = NULL;
     BIO *mem = NULL;
     xmlChar* buf = NULL;
+    xmlSecOpenSSLSizeT memBufSize;
     xmlSecSize sizeBuf;
     int lenBuf, lenRead;
     int ret;
@@ -1003,12 +1152,13 @@ xmlSecOpenSSLX509NameWrite(X509_NAME* nm) {
         goto done;
     }
 
-    lenBuf = BIO_pending(mem);
-    if(lenBuf <= 0) {
+    memBufSize = BIO_pending(mem);
+    if(memBufSize <= 0) {
         xmlSecOpenSSLError("BIO_pending", NULL);
         goto done;
     }
-    XMLSEC_SAFE_CAST_INT_TO_SIZE(lenBuf, sizeBuf, goto done, NULL);
+    XMLSEC_OPENSSL_SAFE_CAST_SIZE_T_TO_SIZE(memBufSize, sizeBuf, goto done, NULL);
+    XMLSEC_OPENSSL_SAFE_CAST_SIZE_T_TO_INT(memBufSize, lenBuf, goto done, NULL);
 
     buf = (xmlChar *)xmlMalloc(sizeBuf + 1);
     if(buf == NULL) {
@@ -1039,14 +1189,14 @@ done:
 }
 
 static xmlChar*
-xmlSecOpenSSLASN1IntegerWrite(ASN1_INTEGER *asni) {
+xmlSecOpenSSLASN1IntegerWrite(ASN1_INTEGER *asn1) {
     xmlChar *res = NULL;
     BIGNUM *bn;
     char *p;
 
-    xmlSecAssert2(asni != NULL, NULL);
+    xmlSecAssert2(asn1 != NULL, NULL);
 
-    bn = ASN1_INTEGER_to_BN(asni, NULL);
+    bn = ASN1_INTEGER_to_BN(asn1, NULL);
     if(bn == NULL) {
         xmlSecOpenSSLError("ASN1_INTEGER_to_BN", NULL);
         return(NULL);
@@ -1062,8 +1212,8 @@ xmlSecOpenSSLASN1IntegerWrite(ASN1_INTEGER *asni) {
     bn = NULL;
 
     /* OpenSSL and LibXML2 can have different memory callbacks, i.e.
-       when data is allocated in OpenSSL should be freed with OpenSSL
-       method, not with LibXML2 method.
+       when the data is allocated by OpenSSL it should be freed with the
+       OpenSSL method, not with the LibXML2 method.
      */
     res = xmlCharStrdup(p);
     if(res == NULL) {
@@ -1076,8 +1226,11 @@ xmlSecOpenSSLASN1IntegerWrite(ASN1_INTEGER *asni) {
     return(res);
 }
 
+/* xmlSecKeyDataX509Write: returns 1 on success, 0 if no more certs/crls are available,
+ * or a negative value if an error occurs.
+ */
 static int
-xmlSecOpenSSLKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyValueX509Ptr x509Value,
+xmlSecOpenSSLKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyX509DataValuePtr x509Value,
                               int content, void* context) {
     xmlSecOpenSSLKeyDataX509Context* ctx;
     int ret;
@@ -1097,7 +1250,7 @@ xmlSecOpenSSLKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyValueX509Ptr x509
                 "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
             return(-1);
         }
-        if((content & XMLSEC_X509DATA_CERTIFICATE_NODE) != 0) {
+        if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_CERTIFICATE_NODE)) {
             ret = xmlSecOpenSSLX509CertDerWrite(cert, &(x509Value->cert));
             if(ret < 0) {
                 xmlSecInternalError2("xmlSecOpenSSLX509CertDerWrite",
@@ -1106,7 +1259,7 @@ xmlSecOpenSSLKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyValueX509Ptr x509
                 return(-1);
             }
         }
-        if((content & XMLSEC_X509DATA_SKI_NODE) != 0) {
+        if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_SKI_NODE)) {
             ret = xmlSecOpenSSLX509SKIWrite(cert, &(x509Value->ski));
             if(ret < 0) {
                 xmlSecInternalError2("xmlSecOpenSSLX509SKIWrite",
@@ -1115,7 +1268,7 @@ xmlSecOpenSSLKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyValueX509Ptr x509
                 return(-1);
             }
         }
-        if((content & XMLSEC_X509DATA_SUBJECTNAME_NODE) != 0) {
+        if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_SUBJECTNAME_NODE)) {
             xmlSecAssert2(x509Value->subject == NULL, -1);
 
             x509Value->subject = xmlSecOpenSSLX509NameWrite(X509_get_subject_name(cert));
@@ -1126,7 +1279,7 @@ xmlSecOpenSSLKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyValueX509Ptr x509
                 return(-1);
             }
         }
-        if((content & XMLSEC_X509DATA_ISSUERSERIAL_NODE) != 0) {
+        if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_ISSUERSERIAL_NODE)) {
             xmlSecAssert2(x509Value->issuerName == NULL, -1);
             xmlSecAssert2(x509Value->issuerSerial == NULL, -1);
 
@@ -1139,7 +1292,16 @@ xmlSecOpenSSLKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyValueX509Ptr x509
             }
             x509Value->issuerSerial = xmlSecOpenSSLASN1IntegerWrite(X509_get_serialNumber(cert));
             if(x509Value->issuerSerial == NULL) {
-                xmlSecInternalError2("xmlSecOpenSSLASN1IntegerWrite(X509_get_serialNumber))",
+                xmlSecInternalError2("xmlSecOpenSSLASN1IntegerWrite(X509_get_serialNumber)",
+                    xmlSecKeyDataGetName(data),
+                    "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
+                return(-1);
+            }
+        }
+        if((XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_DIGEST_NODE)) && (x509Value->digestAlgorithm != NULL)) {
+            ret = xmlSecOpenSSLX509DigestWrite(cert, x509Value->digestAlgorithm, &(x509Value->digest));
+            if(ret < 0) {
+                xmlSecInternalError2("xmlSecOpenSSLX509DigestWrite",
                     xmlSecKeyDataGetName(data),
                     "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
                 return(-1);
@@ -1156,7 +1318,7 @@ xmlSecOpenSSLKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyValueX509Ptr x509
             return(-1);
         }
 
-        if((content & XMLSEC_X509DATA_CRL_NODE) != 0) {
+        if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_CRL_NODE)) {
             ret = xmlSecOpenSSLX509CrlDerWrite(crl, &(x509Value->crl));
             if(ret < 0) {
                 xmlSecInternalError2("xmlSecOpenSSLX509CrlDerWrite",
@@ -1168,11 +1330,11 @@ xmlSecOpenSSLKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyValueX509Ptr x509
         ++ctx->crlPos;
     } else {
         /* no more certs or crls */
-        return(1);
+        return(0);
     }
 
     /* success */
-    return(0);
+    return(1);
 }
 
 
@@ -1202,6 +1364,9 @@ my_timegm(struct tm *t) {
         tl += 3600;
     }
     tg = gmtime (&tl);
+    if(tg == NULL) {
+        return (-1);
+    }
     tg->tm_isdst = 0;
     tb = mktime (tg);
     if (tb == -1) {
@@ -1237,17 +1402,16 @@ my_timegm(struct tm *t) {
 
 #endif /* HAVE_TIMEGM */
 
-#if (defined(XMLSEC_OPENSSL_API_110) || defined(XMLSEC_OPENSSL_API_300)) && !defined(OPENSSL_IS_BORINGSSL)
+#ifndef XMLSEC_OPENSSL_NO_ASN1_TIME_TO_TM
 
-static int
-xmlSecOpenSSLX509CertGetTime(const ASN1_TIME * t, time_t* res) {
+int
+xmlSecOpenSSLX509Asn1TimeToTime(const ASN1_TIME * t, time_t * res) {
     struct tm tm;
     int ret;
 
     xmlSecAssert2(t != NULL, -1);
     xmlSecAssert2(res != NULL, -1);
 
-    (*res) = 0;
     if(!ASN1_TIME_check(t)) {
         xmlSecOpenSSLError("ASN1_TIME_check", NULL);
         return(-1);
@@ -1261,20 +1425,29 @@ xmlSecOpenSSLX509CertGetTime(const ASN1_TIME * t, time_t* res) {
     }
 
     (*res) = timegm(&tm);
-    return(0);
+    if((*res) == (time_t)-1) {
+        /*
+         * timegm() returns (time_t)-1 on failure. A (time_t)-1 is also a valid
+         * time (1969-12-31 23:59:59 UTC), but a certificate date is never in
+         * 1969, so treat it as a conversion error.
+         */
+        xmlSecOpenSSLError("timegm", NULL);
+        return(-1);
+    }
+    return (0);
 }
 
-#else  /* (defined(XMLSEC_OPENSSL_API_110) || defined(XMLSEC_OPENSSL_API_300)) && !defined(OPENSSL_IS_BORINGSSL) */
+#else  /* XMLSEC_OPENSSL_NO_ASN1_TIME_TO_TM */
 
-static int
-xmlSecOpenSSLX509CertGetTime(ASN1_TIME * t, time_t* res) {
+int
+xmlSecOpenSSLX509Asn1TimeToTime(const ASN1_TIME * t, time_t * res) {
     struct tm tm;
     int offset;
+    time_t utcTime;
 
     xmlSecAssert2(t != NULL, -1);
     xmlSecAssert2(res != NULL, -1);
 
-    (*res) = 0;
     if(!ASN1_TIME_check(t)) {
         xmlSecOpenSSLError("ASN1_TIME_check", NULL);
         return(-1);
@@ -1284,7 +1457,10 @@ xmlSecOpenSSLX509CertGetTime(ASN1_TIME * t, time_t* res) {
 
 #define g2(p) (((p)[0]-'0')*10+(p)[1]-'0')
     if(t->type == V_ASN1_UTCTIME) {
-        xmlSecAssert2(t->length > 12, -1);
+        if(t->length <= 12) {
+            xmlSecOpenSSLError("invalid ASN1_TIME length", NULL);
+            return(-1);
+        }
 
         /* this code is copied from OpenSSL asn1/a_utctm.c file */
         tm.tm_year = g2(t->data);
@@ -1299,47 +1475,106 @@ xmlSecOpenSSLX509CertGetTime(ASN1_TIME * t, time_t* res) {
         if(t->data[12] == 'Z') {
             offset = 0;
         } else {
-            xmlSecAssert2(t->length > 16, -1);
+            if(t->length <= 16) {
+                xmlSecOpenSSLError("invalid ASN1_TIME length", NULL);
+                return(-1);
+            }
 
             offset = g2(t->data + 13) * 60 + g2(t->data + 15);
             if(t->data[12] == '-') {
                 offset = -offset;
             }
         }
-        tm.tm_isdst = -1;
+        /*
+         * match OpenSSL's own ASN1_TIME_to_tm(), which leaves tm_isdst at 0:
+         * the Windows timegm() fallback below computes mktime() minus the
+         * standard-time offset, and letting mktime() pick DST (tm_isdst=-1)
+         * would shift wall-clock times inside a DST period by 3600s
+         */
+        tm.tm_isdst = 0;
     } else {
-        xmlSecAssert2(t->length > 14, -1);
+        int offStart = 14;
+        if(t->length <= 14) {
+            xmlSecOpenSSLError("invalid ASN1_TIME length", NULL);
+            return(-1);
+        }
 
-        tm.tm_year = g2(t->data) * 100 + g2(t->data + 2);
+        tm.tm_year = g2(t->data) * 100 + g2(t->data + 2) - 1900;
         tm.tm_mon  = g2(t->data + 4) - 1;
         tm.tm_mday = g2(t->data + 6);
         tm.tm_hour = g2(t->data + 8);
         tm.tm_min  = g2(t->data + 10);
         tm.tm_sec  = g2(t->data + 12);
-        if(t->data[14] == 'Z') {
+        if(t->data[14] == '.') {
+            /* skip fractional seconds */
+            offStart = 15;
+            while((offStart < t->length) && ((t->data[offStart] >= '0') && (t->data[offStart] <= '9'))) {
+                offStart++;
+            }
+        }
+
+        if(offStart >= t->length) {
+            xmlSecOpenSSLError("invalid ASN1_TIME length", NULL);
+            return(-1);
+        }
+        if(t->data[offStart] == 'Z') {
             offset = 0;
         } else {
-            xmlSecAssert2(t->length > 18, -1);
+            if(t->length <= (offStart + 4)) {
+                xmlSecOpenSSLError("invalid ASN1_TIME length", NULL);
+                return(-1);
+            }
 
-            offset = g2(t->data + 15) * 60 + g2(t->data + 17);
-            if(t->data[14] == '-') {
+            offset = g2(t->data + offStart + 1) * 60 + g2(t->data + offStart + 3);
+            if(t->data[offStart] == '-') {
                 offset = -offset;
             }
         }
-        tm.tm_isdst = -1;
+        /* see the comment above: tm_isdst must be 0 */
+        tm.tm_isdst = 0;
     }
 #undef g2
-    (*res) = timegm(&tm) - offset * 60;
-    return(0);
+
+    /*
+     * validate the parsed fields; out-of-range values make timegm() fail and
+     * that failure is not reliably detectable from its return value on all
+     * platforms (e.g. Windows)
+     */
+    if((tm.tm_mon < 0) || (tm.tm_mon > 11) ||
+       (tm.tm_mday < 1) || (tm.tm_mday > 31) ||
+       (tm.tm_hour < 0) || (tm.tm_hour > 23) ||
+       (tm.tm_min < 0) || (tm.tm_min > 59) ||
+       (tm.tm_sec < 0) || (tm.tm_sec > 61)
+    ) {
+        xmlSecOpenSSLError("invalid ASN1_TIME fields", NULL);
+        return(-1);
+    }
+
+    utcTime = timegm(&tm);
+    if(utcTime == (time_t)-1) {
+        /*
+         * timegm() returns (time_t)-1 on failure. A (time_t)-1 is also a valid
+         * time (1969-12-31 23:59:59 UTC), but a certificate date is never in
+         * 1969, so treat it as a conversion error.
+         */
+        xmlSecOpenSSLError("timegm", NULL);
+        return(-1);
+    }
+    (*res) = utcTime - (time_t)(offset * 60);
+    return (0);
 }
+#endif /* XMLSEC_OPENSSL_NO_ASN1_TIME_TO_TM */
 
-#endif /* (defined(XMLSEC_OPENSSL_API_110) || defined(XMLSEC_OPENSSL_API_300)) && !defined(OPENSSL_IS_BORINGSSL) */
-
+/* returns 1 if cert was found and verified and also data was adopted, 0 if not, or negative value if an error occurs */
 static int
-xmlSecOpenSSLKeyDataX509VerifyAndExtractKey(xmlSecKeyDataPtr data, xmlSecKeyPtr key,
-                                    xmlSecKeyInfoCtxPtr keyInfoCtx) {
+xmlSecOpenSSLVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data, xmlSecKeyInfoCtxPtr keyInfoCtx) {
     xmlSecOpenSSLX509DataCtxPtr ctx;
     xmlSecKeyDataStorePtr x509Store;
+    xmlSecKeyDataPtr keyValue;
+    X509* cert;
+    X509* keyCert;
+    time_t origNotValidBefore;
+    time_t origNotValidAfter;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecOpenSSLKeyDataX509Id), -1);
@@ -1349,82 +1584,128 @@ xmlSecOpenSSLKeyDataX509VerifyAndExtractKey(xmlSecKeyDataPtr data, xmlSecKeyPtr 
 
     ctx = xmlSecOpenSSLX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->keyCert == NULL, -1);
 
-    x509Store = xmlSecKeysMngrGetDataStore(keyInfoCtx->keysMngr, xmlSecOpenSSLX509StoreId);
-    if(x509Store == NULL) {
-        xmlSecInternalError("xmlSecKeysMngrGetDataStore",
-                            xmlSecKeyDataGetName(data));
-        return(-1);
+    if((ctx->certsList == NULL) || (xmlSecKeyGetValue(key) != NULL)) {
+        /* no certs or key was already found -> nothing to do (this shouldn't really happen) */
+        return(0);
     }
 
-    if((ctx->keyCert == NULL) && (ctx->certsList != NULL) && (xmlSecKeyGetValue(key) == NULL)) {
-        X509* cert;
-
-        cert = xmlSecOpenSSLX509StoreVerify(x509Store, ctx->certsList, ctx->crlsList, keyInfoCtx);
-        if(cert != NULL) {
-            xmlSecKeyDataPtr keyValue;
-
-            ctx->keyCert = X509_dup(cert);
-            if(ctx->keyCert == NULL) {
-                xmlSecOpenSSLError("X509_dup",
-                                   xmlSecKeyDataGetName(data));
-                return(-1);
-            }
-
-            keyValue = xmlSecOpenSSLX509CertGetKey(ctx->keyCert);
-            if(keyValue == NULL) {
-                xmlSecInternalError("xmlSecOpenSSLX509CertGetKey",
-                                    xmlSecKeyDataGetName(data));
-                return(-1);
-            }
-
-            /* verify that the key matches our expectations */
-            if(xmlSecKeyReqMatchKeyValue(&(keyInfoCtx->keyReq), keyValue) != 1) {
-                xmlSecInternalError("xmlSecKeyReqMatchKeyValue",
-                                    xmlSecKeyDataGetName(data));
-                xmlSecKeyDataDestroy(keyValue);
-                return(-1);
-            }
-
-            ret = xmlSecKeySetValue(key, keyValue);
-            if(ret < 0) {
-                xmlSecInternalError("xmlSecKeySetValue",
-                                    xmlSecKeyDataGetName(data));
-                xmlSecKeyDataDestroy(keyValue);
-                return(-1);
-            }
-
-            if((X509_get0_notBefore(ctx->keyCert) != NULL) && (X509_get0_notAfter(ctx->keyCert) != NULL)) {
-                ret = xmlSecOpenSSLX509CertGetTime(X509_get0_notBefore(ctx->keyCert), &(key->notValidBefore));
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecOpenSSLX509CertGetTime(notAfter)",
-                                        xmlSecKeyDataGetName(data));
-                    return(-1);
-                }
-                ret = xmlSecOpenSSLX509CertGetTime(X509_get0_notAfter(ctx->keyCert), &(key->notValidAfter));
-                if(ret < 0) {
-                    xmlSecInternalError("xmlSecOpenSSLX509CertGetTime(notBefore)",
-                                        xmlSecKeyDataGetName(data));
-                    return(-1);
-                }
-            } else {
-                key->notValidBefore = key->notValidAfter = 0;
-            }
-        } else if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_STOP_ON_INVALID_CERT) != 0) {
+    /* lets find a cert we can verify */
+    x509Store = xmlSecKeysMngrGetDataStore(keyInfoCtx->keysMngr, xmlSecOpenSSLX509StoreId);
+    if(x509Store == NULL) {
+        xmlSecInternalError("xmlSecKeysMngrGetDataStore", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+    cert = xmlSecOpenSSLX509StoreVerify(x509Store, ctx->certsList, ctx->crlsList, keyInfoCtx);
+    if(cert == NULL) {
+        /* check if we want to fail if cert is not found */
+        if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_STOP_ON_INVALID_CERT) != 0) {
             xmlSecOtherError(XMLSEC_ERRORS_R_CERT_NOT_FOUND, xmlSecKeyDataGetName(data), NULL);
             return(-1);
         }
+        return(0);
     }
-    return(0);
+
+    /* cert is a borrowed pointer owned by the store's certsList: duplicate it
+     * so the x509 data owns its own copy (add-internal's delete_ptr matches by
+     * pointer identity and would not displace the original chain entry, so the
+     * duplicated content does end up serialized twice alongside the original
+     * chain entry -- an accepted consequence of keeping store data immutable).
+     */
+    keyCert = X509_dup(cert);
+    if(keyCert == NULL) {
+        xmlSecOpenSSLError("X509_dup", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+    ret = xmlSecOpenSSLKeyDataX509AdoptKeyCert(data, keyCert);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecOpenSSLKeyDataX509AdoptKeyCert", xmlSecKeyDataGetName(data));
+        X509_free(keyCert);
+        return(-1);
+    }
+    cert = keyCert = NULL; /* we should be using ctx->keyCert for everything */
+
+    /* extract key from cert and verify that the key matches our expectations */
+    keyValue = xmlSecOpenSSLX509CertGetKey(ctx->keyCert);
+    if(keyValue == NULL) {
+        xmlSecInternalError("xmlSecOpenSSLX509CertGetKey", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+    /* note: a clean non-match (return 0) is folded into the error branch on
+     * purpose: at this point a certificate has already been verified, so a key
+     * that does not satisfy keyReq is treated as a hard failure (fail-closed)
+     * rather than the lenient not-found used above for unverified certs. */
+    if(xmlSecKeyReqMatchKeyValue(&(keyInfoCtx->keyReq), keyValue) != 1) {
+        xmlSecInternalError("xmlSecKeyReqMatchKeyValue", xmlSecKeyDataGetName(data));
+        xmlSecKeyDataDestroy(keyValue);
+        return(-1);
+    }
+    /*
+     * from this point on we mutate the caller's key (set its value and validity
+     * times). save the original validity times so we can restore the key if a
+     * later step fails; the key value is guaranteed to be NULL here (see the
+     * check at the beginning of this function)
+     */
+    origNotValidBefore = key->notValidBefore;
+    origNotValidAfter = key->notValidAfter;
+
+    ret = xmlSecKeySetValue(key, keyValue);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecKeySetValue", xmlSecKeyDataGetName(data));
+        xmlSecKeyDataDestroy(keyValue);
+        return(-1);
+    }
+    keyValue = NULL; /* owned by key now */
+
+    /* copy cert not before / not after times from the cert */
+    if(X509_get0_notBefore(ctx->keyCert) != NULL) {
+        ret = xmlSecOpenSSLX509Asn1TimeToTime(X509_get0_notBefore(ctx->keyCert), &(key->notValidBefore));
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecOpenSSLX509Asn1TimeToTime(notValidBefore)", xmlSecKeyDataGetName(data));
+            goto restore;
+        }
+    } else {
+        key->notValidBefore = 0;
+    }
+    if(X509_get0_notAfter(ctx->keyCert) != NULL) {
+        ret = xmlSecOpenSSLX509Asn1TimeToTime(X509_get0_notAfter(ctx->keyCert), &(key->notValidAfter));
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecOpenSSLX509Asn1TimeToTime(notValidAfter)", xmlSecKeyDataGetName(data));
+            goto restore;
+        }
+    } else {
+        key->notValidAfter = 0;
+    }
+
+    /* THIS MUST BE THE LAST THING WE DO: add data to the key
+     * if we do it sooner and fail later then both the caller and the key will free data
+     * which would lead to double free */
+    ret = xmlSecKeyAdoptData(key, data);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecKeyAdoptData", xmlSecKeyDataGetName(data));
+        goto restore;
+    }
+
+    /* success: cert found and data was adopted */
+    return(1);
+
+restore:
+    /* restore the key to its original state */
+    ret = xmlSecKeySetValue(key, NULL);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecKeySetValue", xmlSecKeyDataGetName(data));
+        /* continue restoring the original state even if setting the value to NULL failed */
+    }
+    key->notValidBefore = origNotValidBefore;
+    key->notValidAfter = origNotValidAfter;
+    return(-1);
 }
 
 /**
- * xmlSecOpenSSLX509CertGetKey:
- * @cert:               the certificate.
- *
- * Extracts public key from the @cert.
- *
- * Returns: public key value or NULL if an error occurs.
+ * @brief Extracts public key from the @p cert.
+ * @param cert the certificate.
+ * @return a new key data that the caller owns and must destroy with xmlSecKeyDataDestroy(), or NULL if an error occurs.
  */
 xmlSecKeyDataPtr
 xmlSecOpenSSLX509CertGetKey(X509* cert) {
@@ -1449,102 +1730,252 @@ xmlSecOpenSSLX509CertGetKey(X509* cert) {
     return(data);
 }
 
+
+X509*
+xmlSecOpenSSLX509CertLoadBIO(BIO* bio, xmlSecKeyDataFormat format) {
+    X509* tmp = NULL;
+    X509* res = NULL;
+
+    xmlSecAssert2(bio != NULL, NULL);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
+
+    /* create certificate object to hold the cert we are going to read */
+    tmp = X509_new_ex(xmlSecOpenSSLGetLibCtx(), NULL);
+    if(tmp == NULL) {
+        xmlSecOpenSSLError("X509_new_ex", NULL);
+        goto done;
+    }
+
+    /* read the cert */
+    switch(format) {
+    case xmlSecKeyDataFormatPem:
+    case xmlSecKeyDataFormatCertPem:
+        res = PEM_read_bio_X509_AUX(bio, &tmp, NULL, NULL);
+        if(res == NULL) {
+            xmlSecOpenSSLError("PEM_read_bio_X509_AUX", NULL);
+            goto done;
+        }
+        tmp = NULL; /* now it's res */
+        break;
+    case xmlSecKeyDataFormatDer:
+    case xmlSecKeyDataFormatCertDer:
+        res = d2i_X509_bio(bio, &tmp);
+        if(res == NULL) {
+            xmlSecOpenSSLError("d2i_X509_bio", NULL);
+            goto done;
+        }
+        tmp = NULL; /* now it's res */
+        break;
+    default:
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        goto done;
+    }
+
+done:
+    if(tmp != NULL) {
+        X509_free(tmp);
+    }
+    return(res);
+}
+
+
+X509_CRL*
+xmlSecOpenSSLX509CrlLoadBIO(BIO* bio, xmlSecKeyDataFormat format) {
+    X509_CRL* tmp = NULL;
+    X509_CRL* res = NULL;
+
+    xmlSecAssert2(bio != NULL, NULL);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
+
+    /* create CRL object to hold the CRL we are going to read */
+    tmp = X509_CRL_new_ex(xmlSecOpenSSLGetLibCtx(), NULL);
+    if(tmp == NULL) {
+        xmlSecOpenSSLError("X509_CRL_new_ex", NULL);
+        goto done;
+    }
+
+    /* read the CRL */
+    switch(format) {
+    case xmlSecKeyDataFormatPem:
+    case xmlSecKeyDataFormatCertPem:
+        res = PEM_read_bio_X509_CRL(bio, &tmp, NULL, NULL);
+        if(res == NULL) {
+            xmlSecOpenSSLError("PEM_read_bio_X509_CRL", NULL);
+            goto done;
+        }
+        tmp = NULL; /* now it's res */
+        break;
+    case xmlSecKeyDataFormatDer:
+    case xmlSecKeyDataFormatCertDer:
+        res = d2i_X509_CRL_bio(bio, &tmp);
+        if(res == NULL) {
+            xmlSecOpenSSLError("d2i_X509_CRL_bio", NULL);
+            goto done;
+        }
+        tmp = NULL; /* now it's res */
+        break;
+    default:
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_FORMAT, NULL,
+            "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
+        goto done;
+    }
+
+done:
+    if(tmp != NULL) {
+        X509_CRL_free(tmp);
+    }
+    return(res);
+}
+
 static X509*
 xmlSecOpenSSLX509CertDerRead(const xmlSecByte* buf, xmlSecSize size) {
     X509 *cert = NULL;
-    BIO *mem = NULL;
-    X509 *tmpCert = NULL;
+    BIO * bio = NULL;
 
     xmlSecAssert2(buf != NULL, NULL);
     xmlSecAssert2(size > 0, NULL);
 
-    mem = xmlSecOpenSSLCreateMemBufBio(buf, size);
-    if(mem == NULL) {
+    bio = xmlSecOpenSSLCreateMemBufBio(buf, size);
+    if(bio == NULL) {
         xmlSecInternalError2("xmlSecOpenSSLCreateMemBufBio", NULL,
-                             "size=" XMLSEC_SIZE_FMT, size);
+            "size=" XMLSEC_SIZE_FMT, size);
         goto done;
     }
 
-    tmpCert = X509_new_ex(xmlSecOpenSSLGetLibCtx(), NULL);
-    if(tmpCert == NULL) {
-        xmlSecOpenSSLError("X509_new_ex", NULL);
-        goto done;
-    }
-    cert = d2i_X509_bio(mem, &tmpCert);
+    cert = xmlSecOpenSSLX509CertLoadBIO(bio, xmlSecKeyDataFormatDer);
     if(cert == NULL) {
-        xmlSecOpenSSLError2("d2i_X509_bio", NULL,
-                            "size=" XMLSEC_SIZE_FMT, size);
+        xmlSecInternalError("xmlSecOpenSSLX509CertLoadBIO", NULL);
         goto done;
     }
 
-    /* sucess: tmpCert is now cert */
-    tmpCert = NULL;
+    /* check if any bytes remaining */
+    if(BIO_ctrl_pending(bio) > 0) {
+        xmlSecInvalidSizeDataError("Remaining in buffer", BIO_ctrl_pending(bio), "0 bytes",  NULL);
+        X509_free(cert);
+        cert = NULL;
+        goto done;
+    }
 
 done:
-    /*  cleanup */
-    if(tmpCert != NULL) {
-        X509_free(tmpCert);
-    }
-    if(mem != NULL) {
-        BIO_free_all(mem);
+    if(bio != NULL) {
+        BIO_free_all(bio);
     }
     return(cert);
 }
 
 static X509_CRL*
-xmlSecOpenSSLX509CrlDerRead(xmlSecByte* buf, xmlSecSize size) {
-    X509_CRL *tmpCrl = NULL;
+xmlSecOpenSSLX509CrlDerRead(const xmlSecByte* buf, xmlSecSize size) {
     X509_CRL *crl = NULL;
-    BIO *mem = NULL;
+    X509_CRL *res = NULL;
+    BIO *bio = NULL;
 
     xmlSecAssert2(buf != NULL, NULL);
     xmlSecAssert2(size > 0, NULL);
 
-    mem = xmlSecOpenSSLCreateMemBufBio(buf, size);
-    if(mem == NULL) {
-        xmlSecInternalError2("xmlSecOpenSSLCreateMemBufBio", NULL,
-                             "size=" XMLSEC_SIZE_FMT, size);
+    bio = xmlSecOpenSSLCreateMemBufBio(buf, size);
+    if(bio == NULL) {
+        xmlSecInternalError2("xmlSecOpenSSLCreateMemBufBio", NULL, "size=" XMLSEC_SIZE_FMT, size);
         goto done;
     }
-
-    tmpCrl = X509_CRL_new_ex(xmlSecOpenSSLGetLibCtx(), NULL);
-    if(tmpCrl == NULL) {
-        xmlSecOpenSSLError("X509_CRL_new_ex", NULL);
-        goto done;
-    }
-
-    crl = d2i_X509_CRL_bio(mem, &tmpCrl);
+    crl = xmlSecOpenSSLX509CrlLoadBIO(bio, xmlSecKeyDataFormatDer);
     if(crl == NULL) {
-        xmlSecOpenSSLError("d2i_X509_CRL_bio", NULL);
+        xmlSecInternalError("xmlSecOpenSSLX509CrlLoadBIO", NULL);
         goto done;
     }
 
-    /* success, tmpCrl is now crl */
-    tmpCrl = NULL;
+    /* check if any bytes remaining */
+    if(BIO_ctrl_pending(bio) > 0) {
+        xmlSecInvalidSizeDataError("Remaining in buffer", BIO_ctrl_pending(bio), "0 bytes",  NULL);
+        goto done;
+    }
+
+    /* success */
+    res = crl;
+    crl = NULL;
 
 done:
     /* cleanup */
-    if(tmpCrl != NULL) {
-        X509_CRL_free(tmpCrl);
+    if(crl != NULL) {
+        X509_CRL_free(crl);
     }
+    if(bio != NULL) {
+        BIO_free_all(bio);
+    }
+    return(res);
+}
+
+int
+xmlSecOpenSSLX509NameToString(XMLSEC_OPENSSL400_CONST X509_NAME* name, char* buf, int bufLen) {
+    BIO* mem = NULL;
+    char* data = NULL;
+    long len;
+    size_t lenSize;
+    int res = -1;
+
+    xmlSecAssert2(buf != NULL, -1);
+    xmlSecAssert2(bufLen > 0, -1);
+
+    buf[0] = '\0';
+    if(name == NULL) {
+        /* no name: leave buf empty */
+        return(0);
+    }
+
+    mem = BIO_new(BIO_s_mem());
+    if(mem == NULL) {
+        xmlSecOpenSSLError("BIO_new", NULL);
+        goto done;
+    }
+    if(X509_NAME_print_ex(mem, name, 0, XN_FLAG_RFC2253) <= 0) {
+        xmlSecOpenSSLError("X509_NAME_print_ex", NULL);
+        goto done;
+    }
+    len = BIO_get_mem_data(mem, &data);
+    if((data == NULL) || (len <= 0)) {
+        xmlSecOpenSSLError("BIO_get_mem_data", NULL);
+        goto done;
+    }
+
+    /* truncate the name if needed */
+    if(len > bufLen - 1) {
+        len = bufLen - 1;
+    }
+    XMLSEC_SAFE_CAST_LONG_TO_SIZE(len, lenSize, goto done, NULL);
+    memcpy(buf, data, lenSize);
+    buf[len] = '\0';
+
+    /* success */
+    res = 0;
+
+done:
     if(mem != NULL) {
-        BIO_free_all(mem);
+        BIO_free(mem);
     }
-    return(crl);
+    return(res);
 }
 
 static void
 xmlSecOpenSSLX509CertDebugDump(X509* cert, FILE* output) {
     char buf[1024];
     BIGNUM *bn = NULL;
+    int ret;
 
     xmlSecAssert(cert != NULL);
     xmlSecAssert(output != NULL);
 
-    fprintf(output, "==== Subject Name: %s\n",
-        X509_NAME_oneline(X509_get_subject_name(cert), buf, sizeof(buf)));
-    fprintf(output, "==== Issuer Name: %s\n",
-        X509_NAME_oneline(X509_get_issuer_name(cert), buf, sizeof(buf)));
+    ret = xmlSecOpenSSLX509NameToString(X509_get_subject_name(cert), buf, sizeof(buf));
+    if(ret >= 0) {
+        fprintf(output, "==== Subject Name: %s\n", buf);
+    } else {
+        fprintf(output, "==== Subject Name: unknown\n");
+    }
+    ret = xmlSecOpenSSLX509NameToString(X509_get_issuer_name(cert), buf, sizeof(buf));
+    if(ret >= 0) {
+        fprintf(output, "==== Issuer Name: %s\n", buf);
+    } else {
+        fprintf(output, "==== Issuer Name: unknown\n");
+    }
     fprintf(output, "==== Issuer Serial: ");
     bn = ASN1_INTEGER_to_BN(X509_get_serialNumber(cert),NULL);
     if(bn != NULL) {
@@ -1561,20 +1992,24 @@ static void
 xmlSecOpenSSLX509CertDebugXmlDump(X509* cert, FILE* output) {
     char buf[1024];
     BIGNUM *bn = NULL;
+    int ret;
 
     xmlSecAssert(cert != NULL);
     xmlSecAssert(output != NULL);
 
     fprintf(output, "<SubjectName>");
-    xmlSecPrintXmlString(output,
-        BAD_CAST X509_NAME_oneline(X509_get_subject_name(cert), buf, sizeof(buf))
-    );
+    ret = xmlSecOpenSSLX509NameToString(X509_get_subject_name(cert), buf, sizeof(buf));
+    if(ret >= 0) {
+        xmlSecPrintXmlString(output, BAD_CAST buf);
+    }
     fprintf(output, "</SubjectName>\n");
 
 
     fprintf(output, "<IssuerName>");
-    xmlSecPrintXmlString(output,
-        BAD_CAST X509_NAME_oneline(X509_get_issuer_name(cert), buf, sizeof(buf)));
+    ret = xmlSecOpenSSLX509NameToString(X509_get_issuer_name(cert), buf, sizeof(buf));
+    if(ret >= 0) {
+        xmlSecPrintXmlString(output, BAD_CAST buf);
+    }
     fprintf(output, "</IssuerName>\n");
 
     fprintf(output, "<SerialNumber>");
@@ -1587,12 +2022,12 @@ xmlSecOpenSSLX509CertDebugXmlDump(X509* cert, FILE* output) {
 }
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * Raw X509 Certificate processing
  *
  *
- *************************************************************************/
+  *****************************************************************************/
 static int              xmlSecOpenSSLKeyDataRawX509CertBinRead  (xmlSecKeyDataId id,
                                                                  xmlSecKeyPtr key,
                                                                  const xmlSecByte* buf,
@@ -1612,7 +2047,7 @@ static xmlSecKeyDataKlass xmlSecOpenSSLKeyDataRawX509CertKlass = {
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    NULL,                                       /* xmlSecKeyDataInitializeMethod initialize; */
+    NULL,                                       /* xmlSecKeyDataInitMethod initialize; */
     NULL,                                       /* xmlSecKeyDataDuplicateMethod duplicate; */
     NULL,                                       /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
@@ -1620,7 +2055,7 @@ static xmlSecKeyDataKlass xmlSecOpenSSLKeyDataRawX509CertKlass = {
     /* get info */
     NULL,                                       /* xmlSecKeyDataGetTypeMethod getType; */
     NULL,                                       /* xmlSecKeyDataGetSizeMethod getSize; */
-    NULL,                                       /* xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     NULL,                                       /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -1638,11 +2073,8 @@ static xmlSecKeyDataKlass xmlSecOpenSSLKeyDataRawX509CertKlass = {
 };
 
 /**
- * xmlSecOpenSSLKeyDataRawX509CertGetKlass:
- *
- * The raw X509 certificates key data klass.
- *
- * Returns: raw X509 certificates key data klass.
+ * @brief The raw X509 certificates key data klass.
+ * @return raw X509 certificates key data klass.
  */
 xmlSecKeyDataId
 xmlSecOpenSSLKeyDataRawX509CertGetKlass(void) {
@@ -1651,8 +2083,8 @@ xmlSecOpenSSLKeyDataRawX509CertGetKlass(void) {
 
 static int
 xmlSecOpenSSLKeyDataRawX509CertBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
-                                    const xmlSecByte* buf, xmlSecSize bufSize,
-                                    xmlSecKeyInfoCtxPtr keyInfoCtx) {
+    const xmlSecByte* buf, xmlSecSize bufSize, xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
     xmlSecKeyDataPtr data;
     X509* cert;
     int ret;
@@ -1669,29 +2101,41 @@ xmlSecOpenSSLKeyDataRawX509CertBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
         return(-1);
     }
 
-    data = xmlSecKeyEnsureData(key, xmlSecOpenSSLKeyDataX509Id);
+    data = xmlSecKeyDataCreate(xmlSecOpenSSLKeyDataX509Id);
     if(data == NULL) {
-        xmlSecInternalError("xmlSecKeyEnsureData",
-                            xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecKeyDataCreate(xmlSecOpenSSLKeyDataX509Id)", xmlSecKeyDataKlassGetName(id));
         X509_free(cert);
         return(-1);
     }
 
     ret = xmlSecOpenSSLKeyDataX509AdoptCert(data, cert);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataX509AdoptCert",
-                            xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecOpenSSLKeyDataX509AdoptCert", xmlSecKeyDataKlassGetName(id));
         X509_free(cert);
+        xmlSecKeyDataDestroy(data);
         return(-1);
     }
+    cert = NULL; /* owned by data now */
 
-    ret = xmlSecOpenSSLKeyDataX509VerifyAndExtractKey(data, key, keyInfoCtx);
+    ret = xmlSecOpenSSLVerifyAndAdoptX509KeyData(key, data, keyInfoCtx);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLKeyDataX509VerifyAndExtractKey",
-                            xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecOpenSSLVerifyAndAdoptX509KeyData", xmlSecKeyDataKlassGetName(id));
+        xmlSecKeyDataDestroy(data);
         return(-1);
+    } else if(ret != 1) {
+        /* no errors but key was not found and data was not adopted */
+        xmlSecKeyDataDestroy(data);
+        return(0);
     }
+    data = NULL; /* owned by key now */
+
+    /* success */
     return(0);
 }
+
+#else /* XMLSEC_NO_X509 */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_X509 */

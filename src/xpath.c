@@ -1,23 +1,16 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:xpath
- * @Short_description: XPath transform implementation.
- * @Stability: Private
- *
- *
+ * @addtogroup xmlsec_core_transforms
+ * @brief XPath transform implementation.
  */
-
 #include "globals.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #include <libxml/tree.h>
@@ -27,39 +20,51 @@
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/xmltree.h>
-#include <xmlsec/keys.h>
 #include <xmlsec/list.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
 
 #include "cast_helpers.h"
 
-/**************************************************************************
- *
- * xmlSecXPathHereFunction:
- * @ctxt:               the ponter to XPath context.
- * @nargs:              the arguments number.
- *
- * The implementation of XPath "here()" function.
- * See xmlXPtrHereFunction() in xpointer.c. the only change is that
+/**
+ * @brief Implements the XPath here() function.
+ * @details The implementation of XPath "here()" function.
+ * See xmlXPtrHereFunction() in xpointer.c. The only change is that
  * we return NodeSet instead of NodeInterval.
- *
- *****************************************************************************/
+ * @param ctxt the pointer to XPath context.
+ * @param nargs the arguments number.
+ */
 static void
 xmlSecXPathHereFunction(xmlXPathParserContextPtr ctxt, int nargs) {
+    xmlXPathObjectPtr obj;
+    int ret;
+
     CHECK_ARITY(0);
 
     if((ctxt == NULL) || (ctxt->context == NULL) || (ctxt->context->here == NULL)) {
         XP_ERROR(XPTR_SYNTAX_ERROR);
     }
-    valuePush(ctxt, xmlXPathNewNodeSet(ctxt->context->here));
+    obj = xmlXPathNewNodeSet(ctxt->context->here);
+    if(obj == NULL) {
+        XP_ERROR(XPATH_MEMORY_ERROR);
+    }
+    ret = valuePush(ctxt, obj);
+    if(ret < 0) {
+#if (LIBXML_VERSION < 21100)
+        /* libxml2 < 2.11 does not free the object on a valuePush failure
+         * https://github.com/GNOME/libxml2/commit/85bc313e7996c06d52b6f6f5c6a467ff3a148e75
+         */
+        xmlXPathFreeObject(obj);
+#endif /* (LIBXML_VERSION < 21100) */
+        XP_ERROR(XPATH_MEMORY_ERROR);
+    }
 }
 
-/**************************************************************************
+/******************************************************************************
  *
  * XPath/XPointer data
  *
- *****************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecXPathData                 xmlSecXPathData,
                                                 *xmlSecXPathDataPtr;
 typedef enum {
@@ -106,17 +111,10 @@ xmlSecXPathDataCreate(xmlSecXPathDataType type) {
     switch(data->type) {
     case xmlSecXPathDataTypeXPath:
     case xmlSecXPathDataTypeXPath2:
+    case xmlSecXPathDataTypeXPointer:
         data->ctx = xmlXPathNewContext(NULL); /* we'll set doc in the context later */
         if(data->ctx == NULL) {
             xmlSecXmlError("xmlXPathNewContext", NULL);
-            xmlSecXPathDataDestroy(data);
-            return(NULL);
-        }
-        break;
-    case xmlSecXPathDataTypeXPointer:
-        data->ctx = xmlXPtrNewContext(NULL, NULL, NULL); /* we'll set doc in the context later */
-        if(data->ctx == NULL) {
-            xmlSecXmlError("xmlXPtrNewContext", NULL);
             xmlSecXPathDataDestroy(data);
             return(NULL);
         }
@@ -170,7 +168,7 @@ xmlSecXPathDataRegisterNamespaces(xmlSecXPathDataPtr data, xmlNodePtr node) {
     for(cur = node; cur != NULL; cur = cur->parent) {
         for(ns = cur->nsDef; ns != NULL; ns = ns->next) {
             /* check that we have no other namespace with same prefix already */
-            if((ns->prefix != NULL) && (xmlXPathNsLookup(data->ctx, ns->prefix) == NULL)){
+            if((ns->prefix != NULL) && (xmlXPathNsLookup(data->ctx, ns->prefix) == NULL)) {
                 ret = xmlXPathRegisterNs(data->ctx, ns->prefix, ns->href);
                 if(ret != 0) {
                     xmlSecXmlError2("xmlXPathRegisterNs", NULL,
@@ -193,7 +191,7 @@ xmlSecXPathDataNodeRead(xmlSecXPathDataPtr data, xmlNodePtr node) {
     xmlSecAssert2(data->ctx != NULL, -1);
     xmlSecAssert2(node != NULL, -1);
 
-    ret = xmlSecXPathDataRegisterNamespaces (data, node);
+    ret = xmlSecXPathDataRegisterNamespaces(data, node);
     if(ret < 0) {
         xmlSecInternalError("xmlSecXPathDataRegisterNamespaces", NULL);
         return(-1);
@@ -223,11 +221,36 @@ xmlSecXPathDataExecute(xmlSecXPathDataPtr data, xmlDocPtr doc, xmlNodePtr hereNo
     /* do not forget to set the doc */
     data->ctx->doc = doc;
 
+    /*
+     * Set the document root node (the document node itself) as the context
+     * node and the context size to 1. Per the xmldsig-filter2 REC (sec 3.3)
+     * the filter expressions are evaluated with the document root node as
+     * the context node, context position and size 1. The same context is
+     * used for the original XPath and XPointer transforms; the original
+     * XPath expression is wrapped into an absolute path, so it is not
+     * affected by the context node.
+     */
+    if(xmlXPathSetContextNode((xmlNodePtr)doc, data->ctx) != 0) {
+        xmlSecXmlError("xmlXPathSetContextNode", NULL);
+        return(NULL);
+    }
+    data->ctx->contextSize = 1;
+    data->ctx->proximityPosition = 1;
+
+    /* always register here(); not all libxml2 versions support unregistering with NULL */
+    if(xmlXPathRegisterFunc(data->ctx, (xmlChar *)"here", xmlSecXPathHereFunction) < 0) {
+        xmlSecXmlError("xmlXPathRegisterFunc", NULL);
+        return(NULL);
+    }
+
     /* here function works only on the same document */
     if(hereNode->doc == doc) {
-        xmlXPathRegisterFunc(data->ctx, (xmlChar *)"here", xmlSecXPathHereFunction);
         data->ctx->here = hereNode;
         data->ctx->xptr = 1;
+    } else {
+        /* clear any stale "here" node/xptr flag left over from a previous execution */
+        data->ctx->here = NULL;
+        data->ctx->xptr = 0;
     }
 
     /* execute xpath or xpointer expression */
@@ -236,16 +259,14 @@ xmlSecXPathDataExecute(xmlSecXPathDataPtr data, xmlDocPtr doc, xmlNodePtr hereNo
     case xmlSecXPathDataTypeXPath2:
         xpathObj = xmlXPathEvalExpression(data->expr, data->ctx);
         if(xpathObj == NULL) {
-            xmlSecXmlError2("xmlXPathEvalExpression", NULL,
-                            "expr=%s", xmlSecErrorsSafeString(data->expr));
+            xmlSecXmlError2("xmlXPathEvalExpression", NULL, "expr=%s", xmlSecErrorsSafeString(data->expr));
             return(NULL);
         }
         break;
     case xmlSecXPathDataTypeXPointer:
         xpathObj = xmlXPtrEval(data->expr, data->ctx);
         if(xpathObj == NULL) {
-            xmlSecXmlError2("xmlXPtrEval", NULL,
-                            "expr=%s", xmlSecErrorsSafeString(data->expr));
+            xmlSecXmlError2("xmlXPtrEval", NULL, "expr=%s", xmlSecErrorsSafeString(data->expr));
             return(NULL);
         }
         break;
@@ -254,17 +275,19 @@ xmlSecXPathDataExecute(xmlSecXPathDataPtr data, xmlDocPtr doc, xmlNodePtr hereNo
         return(NULL);
     }
 
-    /* sometime LibXML2 returns an empty nodeset or just NULL, we want
-    to reserve NULL for our own purposes so we simply create an empty
-    node set here */
+    /* A Reference URI must resolve to a node set; if the expression did not
+     * evaluate to a node set (e.g. it evaluated to a boolean, number, or
+     * string), report an error instead of silently substituting an empty node
+     * set, which would cause a legitimate reference to resolve to nothing.
+     * Note that libxml2 returns an (empty) node set for expressions that match
+     * no nodes, so a NULL nodesetval here means the result was not a node set
+     * at all. */
     if(xpathObj->nodesetval == NULL) {
-        xpathObj->nodesetval = xmlXPathNodeSetCreate(NULL);
-        if(xpathObj->nodesetval == NULL) {
-            xmlXPathFreeObject(xpathObj);
-            xmlSecXmlError2("xmlXPathNodeSetCreate", NULL,
-                            "expr=%s", xmlSecErrorsSafeString(data->expr));
-            return(NULL);
-        }
+        xmlSecInternalError2("xmlSecXPathDataExecute", NULL,
+                            "expression did not evaluate to a node set, expr=%s",
+                            xmlSecErrorsSafeString(data->expr));
+        xmlXPathFreeObject(xpathObj);
+        return(NULL);
     }
 
     nodes = xmlSecNodeSetCreate(doc, xpathObj->nodesetval, data->nodeSetType);
@@ -281,11 +304,11 @@ xmlSecXPathDataExecute(xmlSecXPathDataPtr data, xmlDocPtr doc, xmlNodePtr hereNo
 }
 
 
-/**************************************************************************
+/******************************************************************************
  *
  * XPath data list
  *
- *****************************************************************************/
+  *****************************************************************************/
 #define xmlSecXPathDataListId   \
         xmlSecXPathDataListGetKlass()
 static xmlSecPtrListId  xmlSecXPathDataListGetKlass             (void);
@@ -341,8 +364,7 @@ xmlSecXPathDataListExecute(xmlSecPtrListPtr dataList, xmlDocPtr doc,
 
         tmp2 = xmlSecNodeSetAdd(res, tmp, data->nodeSetOp);
         if(tmp2 == NULL) {
-            xmlSecInternalError2("xmlSecNodeSetAdd", NULL,
-                "nodeSetOp=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(data->nodeSetOp));
+            xmlSecInternalError2("xmlSecNodeSetAdd", NULL, "nodeSetOp=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(data->nodeSetOp));
             if((res != NULL) && (res != nodes)) {
                 xmlSecNodeSetDestroy(res);
             }
@@ -361,7 +383,7 @@ xmlSecXPathDataListExecute(xmlSecPtrListPtr dataList, xmlDocPtr doc,
  *
  * xmlSecTransform + xmlSecXPathDataList
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(XPath, xmlSecPtrList)
 #define xmlSecXPathSize XMLSEC_TRANSFORM_SIZE(XPath)
 
@@ -440,7 +462,7 @@ xmlSecTransformXPathExecute(xmlSecTransformPtr transform, int last,
  *
  * XPath transform
  *
- *****************************************************************************/
+  *****************************************************************************/
 static int              xmlSecTransformXPathNodeRead    (xmlSecTransformPtr transform,
                                                          xmlNodePtr node,
                                                          xmlSecTransformCtxPtr transformCtx);
@@ -473,13 +495,11 @@ static xmlSecTransformKlass xmlSecTransformXPathKlass = {
 };
 
 /**
- * xmlSecTransformXPathGetKlass:
- *
- * The XPath transform evaluates given XPath expression and
+ * @brief Gets the XPath transform klass.
+ * @details The XPath transform evaluates given XPath expression and
  * intersects the result with the previous nodes set. See
  * http://www.w3.org/TR/xmldsig-core/#sec-XPath for more details.
- *
- * Returns: XPath transform id.
+ * @return XPath transform klass.
  */
 xmlSecTransformId
 xmlSecTransformXPathGetKlass(void) {
@@ -494,8 +514,8 @@ xmlSecTransformXPathNodeRead(xmlSecTransformPtr transform, xmlNodePtr node, xmlS
     xmlSecXPathDataPtr data;
     xmlNodePtr cur;
     xmlChar* tmp;
-    xmlSecSize tmpSize;
-    int tmpLen;
+    int totalLen, dataLen, tmplLen;
+    xmlSecSize totalSize;
     int ret;
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecTransformXPathId), -1);
@@ -541,20 +561,25 @@ xmlSecTransformXPathNodeRead(xmlSecTransformPtr transform, xmlNodePtr node, xmlS
 
     /* create full XPath expression */
     xmlSecAssert2(data->expr != NULL, -1);
-    tmpLen = xmlStrlen(data->expr) + xmlStrlen(BAD_CAST XMLSEC_TRANSFORM_XPATH_TMPL) + 1;
-    XMLSEC_SAFE_CAST_INT_TO_SIZE(tmpLen, tmpSize, return(-1), NULL);
-
-    tmp = (xmlChar*) xmlMalloc(sizeof(xmlChar) * tmpSize);
-    if(tmp == NULL) {
-        xmlSecMallocError(sizeof(xmlChar) * tmpSize,
-                          xmlSecTransformGetName(transform));
+    dataLen = xmlStrlen(data->expr);
+    tmplLen = xmlStrlen(BAD_CAST XMLSEC_TRANSFORM_XPATH_TMPL);
+    if(dataLen > (INT_MAX - tmplLen - 1)) {
+        xmlSecInvalidSizeError("size", (xmlSecSize)dataLen, (xmlSecSize)(INT_MAX - tmplLen - 1), NULL);
         return(-1);
     }
-    ret = xmlStrPrintf(tmp, tmpLen, XMLSEC_TRANSFORM_XPATH_TMPL, (char*)data->expr);
+    totalLen = dataLen + tmplLen + 1;
+    XMLSEC_SAFE_CAST_INT_TO_SIZE(totalLen, totalSize, return(-1), NULL);
+
+    tmp = (xmlChar*) xmlMalloc(sizeof(xmlChar) * totalSize);
+    if(tmp == NULL) {
+        xmlSecMallocError(sizeof(xmlChar) * totalSize, xmlSecTransformGetName(transform));
+        return(-1);
+    }
+    ret = xmlStrPrintf(tmp, totalLen, XMLSEC_TRANSFORM_XPATH_TMPL, (char*)data->expr);
     if(ret < 0) {
-       xmlSecXmlError("xmlStrPrintf", xmlSecTransformGetName(transform));
-       xmlFree(tmp);
-       return(-1);
+        xmlSecXmlError("xmlStrPrintf", xmlSecTransformGetName(transform));
+        xmlFree(tmp);
+        return(-1);
     }
     xmlFree(data->expr);
     data->expr = tmp;
@@ -576,7 +601,7 @@ xmlSecTransformXPathNodeRead(xmlSecTransformPtr transform, xmlNodePtr node, xmlS
  *
  * XPath2 transform
  *
- *****************************************************************************/
+  *****************************************************************************/
 static int              xmlSecTransformXPath2NodeRead   (xmlSecTransformPtr transform,
                                                          xmlNodePtr node,
                                                          xmlSecTransformCtxPtr transformCtx);
@@ -608,11 +633,9 @@ static xmlSecTransformKlass xmlSecTransformXPath2Klass = {
 };
 
 /**
- * xmlSecTransformXPath2GetKlass:
- *
- * The XPath2 transform (http://www.w3.org/TR/xmldsig-filter2/).
- *
- * Returns: XPath2 transform klass.
+ * @brief Gets the XPath2 transform klass.
+ * @details The XPath2 transform (http://www.w3.org/TR/xmldsig-filter2/).
+ * @return XPath2 transform klass.
  */
 xmlSecTransformId
 xmlSecTransformXPath2GetKlass(void) {
@@ -695,6 +718,12 @@ xmlSecTransformXPath2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node, xml
         xmlSecUnexpectedNodeError(cur, xmlSecTransformGetName(transform));
         return(-1);
     }
+
+    /* check that we have at least one XPath node */
+    if(xmlSecPtrListGetSize(dataList) == 0) {
+        xmlSecInvalidNodeContentError(node, xmlSecTransformGetName(transform), "empty");
+        return(-1);
+    }
     return(0);
 }
 
@@ -702,7 +731,7 @@ xmlSecTransformXPath2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node, xml
  *
  * XPointer transform
  *
- *****************************************************************************/
+  *****************************************************************************/
 static int              xmlSecTransformXPointerNodeRead (xmlSecTransformPtr transform,
                                                          xmlNodePtr node,
                                                          xmlSecTransformCtxPtr transformCtx);
@@ -734,12 +763,10 @@ static xmlSecTransformKlass xmlSecTransformXPointerKlass = {
 };
 
 /**
- * xmlSecTransformXPointerGetKlass:
- *
- * The XPointer transform klass
- * (http://www.ietf.org/internet-drafts/draft-eastlake-xmldsig-uri-02.txt).
- *
- * Returns: XPointer transform klass.
+ * @brief Gets the XPointer transform klass.
+ * @details The XPointer transform klass
+ * (https://www.rfc-editor.org/rfc/rfc9231.html).
+ * @return XPointer transform klass.
  */
 xmlSecTransformId
 xmlSecTransformXPointerGetKlass(void) {
@@ -747,15 +774,13 @@ xmlSecTransformXPointerGetKlass(void) {
 }
 
 /**
- * xmlSecTransformXPointerSetExpr:
- * @transform:          the pointer to XPointer transform.
- * @expr:               the XPointer expression.
- * @nodeSetType:        the type of evaluated XPointer expression.
- * @hereNode:           the pointer to "here" node.
- *
- * Sets the XPointer expression for an XPointer @transform.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Sets the XPointer expression for a transform.
+ * @details Sets the XPointer expression for an XPointer @p transform.
+ * @param transform the pointer to XPointer transform.
+ * @param expr the XPointer expression.
+ * @param nodeSetType the type of evaluated XPointer expression.
+ * @param hereNode the pointer to "here" node.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecTransformXPointerSetExpr(xmlSecTransformPtr transform, const xmlChar* expr,
@@ -768,8 +793,6 @@ xmlSecTransformXPointerSetExpr(xmlSecTransformPtr transform, const xmlChar* expr
     xmlSecAssert2(transform->hereNode == NULL, -1);
     xmlSecAssert2(expr != NULL, -1);
     xmlSecAssert2(hereNode != NULL, -1);
-
-    transform->hereNode = hereNode;
 
     dataList = xmlSecXPathGetCtx(transform);
     xmlSecAssert2(xmlSecPtrListCheckId(dataList, xmlSecXPathDataListId), -1);
@@ -810,6 +833,10 @@ xmlSecTransformXPointerSetExpr(xmlSecTransformPtr transform, const xmlChar* expr
     /* set correct node set type and operation */
     data->nodeSetOp     = xmlSecNodeSetIntersection;
     data->nodeSetType   = nodeSetType;
+
+    /* set the "here" node only after all fallible operations succeeded,
+     * so a failed call leaves the transform unmodified */
+    transform->hereNode = hereNode;
 
     return(0);
 }
@@ -882,7 +909,7 @@ xmlSecTransformXPointerNodeRead(xmlSecTransformPtr transform, xmlNodePtr node, x
  *
  * xmlSecTransform + xmlChar* (pointer to ID)
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(Visa3DHack, xmlChar*)
 #define xmlSecVisa3DHackSize XMLSEC_TRANSFORM_SIZE(Visa3DHack)
 
@@ -923,14 +950,12 @@ static xmlSecTransformKlass xmlSecTransformVisa3DHackKlass = {
 };
 
 /**
- * xmlSecTransformVisa3DHackGetKlass:
- *
- * The Visa3DHack transform klass. The only reason why we need this
- * is Visa3D protocol. It doesn't follow XML/XPointer/XMLDSig specs and allows
+ * @brief Gets the Visa3DHack transform klass.
+ * @details The Visa3DHack transform klass. The only reason why we need this
+ * is the Visa3D protocol. It doesn't follow XML/XPointer/XMLDSig specs and allows
  * invalid XPointer expressions in the URI attribute. Since we couldn't evaluate
- * such expressions thru XPath/XPointer engine, we need to have this hack here.
- *
- * Returns: Visa3DHack transform klass.
+ * such expressions through XPath/XPointer engine, we need to have this hack here.
+ * @return Visa3DHack transform klass.
  */
 xmlSecTransformId
 xmlSecTransformVisa3DHackGetKlass(void) {
@@ -938,13 +963,10 @@ xmlSecTransformVisa3DHackGetKlass(void) {
 }
 
 /**
- * xmlSecTransformVisa3DHackSetID:
- * @transform:          the pointer to Visa3DHack transform.
- * @id:                 the ID value.
- *
- * Sets the ID value for an Visa3DHack @transform.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Sets the ID value for a Visa3DHack @p transform.
+ * @param transform the pointer to Visa3DHack transform.
+ * @param id the ID value.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecTransformVisa3DHackSetID(xmlSecTransformPtr transform, const xmlChar* id) {
@@ -1004,6 +1026,12 @@ xmlSecTransformVisa3DHackExecute(xmlSecTransformPtr transform, int last,
     idPtr = xmlSecVisa3DHackGetCtx(transform);
     xmlSecAssert2(idPtr != NULL, -1);
     xmlSecAssert2((*idPtr) != NULL, -1);
+
+    /* if there are no input nodes we must have a "here" node to get the
+     * document from (in the normal flow inNodes is always set) */
+    if(transform->inNodes == NULL) {
+        xmlSecAssert2(transform->hereNode != NULL, -1);
+    }
 
     doc = (transform->inNodes != NULL) ? transform->inNodes->doc : transform->hereNode->doc;
     xmlSecAssert2(doc != NULL, -1);

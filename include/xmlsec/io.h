@@ -1,15 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Input uri transform and utility functions.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_IO_H__
-#define __XMLSEC_IO_H__
+#ifndef XMLSEC_IO_H
+#define XMLSEC_IO_H
+
+/**
+ * @defgroup xmlsec_core_io I/O
+ * @ingroup xmlsec_core
+ * @brief Input/output helper functions.
+ * @{
+ */
 
 #include <libxml/tree.h>
 #include <libxml/xmlIO.h>
@@ -31,15 +35,13 @@ XMLSEC_EXPORT int       xmlSecIORegisterCallbacks               (xmlInputMatchCa
                                                                  xmlInputReadCallback readFunc,
                                                                  xmlInputCloseCallback closeFunc);
 
-/********************************************************************
+/******************************************************************************
  *
  * Input URI transform
  *
- *******************************************************************/
+ *****************************************************************************/
 /**
- * xmlSecTransformInputURIId:
- *
- * The Input URI transform id.
+ * @brief The Input URI transform id.
  */
 #define xmlSecTransformInputURIId \
         xmlSecTransformInputURIGetKlass()
@@ -52,5 +54,6 @@ XMLSEC_EXPORT int       xmlSecTransformInputURIClose            (xmlSecTransform
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_IO_H__ */
+/** @} */ /* xmlsec_core_io */
 
+#endif /* XMLSEC_IO_H */

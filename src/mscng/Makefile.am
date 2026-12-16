@@ -21,19 +21,29 @@ libxmlsec1_mscng_la_CPPFLAGS = \
 libxmlsec1_mscng_la_SOURCES =\
 	app.c \
 	certkeys.c \
-	ciphers.c \
+	certkeys_dh.c \
+	certkeys_xdh.c \
+	certkeys_dsa.c \
+	der_encoded_value.c \
+	ciphers_cbc.c \
+	ciphers_gcm.c \
+	concatkdf.c \
 	crypto.c \
 	digests.c \
 	globals.h \
 	hmac.c \
+	kdf.c \
+	key_agrmnt.c \
 	keysstore.c \
 	kt_rsa.c \
-	kw_aes.c \
+	kw_rfc_3394.c \
 	kw_des.c \
+	private.h \
 	signatures.c \
 	symkeys.c \
 	x509.c \
 	x509vfy.c \
+	xmlsec-mingw.h \
 	$(NULL)
 
 libxmlsec1_mscng_la_LIBADD = \
@@ -41,6 +51,9 @@ libxmlsec1_mscng_la_LIBADD = \
 	$(LIBXSLT_LIBS) \
 	$(LIBXML_LIBS) \
 	../libxmlsec1.la \
+	$(NULL)
+
+libxmlsec1_mscng_la_DEPENDENCIES = \
 	$(NULL)
 
 libxmlsec1_mscng_la_LDFLAGS = \

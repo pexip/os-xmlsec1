@@ -1,0 +1,608 @@
+/**
+ * XML Security Library (http://www.aleksey.com/xmlsec).
+ *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
+ *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library unit tests main file.
+ */
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+
+/* must be included before any other xmlsec header */
+#include "xmlsec_unit_tests.h"
+
+#include <libxml/parser.h>
+
+#ifndef XMLSEC_NO_XSLT
+#include <libxslt/xslt.h>
+#include <libxslt/extensions.h>
+#include <libxslt/xsltInternals.h>
+#include <libxslt/xsltutils.h>
+#include <libxslt/security.h>
+#include <libexslt/exslt.h>
+#endif /* XMLSEC_NO_XSLT */
+
+#if defined(_MSC_VER) && defined(_CRTDBG_MAP_ALLOC)
+#include <crtdbg.h>
+#endif /*defined(_MSC_VER) && defined(_CRTDBG_MAP_ALLOC) */
+
+/* per-test log buffer */
+static char *  g_testLogBuffer;
+static size_t  g_testLogBufferLen;
+static size_t  g_testLogBufferCap;
+static void testXmlSecErrorsCallback(const char* file, int line, const char* func,
+        const char* errorObject, const char* errorSubject,
+        int reason, const char* msg);
+
+/* test group filter: if non-NULL, only the matching group runs */
+static const char * g_testGroupFilter;
+static int g_testGroupSkip;
+static int g_testGroupsMatched;
+
+#ifndef XMLSEC_NO_XSLT
+static xsltSecurityPrefsPtr xsltSecPrefs = NULL;
+#endif /* XMLSEC_NO_XSLT */
+
+
+#if defined(XMLSEC_WINDOWS) && defined(UNICODE) && defined(__MINGW32__)
+int wmain(int argc, wchar_t* argv[]);
+#endif /* defined(XMLSEC_WINDOWS) && defined(UNICODE) && defined(__MINGW32__) */
+
+
+#if defined(XMLSEC_WINDOWS) && defined(UNICODE)
+int wmain(int argc, wchar_t *argv[]) {
+#else /* defined(XMLSEC_WINDOWS) && defined(UNICODE) */
+int main(int argc, const char **argv) {
+#endif /* defined(XMLSEC_WINDOWS) && defined(UNICODE) */
+    int success = 1;
+    int res = 1;
+#if defined(XMLSEC_WINDOWS) && defined(UNICODE)
+    errno_t wcstombsRet;
+    char testGroupFilterBuf[256] = { '\0' };
+#endif /* defined(XMLSEC_WINDOWS) && defined(UNICODE) */
+
+#if defined(_MSC_VER) && defined(_CRTDBG_MAP_ALLOC)
+    _CrtMemState memStateAtStart;
+#endif /* defined(_MSC_VER) && defined(_CRTDBG_MAP_ALLOC) */
+
+    /* Init LibXML2 */
+    xmlInitParser();
+    LIBXML_TEST_VERSION
+
+    /* Init LibXSLT */
+#ifndef XMLSEC_NO_XSLT
+    /* disable everything */
+    xsltSecPrefs = xsltNewSecurityPrefs();
+    if(xsltSecPrefs == NULL) {
+        fprintf(stderr, "Error: xsltNewSecurityPrefs failed\n");
+        goto done;
+    }
+    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
+    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
+    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_CREATE_DIRECTORY, xsltSecurityForbid);
+    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_NETWORK,     xsltSecurityForbid);
+    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_NETWORK,    xsltSecurityForbid);
+    xsltSetDefaultSecurityPrefs(xsltSecPrefs);
+#endif /* XMLSEC_NO_XSLT */
+
+#if defined(_MSC_VER) && defined(_CRTDBG_MAP_ALLOC)
+    fprintf(stderr, "Enabling memory leaks detection\n");
+    /* Force libxml2 thread-local state allocation (xmlNewGlobalState)
+     * before the checkpoint. It is triggered lazily on the first
+     * xmlNewParserCtxt() via xmlDictCreate() -> xmlRandom(). */
+    {
+        xmlParserCtxtPtr warmupCtxt = xmlNewParserCtxt();
+        if(warmupCtxt != NULL) { xmlFreeParserCtxt(warmupCtxt); }
+    }
+    _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_CHECK_ALWAYS_DF | _CRTDBG_DELAY_FREE_MEM_DF);
+    _CrtMemCheckpoint(&memStateAtStart);
+#endif /* defined(_MSC_VER) && defined(_CRTDBG_MAP_ALLOC) */
+
+
+    /* check command line params */
+    if((argc > 2) || (argv == NULL)) {
+        fprintf(stderr, "Error: usage: xmlsec_unit_tests [test-group-name]\n");
+        goto done;
+    }
+    if(argc == 2) {
+#if defined(XMLSEC_WINDOWS) && defined(UNICODE)
+        wcstombsRet = wcstombs_s(NULL, testGroupFilterBuf, sizeof(testGroupFilterBuf), argv[1], sizeof(testGroupFilterBuf) - 1);
+        if(wcstombsRet != 0) {
+            fprintf(stderr, "Error: failed to convert the test group filter name\n");
+            goto done;
+        }
+        g_testGroupFilter = testGroupFilterBuf;
+#else /* defined(XMLSEC_WINDOWS) && defined(UNICODE) */
+        g_testGroupFilter = argv[1];
+#endif /* defined(XMLSEC_WINDOWS) && defined(UNICODE) */
+    }
+    xmlSecErrorsSetCallback(testXmlSecErrorsCallback);
+    /* run tests */
+    fprintf(stdout, "=================== Checking xmlsec-core =================================\n");
+
+    if (test_xmlsec() != 1) {
+        success = 0;
+    }
+    if (test_base64() != 1) {
+        success = 0;
+    }
+    if (test_bn() != 1) {
+        success = 0;
+    }
+    if (test_buffer() != 1) {
+        success = 0;
+    }
+    if (test_cast_helpers() != 1) {
+        success = 0;
+    }
+    if (test_list() != 1) {
+        success = 0;
+    }
+    if (test_transform_helpers() != 1) {
+        success = 0;
+    }
+#ifndef XMLSEC_NO_X509
+    if (test_xmlSecX509EscapedStringRead() != 1) {
+        success = 0;
+    }
+    if (test_xmlSecX509AttrValueStringRead() != 1) {
+        success = 0;
+    }
+    if (test_xmlSecX509NameRead() != 1) {
+        success = 0;
+    }
+    if (test_xmlSecX509SerialNumberRead() != 1) {
+        success = 0;
+    }
+    if (test_xmlSecKeyDataX509XmlRead() != 1) {
+        success = 0;
+    }
+#endif /* XMLSEC_NO_X509 */
+    if (test_nodeset() != 1) {
+        success = 0;
+    }
+    if (test_xmltree() != 1) {
+        success = 0;
+    }
+    if (test_templates() != 1) {
+        success = 0;
+    }
+
+    /* a filter that matches no group is a user error (e.g. a typo), not a pass */
+    if((g_testGroupFilter != NULL) && (g_testGroupsMatched == 0)) {
+        fprintf(stderr, "Error: no test group matched the filter \"%s\"\n", g_testGroupFilter);
+        success = 0;
+    }
+
+    if(success == 1) {
+        /* success! */
+        fprintf(stdout, "=================== Checking xmlsec-core: SUCCESS =================================\n");
+        res = 0;
+    } else {
+        fprintf(stdout, "=================== Checking xmlsec-core: FAILURE =================================\n");
+        res = 1;
+    }
+
+done:
+    xmlSecErrorsSetCallback(xmlSecErrorsDefaultCallback);
+    free(g_testLogBuffer);
+    g_testLogBuffer = NULL;
+    g_testGroupFilter = NULL;
+
+    /* shutdown LibXSLT / LibXML2 */
+#ifndef XMLSEC_NO_XSLT
+    xsltFreeSecurityPrefs(xsltSecPrefs);
+    xsltCleanupGlobals();
+#endif /* XMLSEC_NO_XSLT */
+    xmlCleanupParser();
+
+#if defined(_MSC_VER) && defined(_CRTDBG_MAP_ALLOC)
+    _CrtSetReportMode(_CRT_WARN,    _CRTDBG_MODE_FILE);
+    _CrtSetReportMode(_CRT_ERROR,   _CRTDBG_MODE_FILE);
+    _CrtSetReportMode(_CRT_ASSERT,  _CRTDBG_MODE_FILE);
+
+    _CrtSetReportFile(_CRT_WARN,    _CRTDBG_FILE_STDERR);
+    _CrtSetReportFile(_CRT_ERROR,   _CRTDBG_FILE_STDERR);
+    _CrtSetReportFile(_CRT_ASSERT,  _CRTDBG_FILE_STDERR);
+    {
+        _CrtMemState memStateNow, memStateDiff;
+        _CrtMemCheckpoint(&memStateNow);
+        if (_CrtMemDifference(&memStateDiff, &memStateAtStart, &memStateNow)
+            && ((ptrdiff_t)memStateDiff.lCounts[_NORMAL_BLOCK] > 0 || (ptrdiff_t)memStateDiff.lCounts[_CLIENT_BLOCK] > 0)) {
+            _CrtMemDumpAllObjectsSince(&memStateAtStart);
+            return(1);
+        }
+    }
+#endif /*  defined(_MSC_VER) && defined(_CRTDBG_MAP_ALLOC) */
+
+    return(res);
+}
+
+
+static void testLogReset(void) {
+    g_testLogBufferLen = 0;
+}
+
+static void testLogFlush(void) {
+    if (g_testLogBufferLen > 0) {
+        fwrite(g_testLogBuffer, 1, g_testLogBufferLen, stdout);
+        fflush(stdout);
+    }
+    g_testLogBufferLen = 0;
+}
+
+void testLog(const char* fmt, ...) {
+    /* Make coverity + C23 happy */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
+    va_list args = {0};
+#else /* defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L */
+    va_list args;
+#endif /* defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L */
+    char buf[8192];
+    int len;
+    char* newBuf;
+    size_t newCap;
+
+    if (fmt == NULL) return;
+
+    va_start(args, fmt);
+    len = vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+
+    if (len <= 0) return;
+    if ((size_t)len >= sizeof(buf)) {
+        /*
+         * The message did not fit into the local buffer; append a visible
+         * truncation marker so it is clear the tail of the message was cut.
+         */
+        const char truncMarker[] = " ... [truncated]";
+        const int truncMarkerLen = (int)sizeof(truncMarker) - 1;
+
+        len = (int)(sizeof(buf) - 1) - truncMarkerLen;
+        memcpy(buf + len, truncMarker, (size_t)truncMarkerLen);
+        len += truncMarkerLen;
+    }
+
+    if (g_testLogBufferLen + (size_t)len + 1 > g_testLogBufferCap) {
+        newCap = g_testLogBufferLen + (size_t)len + 1 + 4096;
+        newBuf = (char*)realloc(g_testLogBuffer, newCap);
+        /* On realloc failure the original buffer remains valid (realloc only
+         * frees the old block on success), so returning is safe; the message is
+         * dropped only under OOM, and falling back to fprintf() would bypass the
+         * test-log buffer used for pass/fail verification. */
+        if (newBuf == NULL) return;
+        g_testLogBuffer = newBuf;
+        g_testLogBufferCap = newCap;
+    }
+    memcpy(g_testLogBuffer + g_testLogBufferLen, buf, (size_t)len);
+    g_testLogBufferLen += (size_t)len;
+    g_testLogBuffer[g_testLogBufferLen] = '\0';
+}
+
+static void testXmlSecErrorsCallback(const char* file, int line, const char* func,
+        const char* errorObject, const char* errorSubject,
+        int reason, const char* msg) {
+    testLog("xmlsec error: func=%s:file=%s:line=%d:obj=%s:subj=%s:error=%d:%s\n",
+        (func != NULL) ? func : "unknown",
+        (file != NULL) ? file : "unknown",
+        line,
+        (errorObject != NULL) ? errorObject : "unknown",
+        (errorSubject != NULL) ? errorSubject : "unknown",
+        reason,
+        (msg != NULL) ? msg : "");
+}
+
+static const char * testsGroupName = NULL;
+static const char * testsName = NULL;
+static int testsStarted = 0;
+static int testsFinishedSuccess = 0;
+static int testsFinishedFailed = 0;
+
+void testGroupStart(const char * name) {
+    xmlSecAssert(name != NULL);
+
+    testsGroupName = name;
+    testsStarted = 0;
+    testsFinishedSuccess = 0;
+    testsFinishedFailed = 0;
+    if((g_testGroupFilter != NULL) && (strcmp(g_testGroupFilter, name) != 0)) {
+        g_testGroupSkip = 1;
+        return;
+    }
+    g_testGroupSkip = 0;
+    g_testGroupsMatched += 1;
+    fprintf(stdout, "=== STARTED TESTS FOR '%s'\n", testsGroupName);
+}
+
+int testGroupFinished(void) {
+    xmlSecAssert2(testsGroupName != NULL, 0);
+    if(g_testGroupSkip) {
+        g_testGroupSkip = 0;
+        testsGroupName = NULL;
+        return 1;
+    }
+    fprintf(stdout, "=== FINISHED TESTS FOR '%s': TOTAL=%d, SUCCESS=%d, FAILURE=%d, NOT FINISHED=%d\n",
+        testsGroupName,
+        testsStarted,
+        testsFinishedSuccess,
+        testsFinishedFailed,
+        (testsStarted - (testsFinishedSuccess + testsFinishedFailed))
+    );
+    testsGroupName = NULL;
+    return ((testsFinishedFailed == 0) && (testsStarted == testsFinishedSuccess)) ? 1 : 0;
+}
+
+void testStart(const char * name) {
+    xmlSecAssert(name != NULL);
+
+    if(g_testGroupSkip) { return; }
+    testsName = name;
+    testsStarted += 1;
+    testLogReset();
+    fprintf(stdout, "    %s ...\n", testsName);
+}
+
+void testFinishedSuccess(void) {
+    if(g_testGroupSkip) { return; }
+    if(testsName == NULL) {
+        /* the test is not (or no longer) in progress; do not count it */
+        return;
+    }
+    fprintf(stdout, "    %s     OK\n", testsName);
+    testLogReset();
+    testsFinishedSuccess += 1;
+    testsName = NULL;
+}
+
+void testFinishedFailure(void) {
+    if(g_testGroupSkip) { return; }
+    if(testsName == NULL) {
+        /* the test is not (or no longer) in progress; do not count it */
+        return;
+    }
+    fprintf(stdout, "    %s     FAILED\n", testsName);
+    testLogFlush();
+    testsFinishedFailed += 1;
+    testsName = NULL;
+}
+
+
+/******************************************************************************
+ *
+ * src/xmlsec.c: xmlSecStrlen / xmlSecCheckVersionExt
+ *
+ *****************************************************************************/
+static void
+test_xmlSecStrlen_null(void) {
+    testStart("xmlSecStrlen(NULL)");
+
+    if(xmlSecStrlen(NULL) != 0) {
+        testLog("Error: xmlSecStrlen(NULL) should return 0\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecStrlen_string(void) {
+    testStart("xmlSecStrlen(\"abc\")");
+
+    if(xmlSecStrlen(BAD_CAST "abc") != 3) {
+        testLog("Error: xmlSecStrlen(\"abc\") should return 3\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_exact_match(void) {
+    testStart("xmlSecCheckVersionExt exact match (self)");
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR,
+            XMLSEC_VERSION_SUBMINOR, xmlSecCheckVersionExactMatch) != 1) {
+        testLog("Error: exact match against own version should return 1\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_abi_compatible(void) {
+    testStart("xmlSecCheckVersionExt ABI compatible (self)");
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR,
+            XMLSEC_VERSION_SUBMINOR, xmlSecCheckVersionABICompatible) != 1) {
+        testLog("Error: ABI-compatible check against own version should return 1\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_major_mismatch(void) {
+    testStart("xmlSecCheckVersionExt major mismatch");
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR + 1, XMLSEC_VERSION_MINOR,
+            XMLSEC_VERSION_SUBMINOR, xmlSecCheckVersionExactMatch) != 0) {
+        testLog("Error: major version mismatch should return 0\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_invalid_mode(void) {
+    testStart("xmlSecCheckVersionExt invalid mode (default case)");
+
+    /* an out-of-range mode must be rejected (exercises the switch default) */
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR,
+            XMLSEC_VERSION_SUBMINOR, (xmlSecCheckVersionMode)99) != 0) {
+        testLog("Error: invalid mode should return 0\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_abi_lower_minor(void) {
+    testStart("xmlSecCheckVersionExt ABI compatible (lower minor)");
+
+    if(XMLSEC_VERSION_MINOR == 0) {
+        testLog("Info: lower-minor ABI check skipped because current minor is 0\n");
+        testFinishedSuccess();
+        return;
+    }
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR - 1,
+            XMLSEC_VERSION_SUBMINOR, xmlSecCheckVersionABICompatible) != 1) {
+        testLog("Error: ABI-compatible check with a lower minor version should return 1\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_abi_lower_subminor(void) {
+    testStart("xmlSecCheckVersionExt ABI compatible (lower subminor)");
+
+    if(XMLSEC_VERSION_SUBMINOR == 0) {
+        testLog("Info: lower-subminor ABI check skipped because current subminor is 0\n");
+        testFinishedSuccess();
+        return;
+    }
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR,
+            XMLSEC_VERSION_SUBMINOR - 1, xmlSecCheckVersionABICompatible) != 1) {
+        testLog("Error: ABI-compatible check with a lower subminor version should return 1\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_abi_higher_minor(void) {
+    testStart("xmlSecCheckVersionExt ABI compatible (higher minor)");
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR + 1,
+            XMLSEC_VERSION_SUBMINOR, xmlSecCheckVersionABICompatible) != 0) {
+        testLog("Error: ABI-compatible check with a higher minor version should return 0\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_abi_higher_subminor(void) {
+    testStart("xmlSecCheckVersionExt ABI compatible (higher subminor)");
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR,
+            XMLSEC_VERSION_SUBMINOR + 1, xmlSecCheckVersionABICompatible) != 0) {
+        testLog("Error: ABI-compatible check with a higher subminor version should return 0\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_exact_mismatch_minor_lower(void) {
+    testStart("xmlSecCheckVersionExt exact match (lower minor)");
+
+    if(XMLSEC_VERSION_MINOR == 0) {
+        testLog("Info: lower-minor exact-match check skipped because current minor is 0\n");
+        testFinishedSuccess();
+        return;
+    }
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR - 1,
+            XMLSEC_VERSION_SUBMINOR, xmlSecCheckVersionExactMatch) != 0) {
+        testLog("Error: exact match with a lower minor version should return 0\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_exact_mismatch_minor_higher(void) {
+    testStart("xmlSecCheckVersionExt exact match (higher minor)");
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR + 1,
+            XMLSEC_VERSION_SUBMINOR, xmlSecCheckVersionExactMatch) != 0) {
+        testLog("Error: exact match with a higher minor version should return 0\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_exact_mismatch_subminor_lower(void) {
+    testStart("xmlSecCheckVersionExt exact match (lower subminor)");
+
+    if(XMLSEC_VERSION_SUBMINOR == 0) {
+        testLog("Info: lower-subminor exact-match check skipped because current subminor is 0\n");
+        testFinishedSuccess();
+        return;
+    }
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR,
+            XMLSEC_VERSION_SUBMINOR - 1, xmlSecCheckVersionExactMatch) != 0) {
+        testLog("Error: exact match with a lower subminor version should return 0\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecCheckVersionExt_exact_mismatch_subminor_higher(void) {
+    testStart("xmlSecCheckVersionExt exact match (higher subminor)");
+
+    if(xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR,
+            XMLSEC_VERSION_SUBMINOR + 1, xmlSecCheckVersionExactMatch) != 0) {
+        testLog("Error: exact match with a higher subminor version should return 0\n");
+        testFinishedFailure();
+        return;
+    }
+    testFinishedSuccess();
+}
+
+int
+test_xmlsec(void) {
+    int success = 1;
+
+    testGroupStart("xmlsec core helpers");
+
+    test_xmlSecStrlen_null();
+    test_xmlSecStrlen_string();
+    test_xmlSecCheckVersionExt_exact_match();
+    test_xmlSecCheckVersionExt_abi_compatible();
+    test_xmlSecCheckVersionExt_major_mismatch();
+    test_xmlSecCheckVersionExt_invalid_mode();
+    test_xmlSecCheckVersionExt_abi_lower_minor();
+    test_xmlSecCheckVersionExt_abi_lower_subminor();
+    test_xmlSecCheckVersionExt_abi_higher_minor();
+    test_xmlSecCheckVersionExt_abi_higher_subminor();
+    test_xmlSecCheckVersionExt_exact_mismatch_minor_lower();
+    test_xmlSecCheckVersionExt_exact_mismatch_minor_higher();
+    test_xmlSecCheckVersionExt_exact_mismatch_subminor_lower();
+    test_xmlSecCheckVersionExt_exact_mismatch_subminor_higher();
+
+    if(testGroupFinished() != 1) { success = 0; }
+
+    return(success);
+}
