@@ -1,15 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Simple Big Numbers processing.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 #ifndef __XMLSEC_BN_H__
 #define __XMLSEC_BN_H__
+
+/**
+ * @defgroup xmlsec_core_bn Big Numbers
+ * @ingroup xmlsec_core
+ * @brief Big-number (arbitrary-precision integer) utility functions.
+ * @{
+ */
 
 #include <libxml/tree.h>
 
@@ -21,21 +25,22 @@
 extern "C" {
 #endif /* __cplusplus */
 
-typedef xmlSecBuffer                                            xmlSecBn,
-                                                                *xmlSecBnPtr;
+/**
+ * @brief Big Number (arbitrary-precision integer).
+ */
+typedef xmlSecBuffer                                            xmlSecBn;
+/**
+ * @brief Pointer to #xmlSecBn.
+ */
+typedef xmlSecBn                                                *xmlSecBnPtr;
 
 /**
- * xmlSecBnFormat:
- * @xmlSecBnBase64:             the base64 decoded binary blob.
- * @xmlSecBnHex:                the hex number.
- * @xmlSecBnDec:                the decimal number.
- *
- * The big numbers formats.
+ * @brief The big numbers formats.
  */
 typedef enum {
-    xmlSecBnBase64,
-    xmlSecBnHex,
-    xmlSecBnDec
+    xmlSecBnBase64,  /**< the base64 decoded binary blob. */
+    xmlSecBnHex,  /**< the hex number. */
+    xmlSecBnDec  /**< the decimal number. */
 } xmlSecBnFormat;
 
 XMLSEC_EXPORT xmlSecBnPtr       xmlSecBnCreate                  (xmlSecSize size);
@@ -97,5 +102,6 @@ XMLSEC_EXPORT int               xmlSecBnBlobSetNodeValue        (const xmlSecByt
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_BN_H__ */
+/** @} */ /** xmlsec_core_bn */
 
+#endif /* __XMLSEC_BN_H__ */

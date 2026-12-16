@@ -1,26 +1,20 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for precise wording.
- *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2003 America Online, Inc.  All rights reserved.
  */
 /**
- * SECTION:keysstore
- * @Short_description: Keys store implementation for NSS.
- * @Stability: Stable
- *
- * Nss keys store that uses Simple Keys Store under the hood. Uses the
- * Nss DB as a backing store for the finding keys, but the NSS DB is
- * not written to by the keys store.
- * So, if store->findkey is done and the key is not found in the simple
- * keys store, the NSS DB is looked up.
- * If store is called to adopt a key, that key is not written to the NSS
- * DB.
- * Thus, the NSS DB can be used to pre-load keys and becomes an alternate
- * source of keys for xmlsec
+ * @addtogroup xmlsec_nss_keysstore
+ * @brief Keys store implementation for NSS.
+ * @details Nss keys store that uses Simple Keys Store under the hood.
+ * Uses the NSS DB as a backing store for the finding keys, but the NSS DB is
+ * not written to by the keys store. So, if store->findkey is done and the key is
+ * not found in the simple keys store, the NSS DB is looked up. If store is called
+ * to adopt a key, that key is not written to the NSS DB. Thus, the NSS DB can be
+ * used to pre-load keys and becomes an alternate source of keys for xmlsec
  */
 #include "globals.h"
 
@@ -37,20 +31,23 @@
 #include <xmlsec/base64.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/keysmngr.h>
+#include <xmlsec/private.h>
 
 #include <xmlsec/nss/crypto.h>
 #include <xmlsec/nss/keysstore.h>
 #include <xmlsec/nss/x509.h>
 #include <xmlsec/nss/pkikeys.h>
 
+#include "private.h"
 #include "../cast_helpers.h"
-/****************************************************************************
+
+/******************************************************************************
  *
  * Nss Keys Store. Uses Simple Keys Store under the hood
  *
  * xmlSecKeyStore +  xmlSecKeyStorePtr(Simple Keys Store ptr)
  *
- ***************************************************************************/
+  *****************************************************************************/
 XMLSEC_KEY_STORE_DECLARE(NssKeysStore, xmlSecKeyStorePtr)
 #define xmlSecNssKeysStoreSize XMLSEC_KEY_STORE_SIZE(NssKeysStore)
 
@@ -58,6 +55,9 @@ static int                      xmlSecNssKeysStoreInitialize    (xmlSecKeyStoreP
 static void                     xmlSecNssKeysStoreFinalize      (xmlSecKeyStorePtr store);
 static xmlSecKeyPtr             xmlSecNssKeysStoreFindKey       (xmlSecKeyStorePtr store,
                                                                  const xmlChar* name,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
+static xmlSecKeyPtr            xmlSecNssKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store,
+                                                                 xmlSecKeyX509DataValuePtr x509Data,
                                                                  xmlSecKeyInfoCtxPtr keyInfoCtx);
 
 static xmlSecKeyStoreKlass xmlSecNssKeysStoreKlass = {
@@ -71,18 +71,15 @@ static xmlSecKeyStoreKlass xmlSecNssKeysStoreKlass = {
     xmlSecNssKeysStoreInitialize,       /* xmlSecKeyStoreInitializeMethod initialize; */
     xmlSecNssKeysStoreFinalize,         /* xmlSecKeyStoreFinalizeMethod finalize; */
     xmlSecNssKeysStoreFindKey,          /* xmlSecKeyStoreFindKeyMethod findKey; */
+    xmlSecNssKeysStoreFindKeyFromX509Data,  /* xmlSecKeyStoreFindKeyFromX509DataMethod findKeyFromX509Data; */
 
     /* reserved for the future */
     NULL,                               /* void* reserved0; */
-    NULL,                               /* void* reserved1; */
 };
 
 /**
- * xmlSecNssKeysStoreGetKlass:
- *
- * The Nss list based keys store klass.
- *
- * Returns: Nss list based keys store klass.
+ * @brief The Nss list based keys store klass.
+ * @return Nss list based keys store klass.
  */
 xmlSecKeyStoreId
 xmlSecNssKeysStoreGetKlass(void) {
@@ -90,13 +87,10 @@ xmlSecNssKeysStoreGetKlass(void) {
 }
 
 /**
- * xmlSecNssKeysStoreAdoptKey:
- * @store:              the pointer to Nss keys store.
- * @key:                the pointer to key.
- *
- * Adds @key to the @store.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Adds @p key to the @p store.
+ * @param store the pointer to Nss keys store.
+ * @param key the pointer to key.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecNssKeysStoreAdoptKey(xmlSecKeyStorePtr store, xmlSecKeyPtr key) {
@@ -113,31 +107,25 @@ xmlSecNssKeysStoreAdoptKey(xmlSecKeyStorePtr store, xmlSecKeyPtr key) {
 }
 
 /**
- * xmlSecNssKeysStoreLoad:
- * @store:              the pointer to Nss keys store.
- * @uri:                the filename.
- * @keysMngr:           the pointer to associated keys manager.
- *
- * Reads keys from an XML file.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Reads keys from an XML file.
+ * @param store the pointer to Nss keys store.
+ * @param uri the filename.
+ * @param keysMngr the pointer to associated keys manager.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecNssKeysStoreLoad(xmlSecKeyStorePtr store, const char *uri,
-                            xmlSecKeysMngrPtr keysMngr ATTRIBUTE_UNUSED) {
+                            xmlSecKeysMngrPtr keysMngr XMLSEC_ATTRIBUTE_UNUSED) {
     return(xmlSecSimpleKeysStoreLoad_ex(store, uri, keysMngr,
         xmlSecNssKeysStoreAdoptKey));
 }
 
 /**
- * xmlSecNssKeysStoreSave:
- * @store:              the pointer to Nss keys store.
- * @filename:           the filename.
- * @type:               the saved keys type (public, private, ...).
- *
- * Writes keys from @store to an XML file.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Writes keys from @p store to an XML file.
+ * @param store the pointer to Nss keys store.
+ * @param filename the filename.
+ * @param type the saved keys type (public, private, ...).
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecNssKeysStoreSave(xmlSecKeyStorePtr store, const char *filename, xmlSecKeyDataType type) {
@@ -185,8 +173,7 @@ xmlSecNssKeysStoreFinalize(xmlSecKeyStorePtr store) {
 }
 
 static xmlSecKeyPtr
-xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name,
-                          xmlSecKeyInfoCtxPtr keyInfoCtx) {
+xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKeyInfoCtxPtr keyInfoCtx) {
     xmlSecKeyStorePtr* ss;
     xmlSecKeyPtr key = NULL;
     xmlSecKeyPtr retval = NULL;
@@ -222,8 +209,7 @@ xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name,
      * symmetric keys using PK11_FindFixedKey
      */
     keyReq = &(keyInfoCtx->keyReq);
-    if (keyReq->keyType &
-        (xmlSecKeyDataTypePublic | xmlSecKeyDataTypePrivate)) {
+    if (keyReq->keyType & (xmlSecKeyDataTypePublic | xmlSecKeyDataTypePrivate)) {
         cert = CERT_FindCertByNickname (CERT_GetDefaultCertDB(), (char *)name);
         if (cert == NULL) {
             goto done;
@@ -256,49 +242,34 @@ xmlSecNssKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name,
         key = xmlSecKeyCreate();
         if (key == NULL) {
             xmlSecInternalError("xmlSecKeyCreate", NULL);
-            return (NULL);
+            goto done;
         }
 
+#ifndef XMLSEC_NO_X509
         x509Data = xmlSecKeyDataCreate(xmlSecNssKeyDataX509Id);
         if(x509Data == NULL) {
-            xmlSecInternalError("xmlSecKeyDataCreate",
-                                xmlSecTransformKlassGetName(xmlSecNssKeyDataX509Id));
+            xmlSecInternalError("xmlSecKeyDataCreate", NULL);
             goto done;
         }
 
         ret = xmlSecNssKeyDataX509AdoptKeyCert(x509Data, cert);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecNssKeyDataX509AdoptKeyCert",
-                                xmlSecKeyDataGetName(x509Data));
+            xmlSecInternalError("xmlSecNssKeyDataX509AdoptKeyCert", NULL);
             goto done;
         }
-        cert = CERT_DupCertificate(cert);
-        if (cert == NULL) {
-            xmlSecNssError("CERT_DupCertificate",
-                           xmlSecKeyDataGetName(x509Data));
-            goto done;
-        }
-
-        ret = xmlSecNssKeyDataX509AdoptCert(x509Data, cert);
-        if (ret < 0) {
-            xmlSecInternalError("xmlSecNssKeyDataX509AdoptCert",
-                                xmlSecKeyDataGetName(x509Data));
-            goto done;
-        }
-        cert = NULL;
+        cert = NULL; /* owned by x509 data */
+#endif /* XMLSEC_NO_X509 */
 
         ret = xmlSecKeySetValue(key, data);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecKeySetValue",
-                xmlSecKeyDataGetName(data));
+            xmlSecInternalError("xmlSecKeySetValue", NULL);
             goto done;
         }
         data = NULL;
 
         ret = xmlSecKeyAdoptData(key, x509Data);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecKeyAdoptData",
-                                xmlSecKeyDataGetName(x509Data));
+            xmlSecInternalError("xmlSecKeyAdoptData", NULL);
             goto done;
         }
         x509Data = NULL;
@@ -328,4 +299,50 @@ done:
     }
 
     return (retval);
+}
+
+static xmlSecKeyPtr
+xmlSecNssKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store, xmlSecKeyX509DataValuePtr x509Data,
+    xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
+#ifndef XMLSEC_NO_X509
+    xmlSecKeyStorePtr* simplekeystore;
+    xmlSecPtrListPtr keysList;
+    xmlSecKeyPtr key, res;
+
+    xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecNssKeysStoreId), NULL);
+    xmlSecAssert2(x509Data != NULL, NULL);
+    xmlSecAssert2(keyInfoCtx != NULL, NULL);
+
+    simplekeystore = xmlSecNssKeysStoreGetCtx(store);
+    xmlSecAssert2(((simplekeystore != NULL) && (*simplekeystore != NULL)), NULL);
+
+    keysList = xmlSecSimpleKeysStoreGetKeys(*simplekeystore);
+    if(keysList == NULL) {
+        xmlSecInternalError("xmlSecSimpleKeysStoreGetKeys", NULL);
+        return(NULL);
+    }
+
+    key = xmlSecNssX509FindKeyByValue(keysList, x509Data);
+    if(key == NULL) {
+        /* not found */
+        return(NULL);
+    }
+
+    /* since not all key stores can return key owned by someone else, we need to duplicate the key */
+    res = xmlSecKeyDuplicate(key);
+    if(res == NULL) {
+        xmlSecInternalError("xmlSecKeyDuplicate", NULL);
+        return(NULL);
+    }
+
+    return(res);
+#else  /* XMLSEC_NO_X509 */
+    xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecNssKeysStoreId), NULL);
+    xmlSecAssert2(x509Data != NULL, NULL);
+    xmlSecAssert2(keyInfoCtx != NULL, NULL);
+
+    xmlSecNotImplementedError("X509 support is disabled during compilation");
+    return(NULL);
+#endif /* XMLSEC_NO_X509 */
 }

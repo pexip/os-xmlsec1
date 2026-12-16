@@ -1,17 +1,9 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
- */
-/**
- * SECTION:version
- * @Short_description: Version macros.
- * @Stability: Stable
- *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 #ifndef __XMLSEC_VERSION_H__
 #define __XMLSEC_VERSION_H__
@@ -21,39 +13,27 @@ extern "C" {
 #endif /* __cplusplus */
 
 /**
- * XMLSEC_VERSION:
- *
- * The library version string in the format
- * "$major_number.$minor_number.$sub_minor_number".
+ * @brief The library version string in the format "$major_number.$minor_number.$sub_minor_number".
  */
 #define XMLSEC_VERSION            "@XMLSEC_VERSION@"
 
 /**
- * XMLSEC_VERSION_MAJOR:
- *
- * The library major version number.
+ * @brief The library major version number.
  */
 #define XMLSEC_VERSION_MAJOR        @XMLSEC_VERSION_MAJOR@
 
 /**
- * XMLSEC_VERSION_MINOR:
- *
- * The library minor version number.
+ * @brief The library minor version number.
  */
 #define XMLSEC_VERSION_MINOR        @XMLSEC_VERSION_MINOR@
 
 /**
- * XMLSEC_VERSION_SUBMINOR:
- *
- * The library sub-minor version number.
+ * @brief The library sub-minor version number.
  */
 #define XMLSEC_VERSION_SUBMINOR        @XMLSEC_VERSION_SUBMINOR@
 
 /**
- * XMLSEC_VERSION_INFO:
- *
- * The library version info string in the format
- * "$major_number+$minor_number:$sub_minor_number:$minor_number".
+ * @brief The library version info string in the format "$major_number+$minor_number:$sub_minor_number:$minor_number".
  */
 #define XMLSEC_VERSION_INFO        "@XMLSEC_VERSION_INFO@"
 
@@ -63,4 +43,3 @@ extern "C" {
 #endif /* __cplusplus */
 
 #endif /* __XMLSEC_VERSION_H__ */
-

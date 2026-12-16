@@ -1,21 +1,27 @@
-V	21140429175059Z		AFA28BB933ADDAAC	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/OU=Root CA/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21140429175238Z		AFA28BB933ADDAAD	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21140429175426Z		AFA28BB933ADDAAE	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/OU=Test Third Level DSA Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21140429175534Z		AFA28BB933ADDAAF	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/OU=Test Third Level RSA Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21140429175706Z		AFA28BB933ADDAB0	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/OU=Test Large RSA Key/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	140524175816Z		AFA28BB933ADDAB1	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/OU=Test Expired RSA Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21150209225409Z		AFA28BB933ADDAB2	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/OU=Test Third Level DSA 2048 Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21150209225453Z		AFA28BB933ADDAB3	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/OU=Test Third Level DSA 3072 Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21160105172612Z		AFA28BB933ADDAB4	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/CN=ECDSA secp256k1 Key/emailAddress=xmlsec@aleksey.com
-V	21170122220821Z		AFA28BB933ADDAB5	unknown	/C=US/ST=California/O=XML Security Library (http://www.aleksey.com/xmlsec)/CN=ECDSA secp256r1 Key/emailAddress=xmlsec@aleksey.com
-V	21220529223446Z		AFA28BB933ADDAB6	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=Test Third Level GOST2012 256 bits Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21220529224030Z		AFA28BB933ADDAB7	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=Test Third Level GOST2012 512 bits Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21220529235043Z		AFA28BB933ADDAB8	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=Test Third Level GOST2001 Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21221118201448Z		AFA28BB933ADDAB9	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=Test Third Level RSA Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	221214013642Z		AFA28BB933ADDABA	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=Test Expired RSA Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21221119024343Z		AFA28BB933ADDABB	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=Test Third Level DSA Certificate/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21230114035413Z		AFA28BB933ADDABC	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=ECDSA secp521r1 Key/CN=ECDSA secp521r1 Key/emailAddress=xmlsec@aleksey.com
-V	21230120193208Z		AFA28BB933ADDABD	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=ECDSA secp384r1 Key/emailAddress=xmlsec@aleksey.com
-V	21230202052913Z		AFA28BB933ADDABE	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=ECDSA secp256r1 Second Key/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21230202173122Z		AFA28BB933ADDABF	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=EC prime256v1 Key/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
-V	21230202173233Z		AFA28BB933ADDAC0	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=EC prime256v1 Second Key/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
+V	21260212220447Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F4E	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=Root CA/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
+V	21260212220742Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F4F	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/OU=Second level CA/CN=Aleksey Sanin/emailAddress=xmlsec@aleksey.com
+V	21260212221310Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F50	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key dsa-1024
+V	21260212221331Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F51	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key dsa-2048
+V	21260212221344Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F52	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key dsa-3072
+R	21260212221416Z	260308221416Z	7735EE487F6862DAF1B3956D961CCB0FA6F34F53	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key rsa-2048
+V	21260212221427Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F54	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key rsa-4096
+V	260322221537Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F55	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key rsa-expired
+V	21260212222020Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F56	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key ec-prime256v1
+V	21260212222028Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F57	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key ec-prime256v1-second
+V	21260212222034Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F58	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key ec-prime384v1
+V	21260212222039Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F59	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key ec-prime521v1
+V	21260212222535Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F5A	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key ml-dsa-44
+V	21260212222620Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F5B	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key ml-dsa-65
+V	21260212222631Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F5C	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key ml-dsa-87
+V	21260212222719Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F5D	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key slh-dsa-sha2-128f
+V	21260212222726Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F5E	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key slh-dsa-sha2-128s
+V	21260212222730Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F5F	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key slh-dsa-sha2-192f
+V	21260212222733Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F60	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key slh-dsa-sha2-192s
+V	21260212222740Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F61	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key slh-dsa-sha2-256f
+V	21260212222744Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F62	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key slh-dsa-sha2-256s
+V	21260213024451Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F63	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key gost-2001
+V	21260213024508Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F64	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key gost-2012-256
+V	21260213024911Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F65	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key gost-2012-512
+V	21260213165017Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F66	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key eddsa-ed25519
+V	21260213165024Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F67	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key eddsa-ed448
+V	21260219211737Z		7735EE487F6862DAF1B3956D961CCB0FA6F34F68	unknown	/C=US/ST=California/O=XML Security Library (http:\/\/www.aleksey.com\/xmlsec)/CN=Test Key ec-prime384v1-second

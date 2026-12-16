@@ -1,15 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * XML Parser transform and utility functions.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 #ifndef __XMLSEC_PARSER_H__
 #define __XMLSEC_PARSER_H__
+
+/**
+ * @defgroup xmlsec_core_parser XML Parser
+ * @ingroup xmlsec_core
+ * @brief XML parsing helper functions.
+ * @{
+ */
 
 #include <libxml/tree.h>
 
@@ -38,9 +42,7 @@ XMLSEC_EXPORT void              xmlSecParserSetDefaultOptions(int options);
 
 
 /**
- * xmlSecTransformXmlParserId:
- *
- * The XML Parser transform klass.
+ * @brief The XML Parser transform klass.
  */
 #define xmlSecTransformXmlParserId \
         xmlSecTransformXmlParserGetKlass()
@@ -51,5 +53,6 @@ XMLSEC_EXPORT xmlSecTransformId xmlSecTransformXmlParserGetKlass        (void);
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_PARSER_H__ */
+/** @} */ /** xmlsec_core_parser */
 
+#endif /* __XMLSEC_PARSER_H__ */

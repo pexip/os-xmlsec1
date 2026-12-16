@@ -1,26 +1,29 @@
+#
+# make all 			: builds everything
+# make check    	: runs all tests
+# make docs-build	: builds all docs (requires additional tools installed)
+# make tar-release  : builds distribution tar.gz (including docs)
+#
 NULL =
-
-SAFE_VERSION	= @XMLSEC_VERSION_SAFE@
-SUBDIRS 	    = include src
+SUBDIRS  = include src
 if XMLSEC_APPS
 SUBDIRS += apps
 endif
-if XMLSEC_MANS
-SUBDIRS += man
-endif
-if XMLSEC_DOCS
-SUBDIRS += docs
-endif
+SUBDIRS += man docs
+
+SAFE_VERSION	= @XMLSEC_VERSION_SAFE@
+
 TEST_APP 	    = apps/xmlsec1$(EXEEXT)
+UNIT_TEST_APP 	= apps/xmlsec_unit_tests$(EXEEXT)
 DEFAULT_CRYPTO	= @XMLSEC_DEFAULT_CRYPTO@
 
 bin_SCRIPTS 	= xmlsec1-config
 pkgconfig_DATA 	= xmlsec1.pc @XMLSEC_CRYPTO_PC_FILES_LIST@
 pkgconfigdir 	= $(libdir)/pkgconfig
-confexecdir	= $(libdir)
+confexecdir		= $(libdir)
 confexec_DATA 	= xmlsec1Conf.sh
-m4datadir	= $(datadir)/aclocal
-m4data_DATA	= xmlsec1.m4
+m4datadir		= $(datadir)/aclocal
+m4data_DATA		= xmlsec1.m4
 
 ACLOCAL_AMFLAGS	= -I m4
 
@@ -50,6 +53,7 @@ EXTRA_DIST = \
 	Copyright \
 	HACKING \
 	README.md \
+	AUTHORS.md \
 	xmlsec-openssl.pc.in \
 	xmlsec-nss.pc.in\
 	xmlsec-gnutls.pc.in \
@@ -71,37 +75,41 @@ EXTRA_CLEAN = \
 ABS_SRCDIR=@abs_srcdir@
 ABS_BUILDDIR=@abs_builddir@
 XMLSEC_OPENSSL_TEST_CONFIG=@OPENSSL_TEST_CONFIG@
+XMLSEC_OPENSSL_VERSION=@XMLSEC_OPENSSL_VERSION@
+
 if XMLSEC_NO_APPS_CRYPTO_DYNAMIC_LOADING
 PRECHECK_COMMANDS = \
 	export XMLSEC_OPENSSL_TEST_CONFIG="$(XMLSEC_OPENSSL_TEST_CONFIG)" && \
+	export XMLSEC_OPENSSL_VERSION="$(XMLSEC_OPENSSL_VERSION)" && \
 	cd $(ABS_SRCDIR) \
 	$(NULL)
 else
 PRECHECK_COMMANDS= \
 	export XMLSEC_OPENSSL_TEST_CONFIG="$(XMLSEC_OPENSSL_TEST_CONFIG)" && \
+	export XMLSEC_OPENSSL_VERSION="$(XMLSEC_OPENSSL_VERSION)" && \
 	export LD_LIBRARY_PATH="$(ABS_BUILDDIR)/src/.libs:$$LD_LIBRARY_PATH" && \
-	for i in $(XMLSEC_CRYPTO_LIST) ; do \
+	for i in $(XMLSEC_CHECK_CRYPTO_LIST) ; do \
 		export LTDL_LIBRARY_PATH="$(ABS_BUILDDIR)/src/$$i/.libs:$$LTDL_LIBRARY_PATH" ; \
 	done && \
 	cd $(ABS_SRCDIR) \
 	$(NULL)
 endif
+
 CHECK_CRYPTO_LIST = \
-	$(XMLSEC_CRYPTO_LIST) \
+	$(XMLSEC_CHECK_CRYPTO_LIST) \
 	$(NULL)
 
-docs: docs-man
-	@(cd docs && $(MAKE) docs)
 
-docs-clean:
-	@(cd docs && $(MAKE) clean)
+.PHONY: all check check-all check-info check-keys check-dsig check-enc docs-build
 
-docs-man:
-	@(cd man && $(MAKE) docs)
+all:
 
 check: check-all check-info
 
-check-all: $(TEST_APP)
+check-unit-tests: $(UNIT_TEST_APP)
+	@($(PRECHECK_COMMANDS) && $(ABS_BUILDDIR)/$(UNIT_TEST_APP))
+
+check-all: $(TEST_APP) check-unit-tests
 	for crypto in $(CHECK_CRYPTO_LIST) ; do \
 		make check-crypto-$$crypto || exit 1 ; \
 	done
@@ -133,9 +141,9 @@ check-crypto-%: $(TEST_APP)
 
 check-info:
 	@echo "---------------------------- ATTENTION -----------------------------------"
-	@echo "--- Some of the tests use resources located on external HTTP servers.  ---"
-	@echo "--- If you have no Internet connection or the external resource is not ---"
-	@echo "--- responding then the test will fail.                                ---"
+	@echo "--- Some tests use resources hosted on external HTTP servers.        ---"
+	@echo "--- If you lack an Internet connection or an external resource is    ---"
+	@echo "--- unavailable, the test will fail.                                ---"
 	@echo "---------------------------- ATTENTION -----------------------------------"
 
 check-keys: $(TEST_APP)
@@ -169,32 +177,31 @@ check-enc: $(TEST_APP)
 	)
 
 memcheck-res:
-	@grep -i 'ERROR SUMMARY' /tmp/*.log | sed 's/.*==.*== *//' | sort -u
-	@grep -i 'in use at exit' /tmp/*.log | sed 's/.*==.*== *//' | sort -u
-	@grep -i 'definitely lost:' /tmp/*.log | sed 's/.*==.*== *//' | sort -u
-	@grep -i 'indirectly lost:' /tmp/*.log | sed 's/.*==.*== *//' | sort -u
-	@grep -i 'possibly lost:' /tmp/*.log | sed 's/.*==.*== *//' | sort -u
-	@grep -i 'still reachable:' /tmp/*.log | sed 's/.*==.*== *//' | sort -u
+	@$(GREP) -i 'ERROR SUMMARY' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'in use at exit' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'definitely lost:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'indirectly lost:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'possibly lost:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'still reachable:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*==.*== *//' | $(SORT) -u
+	@$(GREP) -i 'used_suppression:' /tmp/xmlsec-test*/*.log | $(SED) 's/.*--.*-- *//' | $(SORT) -u
 
 memcheck: $(TEST_APP)
-	@(export DEBUG_MEMORY=1 && $(MAKE) check && $(MAKE) memcheck-res)
+	@(export DEBUG_MEMORY=1 && $(MAKE) $(AM_MAKEFLAGS) check && $(MAKE) $(AM_MAKEFLAGS) memcheck-res)
 
 memcheck-crypto-%: $(TEST_APP)
-	@(export DEBUG_MEMORY=1 && $(MAKE) check-crypto-$* && $(MAKE) memcheck-res)
+	@(export DEBUG_MEMORY=1 && $(MAKE) $(AM_MAKEFLAGS) check-crypto-$* && $(MAKE) $(AM_MAKEFLAGS) memcheck-res)
 
 perfcheck: $(TEST_APP)
-	@(export PERF_TEST=10 && $(MAKE) check)
+	@(export PERF_TEST=10 && $(MAKE) $(AM_MAKEFLAGS) check)
 
-dist-hook:
+# build docs before running make dist
+tar-release: docs-build
+	@(unset CDPATH && $(MAKE) $(AM_MAKEFLAGS) dist)
 
 cleantar:
 	@($(RM) -f xmlsec*.tar.gz COPYING.LIB)
 
-tar-release: clean cleantar
-	@(unset CDPATH && $(MAKE) dist)
 
-rpm: cleantar tar-release
-	@(unset CDPATH && rpmbuild -ta $(distdir).tar.gz)
-
-rpm-release: clean cleantar rpm
-
+docs-build: all
+	@$(MAKE) $(AM_MAKEFLAGS) -C man docs
+	@$(MAKE) $(AM_MAKEFLAGS) -C docs docs

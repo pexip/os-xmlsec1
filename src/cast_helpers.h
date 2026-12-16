@@ -1,19 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Internal header only used during the compilation,
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief Internal type casting helper macros.
  */
 #ifndef __XMLSEC_CAST_HELPERS_H__
 #define __XMLSEC_CAST_HELPERS_H__
 
 
 #ifndef XMLSEC_PRIVATE
-#error "private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "cast_helpers.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
 #endif /* XMLSEC_PRIVATE */
 
 #include <limits.h>
@@ -31,7 +31,7 @@
   * Main macros to help with casting, we assume that LL and ULL are the largest
   * possible types. All these macros assume that srcType is "bigger" than dstType.
   *
-  *****************************************************************************/
+   *****************************************************************************/
 #define XMLSEC_SAFE_CAST_MIN_MAX_CHECK(srcType, srcVal, srcFmt, dstType, dstVal, dstFmt, dstMin, dstMax, errorAction, errorObject) \
     if(((srcVal) < (srcType)(dstMin)) || ((srcVal) > (srcType)(dstMax))) {     \
         xmlSecImpossibleCastError(srcType, (srcVal), srcFmt,                   \
@@ -64,12 +64,18 @@
  *
  *  TO_BYTE
  *
- *****************************************************************************/
+  *****************************************************************************/
 
 /* Safe cast with limits check: int -> xmlSecByte (assume int >= byte) */
 #define XMLSEC_SAFE_CAST_INT_TO_BYTE(srcVal, dstVal, errorAction, errorObject) \
     XMLSEC_SAFE_CAST_MIN_MAX_CHECK(int, (srcVal), "%d",                        \
         xmlSecByte, (dstVal), "%d", 0, 255,                                    \
+        errorAction, (errorObject))
+
+/* Safe cast with limits check: unsigned int -> xmlSecByte (assume unsigned int > 0) */
+#define XMLSEC_SAFE_CAST_UINT_TO_BYTE(srcVal, dstVal, errorAction, errorObject) \
+    XMLSEC_SAFE_CAST_MAX_CHECK(unsigned int, (srcVal), "%u",                    \
+        xmlSecByte, (dstVal), "%d", 0, 255,                                     \
         errorAction, (errorObject))
 
 /* Safe cast with limits check: xmlSecSize -> xmlSecByte (assume xmlSecSize > 0) */
@@ -82,7 +88,7 @@
  *
  *  TO_INT
  *
- *****************************************************************************/
+  *****************************************************************************/
 
 /* Safe cast with limits check: unsigned int -> int (assume uint >= 0 and uint_max >= int_max) */
 #define XMLSEC_SAFE_CAST_UINT_TO_INT(srcVal, dstVal, errorAction, errorObject) \
@@ -148,7 +154,7 @@
  *
  *  TO_UINT
  *
- *****************************************************************************/
+  *****************************************************************************/
 
 /* Safe cast with limits check: int -> unsigned int (assume uint >= 0 and uint_max >= int_max) */
 #define XMLSEC_SAFE_CAST_INT_TO_UINT(srcVal, dstVal, errorAction, errorObject) \
@@ -190,7 +196,23 @@
  *
  *  TO_LONG
  *
- *****************************************************************************/
+  *****************************************************************************/
+
+ /* Safe cast with limits check: unsigned int -> long (assume uint >= 0) */
+#if (UINT_MAX > LONG_MAX)
+
+#define XMLSEC_SAFE_CAST_UINT_TO_LONG(srcVal, dstVal, errorAction, errorObject) \
+    XMLSEC_SAFE_CAST_MAX_CHECK(unsigned int, (srcVal), "%u",                    \
+        int, (dstVal), "%ld", LONG_MIN, LONG_MAX,                               \
+        errorAction, (errorObject))
+
+#else  /* UINT_MAX > LONG_MAX */
+
+#define XMLSEC_SAFE_CAST_UINT_TO_LONG(srcVal, dstVal, errorAction, errorObject) \
+    (dstVal) = (srcVal);
+
+#endif /* UINT_MAX > LONG_MAX */
+
 
 /* Safe cast with limits check: size_t -> long (assume size_t >= 0) */
 #if (SIZE_MAX > LONG_MAX)
@@ -227,7 +249,7 @@
  *
  *  TO_ULONG
  *
- *****************************************************************************/
+  *****************************************************************************/
 
 /* Safe cast with limits check: xmlSecSize -> unsigned long (assume ulong >= 0) */
 #if (XMLSEC_SIZE_MAX > ULONG_MAX)
@@ -265,7 +287,7 @@
  *
  *  TO_SIZE (to xmlSecSize)
  *
- *****************************************************************************/
+  *****************************************************************************/
 
 /* Safe cast with limits check: int -> xmlSecSize (assume xmlSecSize >= 0) */
 #if (INT_MAX > XMLSEC_SIZE_MAX)
@@ -332,26 +354,16 @@
 
 #endif /* (ULONG_MAX > XMLSEC_SIZE_MAX) */
 
-/* Safe cast with limits check: size_t -> xmlSecSize (assume size_t >= 0) */
-#if (SIZE_MAX > XMLSEC_SIZE_MAX)
-
-#define XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(srcVal, dstVal, errorAction, errorObject) \
-    XMLSEC_SAFE_CAST_MAX_CHECK(size_t, (srcVal), XMLSEC_SIZE_T_FMT,              \
-        xmlSecSize, (dstVal), XMLSEC_SIZE_FMT, XMLSEC_SIZE_MIN, XMLSEC_SIZE_MAX, \
-        errorAction, (errorObject))
-
-#else /* (SIZE_MAX > XMLSEC_SIZE_MAX) */
-
+/* Safe cast with limits check: size_t -> xmlSecSize (same type) */
 #define XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(srcVal, dstVal, errorAction, errorObject) \
     (dstVal) = (srcVal);
 
-#endif /* (SIZE_MAX > XMLSEC_SIZE_MAX) */
 
 /******************************************************************************
  *
  *  Helpers to create child struct with context
  *
- *****************************************************************************/
+  *****************************************************************************/
 #define XMLSEC_CHILD_STRUCT_DECLARE(name, postfix, baseType, ctxType, checkSizeFunc) \
 typedef struct _ ## xmlSec ## name ## postfix {                                    \
     baseType base;                                                                 \
@@ -373,7 +385,7 @@ static inline ctxType* xmlSec ## name ## GetCtx(baseType* obj) {                
  *
  *  Helpers to create transform struct and cast to transform context
  *
- *****************************************************************************/
+  *****************************************************************************/
 #define XMLSEC_TRANSFORM_DECLARE(name, ctxType)  \
     XMLSEC_CHILD_STRUCT_DECLARE(name, Transform, xmlSecTransform, ctxType, xmlSecTransformCheckSize)
 #define XMLSEC_TRANSFORM_SIZE(name) \
@@ -383,7 +395,7 @@ static inline ctxType* xmlSec ## name ## GetCtx(baseType* obj) {                
  *
  *  Helpers to create key data struct and cast to key data context
  *
- *****************************************************************************/
+  *****************************************************************************/
 #define XMLSEC_KEY_DATA_DECLARE(name, ctxType)  \
     XMLSEC_CHILD_STRUCT_DECLARE(name, KeyData, xmlSecKeyData, ctxType, xmlSecKeyDataCheckSize)
 #define XMLSEC_KEY_DATA_SIZE(name) \
@@ -393,7 +405,7 @@ static inline ctxType* xmlSec ## name ## GetCtx(baseType* obj) {                
  *
  *  Helpers to create key data store struct and cast to key store context
  *
- *****************************************************************************/
+  *****************************************************************************/
 #define XMLSEC_KEY_DATA_STORE_DECLARE(name, ctxType)  \
     XMLSEC_CHILD_STRUCT_DECLARE(name, KeyDataStore, xmlSecKeyDataStore, ctxType, xmlSecKeyDataStoreCheckSize)
 #define XMLSEC_KEY_DATA_STORE_SIZE(name) \
@@ -403,7 +415,7 @@ static inline ctxType* xmlSec ## name ## GetCtx(baseType* obj) {                
  *
  *  Helpers to create key store struct and cast to key store context
  *
- *****************************************************************************/
+  *****************************************************************************/
 #define XMLSEC_KEY_STORE_DECLARE(name, ctxType) \
     XMLSEC_CHILD_STRUCT_DECLARE(name, KeyStore, xmlSecKeyStore, ctxType, xmlSecKeyStoreCheckSize)
 #define XMLSEC_KEY_STORE_SIZE(name) \

@@ -1,20 +1,14 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:kw_des
- * @Short_description: DES Key Transport transforms implementation for OpenSSL.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_openssl_crypto
+ * @brief DES Key Transport transforms implementation for OpenSSL.
  */
-
-#ifndef XMLSEC_NO_DES
 #include "globals.h"
 
 #include <stdlib.h>
@@ -33,7 +27,7 @@
 
 #include <xmlsec/openssl/crypto.h>
 
-#include "../kw_aes_des.h"
+#include "../kw_helpers.h"
 #include "../cast_helpers.h"
 #include "openssl_compat.h"
 
@@ -41,12 +35,14 @@
 #include <openssl/core_names.h>
 #endif /* XMLSEC_OPENSSL_API_300 */
 
+#ifndef XMLSEC_NO_DES
 
-/*********************************************************************
+
+/******************************************************************************
  *
  * DES KW implementation
  *
- *********************************************************************/
+  *****************************************************************************/
 static int       xmlSecOpenSSLKWDes3GenerateRandom               (xmlSecTransformPtr transform,
                                                                  xmlSecByte * out,
                                                                  xmlSecSize outSize,
@@ -98,19 +94,19 @@ static int      xmlSecOpenSSLKWDes3Encrypt                      (const xmlSecByt
                                                                  int enc);
 
 
-/*********************************************************************
+/******************************************************************************
  *
  * Triple DES Key Wrap transform context
  *
- ********************************************************************/
+  *****************************************************************************/
 typedef xmlSecTransformKWDes3Ctx  xmlSecOpenSSLKWDes3Ctx,
                                  *xmlSecOpenSSLKWDes3CtxPtr;
 
-/*********************************************************************
+/******************************************************************************
  *
  * Triple DES Key Wrap transform
  *
- ********************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(OpenSSLKWDes3, xmlSecOpenSSLKWDes3Ctx)
 #define xmlSecOpenSSLKWDes3Size XMLSEC_TRANSFORM_SIZE(OpenSSLKWDes3)
 
@@ -151,11 +147,8 @@ static xmlSecTransformKlass xmlSecOpenSSLKWDes3Klass = {
 };
 
 /**
- * xmlSecOpenSSLTransformKWDes3GetKlass:
- *
- * The Triple DES key wrapper transform klass.
- *
- * Returns: Triple DES key wrapper transform klass.
+ * @brief The Triple DES key wrapper transform klass.
+ * @return Triple DES key wrapper transform klass.
  */
 xmlSecTransformId
 xmlSecOpenSSLTransformKWDes3GetKlass(void) {
@@ -237,7 +230,7 @@ xmlSecOpenSSLKWDes3SetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 
 static int
 xmlSecOpenSSLKWDes3Execute(xmlSecTransformPtr transform, int last,
-                           xmlSecTransformCtxPtr transformCtx ATTRIBUTE_UNUSED) {
+                           xmlSecTransformCtxPtr transformCtx XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecOpenSSLKWDes3CtxPtr ctx;
     int ret;
 
@@ -256,15 +249,15 @@ xmlSecOpenSSLKWDes3Execute(xmlSecTransformPtr transform, int last,
     return(0);
 }
 
-/*********************************************************************
+/******************************************************************************
  *
  * DES KW implementation
  *
- *********************************************************************/
+  *****************************************************************************/
 #ifndef XMLSEC_OPENSSL_API_300
 
 static int
-xmlSecOpenSSLKWDes3Sha1(xmlSecTransformPtr transform ATTRIBUTE_UNUSED,
+xmlSecOpenSSLKWDes3Sha1(xmlSecTransformPtr transform XMLSEC_ATTRIBUTE_UNUSED,
                        const xmlSecByte * in, xmlSecSize inSize,
                        xmlSecByte * out, xmlSecSize outSize,
                        xmlSecSize * outWritten) {
@@ -288,7 +281,7 @@ xmlSecOpenSSLKWDes3Sha1(xmlSecTransformPtr transform ATTRIBUTE_UNUSED,
 #else /* XMLSEC_OPENSSL_API_300 */
 
 static int
-xmlSecOpenSSLKWDes3Sha1(xmlSecTransformPtr transform ATTRIBUTE_UNUSED,
+xmlSecOpenSSLKWDes3Sha1(xmlSecTransformPtr transform XMLSEC_ATTRIBUTE_UNUSED,
                        const xmlSecByte * in, xmlSecSize inSize,
                        xmlSecByte * out, xmlSecSize outSize,
                        xmlSecSize * outWritten) {
@@ -319,7 +312,7 @@ xmlSecOpenSSLKWDes3Sha1(xmlSecTransformPtr transform ATTRIBUTE_UNUSED,
 
 
 static int
-xmlSecOpenSSLKWDes3GenerateRandom(xmlSecTransformPtr transform ATTRIBUTE_UNUSED,
+xmlSecOpenSSLKWDes3GenerateRandom(xmlSecTransformPtr transform XMLSEC_ATTRIBUTE_UNUSED,
                                  xmlSecByte * out, xmlSecSize outSize,
                                  xmlSecSize * outWritten) {
     int ret;
@@ -328,9 +321,9 @@ xmlSecOpenSSLKWDes3GenerateRandom(xmlSecTransformPtr transform ATTRIBUTE_UNUSED,
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize > 0, -1);
 
-    ret = RAND_priv_bytes_ex(xmlSecOpenSSLGetLibCtx(), out, outSize, XMLSEEC_OPENSSL_RAND_BYTES_STRENGTH);
-    if(ret != 1) {
-        xmlSecOpenSSLError2("RAND_priv_bytes_ex", NULL, "size=" XMLSEC_SIZE_FMT, outSize);
+    ret = xmlSecOpenSSLGenerateRandomBytes(out, outSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecOpenSSLGenerateRandomBytes", NULL);
         return(-1);
     }
     (*outWritten) = outSize;
@@ -431,6 +424,7 @@ xmlSecOpenSSLKWDes3Encrypt(const xmlSecByte* key, xmlSecSize keySize,
     EVP_CIPHER_CTX* cipherCtx = NULL;
     xmlSecSize size;
     int inLen, outLen, updateLen, finalLen;
+    xmlSecOpenSSLUInt len;
     int ret;
     int res = -1;
 
@@ -442,26 +436,26 @@ xmlSecOpenSSLKWDes3Encrypt(const xmlSecByte* key, xmlSecSize keySize,
     xmlSecAssert2(outSize >= inSize, -1);
     xmlSecAssert2(outWritten != NULL, -1);
 
-    ret = EVP_CIPHER_key_length(EVP_des_ede3_cbc());
-    if(ret <= 0) {
+    len = EVP_CIPHER_key_length(EVP_des_ede3_cbc());
+    if(len <= 0) {
         xmlSecOpenSSLError("EVP_CIPHER_key_length(EVP_des_ede3_cbc)", NULL);
         goto done;
     }
-    XMLSEC_SAFE_CAST_INT_TO_SIZE(ret, size, goto done, NULL);
+    XMLSEC_OPENSSL_SAFE_CAST_UINT_TO_SIZE(len, size, goto done, NULL);
     xmlSecAssert2(keySize == size, -1);
 
-    ret = EVP_CIPHER_iv_length(EVP_des_ede3_cbc());
-    if (ret <= 0) {
+    len = EVP_CIPHER_iv_length(EVP_des_ede3_cbc());
+    if (len <= 0) {
         xmlSecOpenSSLError("EVP_CIPHER_iv_length(EVP_des_ede3_cbc)", NULL);
         goto done;
     }
-    XMLSEC_SAFE_CAST_INT_TO_SIZE(ret, size, goto done, NULL);
+    XMLSEC_OPENSSL_SAFE_CAST_UINT_TO_SIZE(len, size, goto done, NULL);
     xmlSecAssert2(ivSize == size, -1);
 
 #ifndef XMLSEC_OPENSSL_API_300
     cipher = EVP_des_ede3_cbc();
 #else /* XMLSEC_OPENSSL_API_300 */
-    cipher = EVP_CIPHER_fetch(xmlSecOpenSSLGetLibCtx(), XMLSEEC_OPENSSL_CIPHER_NAME_DES3_EDE, NULL);
+    cipher = EVP_CIPHER_fetch(xmlSecOpenSSLGetLibCtx(), XMLSEC_OPENSSL_CIPHER_NAME_DES3_EDE, NULL);
     if(cipher == NULL) {
         xmlSecOpenSSLError("EVP_CIPHER_fetch(DES3_EDE)", NULL);
         goto done;
@@ -475,9 +469,9 @@ xmlSecOpenSSLKWDes3Encrypt(const xmlSecByte* key, xmlSecSize keySize,
         goto done;
     }
 
-    ret = EVP_CipherInit(cipherCtx, cipher, key, iv, enc);
+    ret = EVP_CipherInit_ex(cipherCtx, cipher, NULL, key, iv, enc);
     if(ret != 1) {
-        xmlSecOpenSSLError("EVP_CipherInit", NULL);
+        xmlSecOpenSSLError("EVP_CipherInit_ex", NULL);
         goto done;
     }
 
@@ -490,9 +484,9 @@ xmlSecOpenSSLKWDes3Encrypt(const xmlSecByte* key, xmlSecSize keySize,
         goto done;
     }
 
-    ret = EVP_CipherFinal(cipherCtx, out + updateLen, &finalLen);
+    ret = EVP_CipherFinal_ex(cipherCtx, out + updateLen, &finalLen);
     if(ret != 1) {
-        xmlSecOpenSSLError("EVP_CipherFinal", NULL);
+        xmlSecOpenSSLError("EVP_CipherFinal_ex", NULL);
         goto done;
     }
 
@@ -517,5 +511,9 @@ done:
 }
 
 
-#endif /* XMLSEC_NO_DES */
+#else /* XMLSEC_NO_DES */
 
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
+
+#endif /* XMLSEC_NO_DES */

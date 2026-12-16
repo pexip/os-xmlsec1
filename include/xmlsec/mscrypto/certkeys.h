@@ -1,21 +1,28 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
  */
 #ifndef __XMLSEC_MSCRYPTO_CERTKEYS_H__
 #define __XMLSEC_MSCRYPTO_CERTKEYS_H__
 
-#include <windows.h>
-#include <wincrypt.h>
+/**
+ * @defgroup xmlsec_mscrypto_certkeys MsCrypto Certificate Keys
+ * @ingroup xmlsec_mscrypto
+ * @brief Certificate-based key handling for the MsCrypto back-end.
+ * @{
+ */
 
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
+
+#include <windows.h>
+#include <wincrypt.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,6 +45,6 @@ XMLSEC_CRYPTO_EXPORT PCRYPT_KEY_PROV_INFO xmlSecMSCryptoKeyDataGetMSCryptoProvid
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_MSCRYPTO_PCCERT_CONTEXT_H__ */
+/** @} */ /** xmlsec_mscrypto_certkeys */
 
-
+#endif /* __XMLSEC_MSCRYPTO_CERTKEYS_H__ */

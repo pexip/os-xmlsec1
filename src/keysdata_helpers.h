@@ -1,47 +1,56 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Internal header only used during the compilation,
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief Internal helper functions for key data implementations.
  */
 #ifndef __XMLSEC_KEYSDATA_HELPERS_H__
 #define __XMLSEC_KEYSDATA_HELPERS_H__
 
 
 #ifndef XMLSEC_PRIVATE
-#error "private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "keysdata_helpers.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
 #endif /* XMLSEC_PRIVATE */
 
 #include <xmlsec/keysdata.h>
+#include <xmlsec/keysmngr.h>
+#include <xmlsec/transforms.h>
 
-/**************************************************************************
+
+XMLSEC_EXPORT void          xmlSecKeyDataDebugDumpImpl(xmlSecKeyDataPtr data, FILE* output);
+XMLSEC_EXPORT void          xmlSecKeyDataDebugXmlDumpImpl(xmlSecKeyDataPtr data, FILE* output);
+
+/******************************************************************************
  *
  * xmlSecKeyDataBinary (for HMAC, AES, DES, ...)
  *
  * xmlSecKeyData + xmlSecBuffer (key)
  *
- *************************************************************************/
+  *****************************************************************************/
+
+/******************************************************************************
+ *
+ * Binary key sizes (in bytes)
+ *
+  *****************************************************************************/
+#define XMLSEC_BINARY_KEY_BYTES_SIZE_128            ((xmlSecSize)16)
+#define XMLSEC_BINARY_KEY_BYTES_SIZE_192            ((xmlSecSize)24)
+#define XMLSEC_BINARY_KEY_BYTES_SIZE_256            ((xmlSecSize)32)
 
 /**
- * xmlSecKeyDataiBinary:
- * @keyData:            the key data (#xmlSecKeyData).
- * @buffer:             the key's binary (#xmlSecBuffer).
- *
- * The binary key data (e.g. HMAC key).
+ * @brief The binary key data (e.g. HMAC key).
  */
 typedef struct _xmlSecKeyDataBinary {
-    xmlSecKeyData  keyData;
-    xmlSecBuffer   buffer;
+    xmlSecKeyData  keyData;  /**< the key data (xmlSecKeyData). */
+    xmlSecBuffer   buffer;  /**< the key's binary (xmlSecBuffer). */
 } xmlSecKeyDataBinary;
 
 /**
- * xmlSecKeyDataBinarySize:
- *
- * The binary key data object size.
+ * @brief The binary key data object size.
  */
 #define xmlSecKeyDataBinarySize (sizeof(xmlSecKeyDataBinary))
 
@@ -73,68 +82,62 @@ XMLSEC_EXPORT void              xmlSecKeyDataBinaryValueDebugXmlDump    (xmlSecK
                                                                          FILE* output);
 
 
-#if !defined(XMLSEC_NO_DSA)
-/**************************************************************************
- *
- * Helper functions to read/write DSA keys
- *
- *************************************************************************/
-typedef struct _xmlSecKeyValueDsa {
-    xmlSecBuffer p;
-    xmlSecBuffer q;
-    xmlSecBuffer g;
-    xmlSecBuffer x;
-    xmlSecBuffer y;
-} xmlSecKeyValueDsa, *xmlSecKeyValueDsaPtr;
+#if !defined(XMLSEC_NO_EC)
+
+/* TODO: do we even need pub_x and pub_y? */
+typedef struct _xmlSecKeyValueEc {
+    xmlChar* curve;
+    xmlSecBuffer pubkey;
+    xmlSecBuffer pub_x;
+    xmlSecBuffer pub_y;
+} xmlSecKeyValueEc, *xmlSecKeyValueEcPtr;
 
 /**
- * xmlSecKeyDataDsaRead:
- * @id:                 the key data data.
- * @dsaValue:            the pointer to input @xmlSecKeyValueDsa.
- *
- * Creates xmlSecKeyData from @dsaValue
- *
- * Returns: the poitner to xmlSecKeyData or NULL if an error occurs.
+ * @brief Creates xmlSecKeyData from #ecValue.
+ * @param id the key data data.
+ * @param ecValue the pointer to input xmlSecKeyValueEc.
+ * @return the poitner to xmlSecKeyData or NULL if an error occurs.
  */
-typedef xmlSecKeyDataPtr       (*xmlSecKeyDataDsaRead)                  (xmlSecKeyDataId id,
-                                                                         xmlSecKeyValueDsaPtr dsaValue);
+typedef xmlSecKeyDataPtr       (*xmlSecKeyDataEcRead)                   (xmlSecKeyDataId id,
+                                                                         xmlSecKeyValueEcPtr ecValue);
 
 /**
- * xmlSecKeyDataDsaWrite:
- * @id:                 the key data data.
- * @data:               the pointer to input @xmlSecKeyData.
- * @dsaValue:            the pointer to input @xmlSecKeyValueDsa.
- * @writePrivateKey:    the flag indicating if private key component should be output or not.
- *
- * Writes @xmlSecKeyData to @xmlSecKeyValueDsa.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Writes xmlSecKeyData to xmlSecKeyValueEc.
+ * @param id the key data data.
+ * @param data the pointer to input xmlSecKeyData.
+ * @param c the pointer to input xmlSecKeyValueEc.
+ * @return 0 on success or a negative value if an error occurs.
  */
-typedef int                    (*xmlSecKeyDataDsaWrite)                 (xmlSecKeyDataId id,
+typedef int                    (*xmlSecKeyDataEcWrite)                  (xmlSecKeyDataId id,
                                                                          xmlSecKeyDataPtr data,
-                                                                         xmlSecKeyValueDsaPtr dsaValue,
-                                                                         int writePrivateKey);
+                                                                         xmlSecKeyValueEcPtr ecValue);
 
-XMLSEC_EXPORT int               xmlSecKeyDataDsaXmlRead                 (xmlSecKeyDataId id,
+
+XMLSEC_EXPORT int               xmlSecKeyDataEcPublicKeySplitComponents (xmlSecKeyValueEcPtr ecValue);
+XMLSEC_EXPORT int               xmlSecKeyDataEcPublicKeyCombineComponents (xmlSecKeyValueEcPtr ecValue);
+
+
+XMLSEC_EXPORT int               xmlSecKeyDataEcXmlRead                  (xmlSecKeyDataId id,
                                                                          xmlSecKeyPtr key,
                                                                          xmlNodePtr node,
                                                                          xmlSecKeyInfoCtxPtr keyInfoCtx,
-                                                                         xmlSecKeyDataDsaRead readFunc);
-XMLSEC_EXPORT int               xmlSecKeyDataDsaXmlWrite                (xmlSecKeyDataId id,
+                                                                         xmlSecKeyDataEcRead readFunc);
+XMLSEC_EXPORT int               xmlSecKeyDataEcXmlWrite                 (xmlSecKeyDataId id,
                                                                          xmlSecKeyPtr key,
                                                                          xmlNodePtr node,
                                                                          xmlSecKeyInfoCtxPtr keyInfoCtx,
                                                                          int base64LineSize,
                                                                          int addLineBreaks,
-                                                                         xmlSecKeyDataDsaWrite writeFunc);
-#endif /* !defined(XMLSEC_NO_DSA) */
+                                                                         xmlSecKeyDataEcWrite writeFunc);
+
+#endif /* !defined(XMLSEC_NO_EC) */
 
 #if !defined(XMLSEC_NO_RSA)
-/**************************************************************************
+/******************************************************************************
  *
  * Helper functions to read/write RSA keys
  *
- *************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecKeyValueRsa {
     xmlSecBuffer   modulus;
     xmlSecBuffer   publicExponent;
@@ -142,27 +145,21 @@ typedef struct _xmlSecKeyValueRsa {
 } xmlSecKeyValueRsa, *xmlSecKeyValueRsaPtr;
 
 /**
- * xmlSecKeyDataRsaRead:
- * @id:                 the key data data.
- * @dsaValue:            the pointer to input @xmlSecKeyValueRsa.
- *
- * Creates xmlSecKeyData from @dsaValue
- *
- * Returns: the poitner to xmlSecKeyData or NULL if an error occurs.
+ * @brief Creates xmlSecKeyData from #rsaValue.
+ * @param id the key data data.
+ * @param dsaValue the pointer to input xmlSecKeyValueRsa.
+ * @return the poitner to xmlSecKeyData or NULL if an error occurs.
  */
 typedef xmlSecKeyDataPtr       (*xmlSecKeyDataRsaRead)                  (xmlSecKeyDataId id,
                                                                          xmlSecKeyValueRsaPtr rsaValue);
 
 /**
- * xmlSecKeyDataRsaWrite:
- * @id:                 the key data data.
- * @data:               the pointer to input @xmlSecKeyData.
- * @dsaValue:            the pointer to input @xmlSecKeyValueRsa.
- * @writePrivateKey:    the flag indicating if private key component should be output or not.
- *
- * Writes @xmlSecKeyData to @xmlSecKeyValueRsa.
- *
- * Returns: 0 on success or a negative value if an error occurs.
+ * @brief Writes xmlSecKeyData to xmlSecKeyValueRsa.
+ * @param id the key data data.
+ * @param data the pointer to input xmlSecKeyData.
+ * @param dsaValue the pointer to input xmlSecKeyValueRsa.
+ * @param writePrivateKey the flag indicating if private key component should be output or not.
+ * @return 0 on success or a negative value if an error occurs.
  */
 typedef int                    (*xmlSecKeyDataRsaWrite)                 (xmlSecKeyDataId id,
                                                                          xmlSecKeyDataPtr data,
@@ -184,65 +181,164 @@ XMLSEC_EXPORT int               xmlSecKeyDataRsaXmlWrite                (xmlSecK
                                                                          xmlSecKeyDataRsaWrite writeFunc);
 #endif /* !defined(XMLSEC_NO_RSA) */
 
-#if !defined(XMLSEC_NO_X509)
-/**************************************************************************
+#if !defined(XMLSEC_NO_DH)
+/******************************************************************************
  *
- * Helper functions to read/write X509 Keys
+ * Helper functions to read/write DH keys
  *
- *************************************************************************/
-typedef struct _xmlSecKeyValueX509 {
-    xmlSecBuffer cert;
-    xmlSecBuffer crl;
-    xmlSecBuffer ski;
-    xmlChar* subject;
-    xmlChar* issuerName;
-    xmlChar* issuerSerial;
-} xmlSecKeyValueX509, *xmlSecKeyValueX509Ptr;
+  *****************************************************************************/
+typedef struct _xmlSecKeyValueDh {
+    xmlSecBuffer p;
+    xmlSecBuffer q;
+    xmlSecBuffer generator;
+    xmlSecBuffer public;
+    xmlSecBuffer seed;
+    xmlSecBuffer pgenCounter;
+} xmlSecKeyValueDh, *xmlSecKeyValueDhPtr;
 
 /**
- * xmlSecKeyDataX509Read:
- * @data:               the pointer to result @xmlSecKeyData.
- * @x509Value:          the pointer to input @xmlSecKeyValueX509.
- * @keysMngr:           the pointer to @xmlSecKeysMngr.
- * @flags:              the flags for certs processing.
- *
- * Creates xmlSecKeyData from @dsaValue
- *
- * Returns: the poitner to xmlSecKeyData or NULL if an error occurs.
+ * @brief Creates xmlSecKeyData from #dhValue.
+ * @param id the key data data.
+ * @param dhValue the pointer to input xmlSecKeyValueDh.
+ * @return the poitner to xmlSecKeyData or NULL if an error occurs.
  */
-typedef int                    (*xmlSecKeyDataX509Read)                 (xmlSecKeyDataPtr data,
-                                                                         xmlSecKeyValueX509Ptr x509Value,
-                                                                         xmlSecKeysMngrPtr keysMngr,
-                                                                         unsigned int flags);
+typedef xmlSecKeyDataPtr       (*xmlSecKeyDataDhRead)                  (xmlSecKeyDataId id,
+                                                                         xmlSecKeyValueDhPtr dhValue);
 
 /**
- * xmlSecKeyDataX509Write:
- * @data:               the pointer to result @xmlSecKeyData.
- * @x509Value:          the pointer to result @xmlSecKeyValueX509.
- * @content:            the bitmask of what should be output to @x509Value.
- * @context:            the writer function context.
- *
- * If available, writes the next X509 object (cert or crl) into @x509Value.
- *
- * Returns: 0 on success, 1 if no more certs/crls are available, or a negative'
- * value if an error occurs.
+ * @brief Writes xmlSecKeyData to xmlSecKeyValueDh.
+ * @param id the key data data.
+ * @param data the pointer to input xmlSecKeyData.
+ * @param dhValue the pointer to input xmlSecKeyValueDh.
+ * @param writePrivateKey the flag indicating if private key component should be output or not.
+ * @return 0 on success or a negative value if an error occurs.
  */
-typedef int                    (*xmlSecKeyDataX509Write)                (xmlSecKeyDataPtr data,
-                                                                         xmlSecKeyValueX509Ptr x509Value,
-                                                                         int content,
-                                                                         void* context);
+typedef int                    (*xmlSecKeyDataDhWrite)                  (xmlSecKeyDataId id,
+                                                                         xmlSecKeyDataPtr data,
+                                                                         xmlSecKeyValueDhPtr dhValue,
+                                                                         int writePrivateKey);
 
-XMLSEC_EXPORT int               xmlSecKeyDataX509XmlRead                (xmlSecKeyDataPtr data,
+XMLSEC_EXPORT int               xmlSecKeyDataDhXmlRead                  (xmlSecKeyDataId id,
+                                                                         xmlSecKeyPtr key,
                                                                          xmlNodePtr node,
                                                                          xmlSecKeyInfoCtxPtr keyInfoCtx,
-                                                                         xmlSecKeyDataX509Read readFunc);
-XMLSEC_EXPORT int               xmlSecKeyDataX509XmlWrite               (xmlSecKeyDataPtr data,
+                                                                         xmlSecKeyDataDhRead readFunc);
+XMLSEC_EXPORT int               xmlSecKeyDataDhXmlWrite                 (xmlSecKeyDataId id,
+                                                                         xmlSecKeyPtr key,
                                                                          xmlNodePtr node,
                                                                          xmlSecKeyInfoCtxPtr keyInfoCtx,
                                                                          int base64LineSize,
                                                                          int addLineBreaks,
-                                                                         xmlSecKeyDataX509Write writeFunc,
-                                                                         void* writeFuncContext);
-#endif /* !defined(XMLSEC_NO_X509) */
+                                                                         xmlSecKeyDataDhWrite writeFunc);
+#endif /* !defined(XMLSEC_NO_DH) */
+
+
+#if !defined(XMLSEC_NO_DSA)
+/******************************************************************************
+ *
+ * Helper functions to read/write DSA keys
+ *
+  *****************************************************************************/
+typedef struct _xmlSecKeyValueDsa {
+    xmlSecBuffer p;
+    xmlSecBuffer q;
+    xmlSecBuffer g;
+    xmlSecBuffer x;
+    xmlSecBuffer y;
+} xmlSecKeyValueDsa, *xmlSecKeyValueDsaPtr;
+
+/**
+ * @brief Creates xmlSecKeyData from #dsaValue.
+ * @param id the key data data.
+ * @param dsaValue the pointer to input xmlSecKeyValueDsa.
+ * @return the poitner to xmlSecKeyData or NULL if an error occurs.
+ */
+typedef xmlSecKeyDataPtr       (*xmlSecKeyDataDsaRead)                  (xmlSecKeyDataId id,
+                                                                         xmlSecKeyValueDsaPtr dsaValue);
+
+/**
+ * @brief Writes xmlSecKeyData to xmlSecKeyValueDsa.
+ * @param id the key data data.
+ * @param data the pointer to input xmlSecKeyData.
+ * @param dsaValue the pointer to input xmlSecKeyValueDsa.
+ * @param writePrivateKey the flag indicating if private key component should be output or not.
+ * @return 0 on success or a negative value if an error occurs.
+ */
+typedef int                    (*xmlSecKeyDataDsaWrite)                 (xmlSecKeyDataId id,
+                                                                         xmlSecKeyDataPtr data,
+                                                                         xmlSecKeyValueDsaPtr dsaValue,
+                                                                         int writePrivateKey);
+
+XMLSEC_EXPORT int               xmlSecKeyDataDsaXmlRead                 (xmlSecKeyDataId id,
+                                                                         xmlSecKeyPtr key,
+                                                                         xmlNodePtr node,
+                                                                         xmlSecKeyInfoCtxPtr keyInfoCtx,
+                                                                         xmlSecKeyDataDsaRead readFunc);
+XMLSEC_EXPORT int               xmlSecKeyDataDsaXmlWrite                (xmlSecKeyDataId id,
+                                                                         xmlSecKeyPtr key,
+                                                                         xmlNodePtr node,
+                                                                         xmlSecKeyInfoCtxPtr keyInfoCtx,
+                                                                         int base64LineSize,
+                                                                         int addLineBreaks,
+                                                                         xmlSecKeyDataDsaWrite writeFunc);
+#endif /* !defined(XMLSEC_NO_DSA) */
+
+/**
+ * @brief Key agreement params cached in a key object.
+ *
+ * After a successful key-agreement Execute, the originator and recipient keys
+ * are stored here and attached to the derived-key object.  On the subsequent
+ * write path the cached keys are retrieved from the key object and placed into
+ * @c transformCtx->extraKeyData (KAM key data) so that the backend NodeRead can skip XML parsing
+ * and repeated key-store lookups.
+ */
+typedef struct _xmlSecKeyDataKAM {
+    xmlSecKeyData   keyData;          /**< base key data (MUST be first) */
+    xmlSecKeyPtr    keyOriginator;    /**< originator key */
+    xmlSecKeyPtr    keyRecipient;     /**< recipient key */
+} xmlSecKeyDataKAM;
+
+
+/** @brief The KA params key data klass ID. */
+#define xmlSecKeyDataKAMId      xmlSecKeyDataKAMGetKlass()
+
+XMLSEC_EXPORT xmlSecKeyDataId   xmlSecKeyDataKAMGetKlass           (void);
+
+
+#ifndef XMLSEC_NO_MLKEM
+/**
+ * @brief Key Encapsulation data cached in a key object.
+ *
+ * After a successful key-encapsulation Execute, the recipient key and the ciphertext
+ * are stored here and attached to the derived-key object. On the subsequent
+ * write path the cached data are retrieved from the key object and placed into
+ * @c transformCtx->extraKeyData (KEM key data) so that the backend NodeRead can skip XML parsing
+ * and repeated key-store lookups.
+
+ */
+typedef struct _xmlSecKeyDataKEM {
+    xmlSecKeyData   keyData;
+    xmlSecKeyPtr    encapsulationKey; /**< recipient public key (encrypt) or private key (decrypt) */
+    xmlSecBuffer    ciphertext;   /**< KEM ciphertext from/to enc:CipherData/enc:CipherValue */
+} xmlSecKeyDataKEM;
+
+#define xmlSecKeyDataKEMId \
+        xmlSecKeyDataKEMGetKlass()
+XMLSEC_EXPORT xmlSecKeyDataId           xmlSecKeyDataKEMGetKlass         (void);
+XMLSEC_EXPORT xmlSecKeyPtr              xmlSecKeyDataKEMGetRecipientKey  (xmlSecKeyDataPtr data);
+XMLSEC_EXPORT xmlSecBufferPtr           xmlSecKeyDataKEMGetCiphertext    (xmlSecKeyDataPtr data);
+XMLSEC_EXPORT int                       xmlSecKeyDataKEMSetCiphertext    (xmlSecKeyDataPtr data,
+                                                                          const xmlSecByte* buf,
+                                                                          xmlSecSize bufSize);
+XMLSEC_EXPORT int                       xmlSecKeyDataKEMNodeRead         (xmlSecKeyDataPtr data,
+                                                                          xmlNodePtr node,
+                                                                          xmlSecTransformPtr kemTransform,
+                                                                          xmlSecTransformCtxPtr transformCtx);
+XMLSEC_EXPORT int                       xmlSecKeyDataKEMNodeWrite        (xmlSecKeyDataPtr data,
+                                                                          xmlNodePtr node,
+                                                                          xmlSecTransformPtr kemTransform,
+                                                                          xmlSecTransformCtxPtr transformCtx);
+
+#endif /* !defined(XMLSEC_NO_MLKEM) */
 
 #endif /* __XMLSEC_KEYSDATA_HELPERS_H__ */

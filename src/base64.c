@@ -1,19 +1,14 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:base64
- * @Short_description: Base64 encoding/decoding functions and base64 transform implementation.
- * @Stability: Stable
- *
+ * @addtogroup xmlsec_core_base64
+ * @brief Base64 encoding/decoding functions.
  */
-
 #include "globals.h"
 
 #include <stdlib.h>
@@ -29,6 +24,7 @@
 #include <xmlsec/errors.h>
 
 #include "cast_helpers.h"
+
 
 /*
  * the table to map numbers to base64
@@ -66,11 +62,39 @@ static const xmlSecByte base64[] =
 
 
 
-/***********************************************************************
+/******************************************************************************
+ *
+ * Base64 Default line size
+ *
+  *****************************************************************************/
+static int g_xmlsec_base64_default_line_size = XMLSEC_BASE64_LINESIZE;
+
+/**
+ * @brief Gets the current default line size.
+ * @return The current default line size.
+ */
+int
+xmlSecBase64GetDefaultLineSize(void)
+{
+    return g_xmlsec_base64_default_line_size;
+}
+
+/**
+ * @brief Sets the current default line size.
+ * @param columns number of columns
+ */
+void
+xmlSecBase64SetDefaultLineSize(int columns)
+{
+    g_xmlsec_base64_default_line_size = columns;
+}
+
+
+/******************************************************************************
  *
  * Base64 Context
  *
- ***********************************************************************/
+  *****************************************************************************/
 typedef enum {
     xmlSecBase64StatusConsumeAndNext  = 0,
     xmlSecBase64StatusConsumeAndRepeat,
@@ -117,41 +141,14 @@ static int                      xmlSecBase64CtxDecode           (xmlSecBase64Ctx
 static int                      xmlSecBase64CtxDecodeIsFinished (xmlSecBase64CtxPtr ctx);
 
 
-static int g_xmlsec_base64_default_line_size = XMLSEC_BASE64_LINESIZE;
 
 /**
- * xmlSecBase64GetDefaultLineSize:
+ * @brief Allocates and initializes new base64 context.
  *
- * Gets the current default line size.
+ * @param encode the encode/decode flag (1 - encode, 0 - decode).
+ * @param columns the max line length.
  *
- * Returns: the current default line size.
- */
-int
-xmlSecBase64GetDefaultLineSize(void)
-{
-    return g_xmlsec_base64_default_line_size;
-}
-
-/**
- * xmlSecBase64SetDefaultLineSize:
- * @columns: number of columns
- *
- * Sets the current default line size.
- */
-void
-xmlSecBase64SetDefaultLineSize(int columns)
-{
-    g_xmlsec_base64_default_line_size = columns;
-}
-
-/**
- * xmlSecBase64CtxCreate:
- * @encode:             the encode/decode flag (1 - encode, 0 - decode)
- * @columns:            the max line length.
- *
- * Allocates and initializes new base64 context.
- *
- * Returns: a pointer to newly created #xmlSecBase64Ctx structure
+ * @return a pointer to newly created xmlSecBase64Ctx structure
  * or NULL if an error occurs.
  */
 xmlSecBase64CtxPtr
@@ -178,10 +175,8 @@ xmlSecBase64CtxCreate(int encode, int columns) {
 }
 
 /**
- * xmlSecBase64CtxDestroy:
- * @ctx:                the pointer to #xmlSecBase64Ctx structure.
- *
- * Destroys base64 context.
+ * @brief Destroys base64 context.
+ * @param ctx the pointer to xmlSecBase64Ctx structure.
  */
 void
 xmlSecBase64CtxDestroy(xmlSecBase64CtxPtr ctx) {
@@ -192,14 +187,11 @@ xmlSecBase64CtxDestroy(xmlSecBase64CtxPtr ctx) {
 }
 
 /**
- * xmlSecBase64CtxInitialize:
- * @ctx:                the pointer to #xmlSecBase64Ctx structure,
- * @encode:             the encode/decode flag (1 - encode, 0 - decode)
- * @columns:            the max line length.
- *
- * Initializes new base64 context.
- *
- * Returns: 0 on success and a negative value otherwise.
+ * @brief Initializes new base64 context.
+ * @param ctx the pointer to xmlSecBase64Ctx structure,
+ * @param encode the encode/decode flag (1 - encode, 0 - decode)
+ * @param columns the max line length.
+ * @return 0 on success and a negative value otherwise.
  */
 int
 xmlSecBase64CtxInitialize(xmlSecBase64CtxPtr ctx, int encode, int columns) {
@@ -213,10 +205,8 @@ xmlSecBase64CtxInitialize(xmlSecBase64CtxPtr ctx, int encode, int columns) {
 }
 
 /**
- * xmlSecBase64CtxFinalize:
- * @ctx:                the pointer to #xmlSecBase64Ctx structure,
- *
- * Frees all the resources allocated by @ctx.
+ * @brief Frees all the resources allocated by @p ctx.
+ * @param ctx the pointer to xmlSecBase64Ctx structure,
  */
 void
 xmlSecBase64CtxFinalize(xmlSecBase64CtxPtr ctx) {
@@ -226,17 +216,15 @@ xmlSecBase64CtxFinalize(xmlSecBase64CtxPtr ctx) {
 }
 
 /**
- * xmlSecBase64CtxUpdate_ex:
- * @ctx:                the pointer to #xmlSecBase64Ctx structure
- * @in:                 the input buffer
- * @inSize:             the input buffer size
- * @out:                the output buffer
- * @outSize:            the output buffer size
- * @outWritten:         the pointer to store the number of bytes written into the output
- *
- * Encodes or decodes the next piece of data from input buffer.
- *
- * Returns: 0 on success and a negative value otherwise.
+ * @brief Encodes or decodes the next piece of data from input buffer.
+ * @details Encodes or decodes the next piece of data from input buffer.
+ * @param ctx the pointer to xmlSecBase64Ctx structure
+ * @param in the input buffer
+ * @param inSize the input buffer size
+ * @param out the output buffer
+ * @param outSize the output buffer size
+ * @param outWritten the pointer to store the number of bytes written into the output
+ * @return 0 on success and a negative value otherwise.
  */
 int
 xmlSecBase64CtxUpdate_ex(xmlSecBase64CtxPtr ctx, const xmlSecByte *in, xmlSecSize inSize,
@@ -267,16 +255,14 @@ xmlSecBase64CtxUpdate_ex(xmlSecBase64CtxPtr ctx, const xmlSecByte *in, xmlSecSiz
 }
 
 /**
- * xmlSecBase64CtxFinal_ex:
- * @ctx:                the pointer to #xmlSecBase64Ctx structure
- * @out:                the output buffer
- * @outSize:            the output buffer size
- * @outWritten:         the pointer to store the number of bytes written into the output
- *
- * Encodes or decodes the last piece of data stored in the context
+ * @brief Finishes encoding or decoding and returns the result.
+ * @details Encodes or decodes the last piece of data stored in the context
  * and finalizes the result.
- *
- * Returns: 0 on success and a negative value otherwise.
+ * @param ctx the pointer to xmlSecBase64Ctx structure
+ * @param out the output buffer
+ * @param outSize the output buffer size
+ * @param outWritten the pointer to store the number of bytes written into the output
+ * @return 0 on success and a negative value otherwise.
  */
 int
 xmlSecBase64CtxFinal_ex(xmlSecBase64CtxPtr ctx, xmlSecByte *out, xmlSecSize outSize, xmlSecSize* outWritten) {
@@ -580,30 +566,32 @@ xmlSecBase64CtxDecodeIsFinished(xmlSecBase64CtxPtr ctx) {
 }
 
 static xmlSecSize
-xmlSecBase64GetEncodeSize(xmlSecBase64CtxPtr ctx, xmlSecSize inLen) {
+xmlSecBase64GetEncodeSize(xmlSecSize columnsSize, xmlSecSize inSize) {
     xmlSecSize size;
 
-    xmlSecAssert2(ctx != NULL, 0);
-
-    size = (4 * inLen) / 3 + 4;
-    if(ctx->columns > 0) {
-        size += (size / ctx->columns) + 4;
+    size = (4 * inSize) / 3 + 4;
+    if(columnsSize > 0) {
+        size += (size / columnsSize) + 4;
     }
     return(size + 1);
 }
 
+
+static xmlSecSize
+xmlSecBase64GetDecodeSize(xmlSecSize inSize) {
+    return(3 * inSize / 4 + 8);
+}
+
 /**
- * xmlSecBase64Encode:
- * @in:                 the input buffer.
- * @inSize:             the input buffer size.
- * @columns:            the output max line length (if 0 then no line breaks
- *                      would be inserted)
- *
- * Encodes the data from input buffer and allocates the string for the result.
+ * @brief Encodes data to a base64 string.
+ * @details Encodes the data from input buffer and allocates the string for the result.
  * The caller is responsible for freeing returned buffer using
  * xmlFree() function.
- *
- * Returns: newly allocated string with base64 encoded data
+ * @param in the input buffer.
+ * @param inSize the input buffer size.
+ * @param columns the output max line length (if 0 then no line breaks
+ *                      would be inserted)
+ * @return newly allocated string with base64 encoded data
  * or NULL if an error occurs.
  */
 xmlChar*
@@ -625,7 +613,7 @@ xmlSecBase64Encode(const xmlSecByte *in, xmlSecSize inSize, int columns) {
     ctx_initialized = 1;
 
     /* create result buffer */
-    outSize = xmlSecBase64GetEncodeSize(&ctx, inSize);
+    outSize = xmlSecBase64GetEncodeSize(ctx.columns, inSize);
     if(outSize == 0) {
         xmlSecInternalError("xmlSecBase64GetEncodeSize", NULL);
         goto done;
@@ -666,16 +654,14 @@ done:
 }
 
 /**
- * xmlSecBase64Decode_ex:
- * @str:                the input buffer with base64 encoded string
- * @out:                the output buffer
- * @outSize:            the output buffer size
- * @outWritten:         the pointer to store the number of bytes written into the output.
- *
- * Decodes input base64 encoded string and puts result into
+ * @brief Decodes a base64 encoded string into the output buffer.
+ * @details Decodes input base64 encoded string and puts result into
  * the output buffer.
- *
- * Returns: 0 on success and a negative value otherwise.
+ * @param str the input buffer with base64 encoded string
+ * @param out the output buffer
+ * @param outSize the output buffer size
+ * @param outWritten the pointer to store the number of bytes written into the output.
+ * @return 0 on success and a negative value otherwise.
  */
 int
 xmlSecBase64Decode_ex(const xmlChar* str, xmlSecByte* out, xmlSecSize outSize, xmlSecSize* outWritten) {
@@ -722,13 +708,11 @@ done:
 }
 
 /**
- * xmlSecBase64DecodeInPlace:
- * @str:                the input/output buffer
- * @outWritten:         the pointer to store the number of bytes written into the output.
- *
- * Decodes input base64 encoded string from @str "in-place" (i.e. puts results into @str buffer).
- *
- * Returns: 0 on success and a negative value otherwise.
+ * @brief Decodes a base64 encoded string in-place.
+ * @details Decodes input base64 encoded string from @p str "in-place" (i.e. puts results into @p str buffer).
+ * @param str the input/output buffer
+ * @param outWritten the pointer to store the number of bytes written into the output.
+ * @return 0 on success and a negative value otherwise.
  */
 int
 xmlSecBase64DecodeInPlace(xmlChar* str, xmlSecSize* outWritten) {
@@ -736,105 +720,13 @@ xmlSecBase64DecodeInPlace(xmlChar* str, xmlSecSize* outWritten) {
     return(xmlSecBase64Decode_ex(str, (xmlSecByte*)str, xmlSecStrlen(str) + 1,outWritten));
 }
 
-/**************************************************************
- *
- * Deprecated functions for backward compatibility
- *
- **************************************************************/
-
-/**
- * xmlSecBase64CtxUpdate:
- * @ctx:                the pointer to #xmlSecBase64Ctx structure
- * @in:                 the input buffer
- * @inSize:             the input buffer size
- * @out:                the output buffer
- * @outSize:            the output buffer size
- *
- * DEPRECATED. Encodes or decodes the next piece of data from input buffer.
- *
- * Returns: the number of bytes written to output buffer or
- * -1 if an error occurs.
- */
-int
-xmlSecBase64CtxUpdate(xmlSecBase64CtxPtr ctx, const xmlSecByte* in, xmlSecSize inSize,
-    xmlSecByte* out, xmlSecSize outSize) {
-
-    int ret;
-    xmlSecSize outWritten;
-    int res;
-
-    ret = xmlSecBase64CtxUpdate_ex(ctx, in, inSize, out, outSize, &outWritten);
-    if (ret < 0) {
-        return(-1);
-    }
-
-    XMLSEC_SAFE_CAST_SIZE_TO_INT(outWritten, res, return(-1), NULL);
-    return(res);
-}
-
-
-/**
- * xmlSecBase64CtxFinal:
- * @ctx:                the pointer to #xmlSecBase64Ctx structure
- * @out:                the output buffer
- * @outSize:            the output buffer size
- *
- * DEPRECATED. Encodes or decodes the last piece of data stored in the context
- * and finalizes the result.
- *
- * Returns: the number of bytes written to output buffer or
- * -1 if an error occurs.
- */
-int
-xmlSecBase64CtxFinal(xmlSecBase64CtxPtr ctx, xmlSecByte* out, xmlSecSize outSize) {
-    int ret;
-    xmlSecSize outWritten;
-    int res;
-
-    ret = xmlSecBase64CtxFinal_ex(ctx, out, outSize, &outWritten);
-    if (ret < 0) {
-        return(-1);
-    }
-
-    XMLSEC_SAFE_CAST_SIZE_TO_INT(outWritten, res, return(-1), NULL);
-    return(res);
-}
-
- /**
-  * xmlSecBase64Decode:
-  * @str:                the input buffer with base64 encoded string
-  * @out:                the output buffer
-  * @outSize:            the output buffer size
-  *
-  * DEPRECATED. Decodes input base64 encoded string and puts result into
-  * the output buffer.
-  *
-  * Returns: the number of bytes written to the output buffer or
-  * a negative value if an error occurs
-  */
-int
-xmlSecBase64Decode(const xmlChar* str, xmlSecByte* out, xmlSecSize outSize) {
-    int ret;
-    xmlSecSize outWritten;
-    int res;
-
-    ret = xmlSecBase64Decode_ex(str, out, outSize, &outWritten);
-    if (ret < 0) {
-        return(-1);
-    }
-
-    XMLSEC_SAFE_CAST_SIZE_TO_INT(outWritten, res, return(-1), NULL);
-    return(res);
-}
-
-
-/**************************************************************
+/******************************************************************************
  *
  * Base64 Transform
  *
  * xmlSecTransform + xmlSecBase64Ctx
  *
- **************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(Base64, xmlSecBase64Ctx)
 #define xmlSecBase64Size XMLSEC_TRANSFORM_SIZE(Base64)
 
@@ -872,16 +764,14 @@ static xmlSecTransformKlass xmlSecBase64Klass = {
 };
 
 /**
- * xmlSecTransformBase64GetKlass:
- *
- * The Base64 transform klass (http://www.w3.org/TR/xmldsig-core/#sec-Base-64).
+ * @brief Gets the Base64 transform klass.
+ * @details The Base64 transform klass (http://www.w3.org/TR/xmldsig-core/#sec-Base-64).
  * The normative specification for base64 decoding transforms is RFC 2045
  * (http://www.ietf.org/rfc/rfc2045.txt). The base64 Transform element has
  * no content. The input is decoded by the algorithms. This transform is
  * useful if an application needs to sign the raw data associated with
  * the encoded content of an element.
- *
- * Returns: base64 transform id.
+ * @return base64 transform id.
  */
 xmlSecTransformId
 xmlSecTransformBase64GetKlass(void) {
@@ -889,11 +779,9 @@ xmlSecTransformBase64GetKlass(void) {
 }
 
 /**
- * xmlSecTransformBase64SetLineSize:
- * @transform:          the pointer to BASE64 encode transform.
- * @lineSize:           the new max line size.
- *
- * Sets the max line size to @lineSize.
+ * @brief Sets the max line size to @p lineSize.
+ * @param transform the pointer to BASE64 encode transform.
+ * @param lineSize the new max line size.
  */
 void
 xmlSecTransformBase64SetLineSize(xmlSecTransformPtr transform, xmlSecSize lineSize) {
@@ -969,12 +857,9 @@ xmlSecBase64Execute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
             outSize = xmlSecBufferGetSize(out);
             if(inSize > 0) {
                 if(ctx->encode != 0) {
-                    outMaxLen = 4 * inSize / 3 + 8;
-                    if(ctx->columns > 0) {
-                        outMaxLen += inSize / ctx->columns + 4;
-                    }
+                    outMaxLen = xmlSecBase64GetEncodeSize(ctx->columns, inSize);
                 } else {
-                    outMaxLen = 3 * inSize / 4 + 8;
+                    outMaxLen = xmlSecBase64GetDecodeSize(inSize);
                 }
                 ret = xmlSecBufferSetMaxSize(out, outSize + outMaxLen);
                 if(ret < 0) {
@@ -1047,5 +932,3 @@ xmlSecBase64Execute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPt
     }
     return(0);
 }
-
-

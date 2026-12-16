@@ -1,17 +1,20 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * General functions and forward declarations.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 #ifndef __XMLSEC_H__
 #define __XMLSEC_H__
 
+/**
+ * @defgroup xmlsec_core XML Security Core Library
+ * @brief API reference for the xmlsec core library.
+ */
+
 #include <libxml/tree.h>
+#include <libxml/parser.h>
 
 #include <xmlsec/version.h>
 #include <xmlsec/exports.h>
@@ -21,23 +24,45 @@
 extern "C" {
 #endif /* __cplusplus */
 
-/***********************************************************************
+/**
+ * @defgroup xmlsec_core_helpers XML Security Init/Shutdown
+ * @ingroup xmlsec_core
+ * @brief Library initialisation, shutdown, configuration, and other helper functions and macros.
+ * @{
+ */
+
+/**
+ * @brief Marks function as deprecated.
+ */
+#if !defined(IN_XMLSEC) && !defined(IN_XMLSEC_CRYPTO)
+#if defined(__GNUC__)
+#define XMLSEC_DEPRECATED __attribute__((deprecated))
+#elif defined(__clang__)
+#define XMLSEC_DEPRECATED __attribute__((deprecated))
+#elif defined(_MSC_VER)
+#define XMLSEC_DEPRECATED __declspec(deprecated)
+#else /* defined(_MSC_VER) */
+#warning "WARNING: You need to implement XMLSEC_DEPRECATED for this compiler"
+#define XMLSEC_DEPRECATED
+#endif /* defined(_MSC_VER) */
+#else  /* !defined(IN_XMLSEC) && !defined(IN_XMLSEC_CRYPTO) */
+#define XMLSEC_DEPRECATED
+#endif /* !defined(IN_XMLSEC) && !defined(IN_XMLSEC_CRYPTO) */
+
+/******************************************************************************
  *
  * Basic types to make ports to exotic platforms easier
  *
- ***********************************************************************/
+ *****************************************************************************/
 /**
- * xmlSecPtr:
- *
- * Void pointer.
+ * @brief Void pointer.
  */
 typedef void*                                   xmlSecPtr;
 
 
 /**
- * XMLSEC_SIZE_T_FMT:
- *
- * The only reason we need this is that MinGW doesn't recognize "%zu"
+ * @brief The printf format specifier for size_t.
+ * @details The only reason we need this is that MinGW doesn't recognize "%zu"
  * despite the fact that MSVC runtime supports it for 10+ years.
  */
 #if defined(__MINGW64__)
@@ -49,44 +74,33 @@ typedef void*                                   xmlSecPtr;
 #endif /* defined(__MINGW32__) */
 
 /**
- * xmlSecSize:
- *
- * Size of something. Should be typedef instead of define
- * but it will break ABI (todo).
+ * @brief Size of something.
  */
-#ifdef XMLSEC_NO_SIZE_T
-#define xmlSecSize                              unsigned int
-#define XMLSEC_SIZE_MAX                         UINT_MAX
-#define XMLSEC_SIZE_FMT                         "%u"
-#else  /* XMLSEC_NO_SIZE_T */
-#define xmlSecSize                              size_t
-#define XMLSEC_SIZE_MAX                         SIZE_MAX
-#define XMLSEC_SIZE_FMT                         XMLSEC_SIZE_T_FMT
-#endif /* XMLSEC_NO_SIZE_T */
+typedef size_t xmlSecSize;
+
+/**
+ * @brief The minimum value of #xmlSecSize (0).
+ */
 #define XMLSEC_SIZE_MIN                         ((xmlSecSize)0)
+/**
+ * @brief The maximum value of #xmlSecSize.
+ */
+#define XMLSEC_SIZE_MAX                         SIZE_MAX
+/**
+ * @brief The printf format specifier for #xmlSecSize.
+ */
+#define XMLSEC_SIZE_FMT                         XMLSEC_SIZE_T_FMT
 
 /**
- * XMLSEC_SIZE_BAD_CAST:
- * @val:        the value to cast
- *
- * Bad cast to xmlSecSize. This macro is deprecated and will be removed in the future
- * versions of LibXMLSec.
+ * @brief One byte.
  */
-#define XMLSEC_SIZE_BAD_CAST(val)               ((xmlSecSize)(val))
+typedef unsigned char xmlSecByte;
 
-/**
- * xmlSecByte:
- *
- * One byte. Should be typedef instead of define
- * but it will break ABI (todo).
- */
-#define xmlSecByte                              unsigned char
-
-/***********************************************************************
+/******************************************************************************
  *
  * Forward declarations
  *
- ***********************************************************************/
+ *****************************************************************************/
 typedef struct _xmlSecKeyData                   xmlSecKeyData, *xmlSecKeyDataPtr;
 typedef struct _xmlSecKeyDataStore              xmlSecKeyDataStore, *xmlSecKeyDataStorePtr;
 typedef struct _xmlSecKeyInfoCtx                xmlSecKeyInfoCtx, *xmlSecKeyInfoCtxPtr;
@@ -107,46 +121,20 @@ typedef struct _xmlSecEncCtx                    xmlSecEncCtx, *xmlSecEncCtxPtr;
 XMLSEC_EXPORT int                               xmlSecInit              (void);
 XMLSEC_EXPORT int                               xmlSecShutdown          (void);
 XMLSEC_EXPORT const xmlChar *                   xmlSecGetDefaultCrypto  (void);
-XMLSEC_EXPORT void                              xmlSecSetExternalEntityLoader (xmlExternalEntityLoader);
+
+XMLSEC_EXPORT void                              xmlSecSetExternalEntityLoader (xmlExternalEntityLoader entityLoader);
 XMLSEC_EXPORT xmlSecSize                        xmlSecStrlen            (const xmlChar * str);
 
-/**
- * XMLSEC_CRYPTO:
- *
- * Macro. Deprecated. Defined for backward compatibility only. Do not use
- * in your code and use xmlSecGetDefaultCrypto() function instead.
- *
- * Returns the default crypto engine.
- */
-#define XMLSEC_CRYPTO                          (xmlSecGetDefaultCrypto())
 
-/*
- * XMLSEC_DEPRECATED function definition
- */
-#if !defined(IN_XMLSEC) && !defined(IN_XMLSEC_CRYPTO)
-#if defined(__GNUC__)
-#define XMLSEC_DEPRECATED __attribute__((deprecated))
-#elif defined(__clang__)
-#define XMLSEC_DEPRECATED __attribute__((deprecated))
-#elif defined(_MSC_VER)
-#define XMLSEC_DEPRECATED __declspec(deprecated)
-#else /* defined(_MSC_VER) */
-#warning "WARNING: You need to implement XMLSEC_DEPRECATED for this compiler"
-#define XMLSEC_DEPRECATED
-#endif /* defined(_MSC_VER) */
-#else  /* !defined(IN_XMLSEC) && !defined(IN_XMLSEC_CRYPTO) */
-#define XMLSEC_DEPRECATED
-#endif /* !defined(IN_XMLSEC) && !defined(IN_XMLSEC_CRYPTO) */
 
-/***********************************************************************
+/******************************************************************************
  *
  * Version checking
  *
- ***********************************************************************/
+ *****************************************************************************/
 /**
- * xmlSecCheckVersionExact:
- *
- * Macro. Returns 1 if the loaded xmlsec library version exactly matches
+ * @brief Checks if loaded library version exactly matches.
+ * @details Macro. Returns 1 if the loaded xmlsec library version exactly matches
  * the one used to compile the caller, 0 if it does not or a negative
  * value if an error occurs.
  */
@@ -154,9 +142,8 @@ XMLSEC_EXPORT xmlSecSize                        xmlSecStrlen            (const x
     xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR, XMLSEC_VERSION_SUBMINOR, xmlSecCheckVersionExactMatch)
 
 /**
- * xmlSecCheckVersion:
- *
- * Macro. Returns 1 if the loaded xmlsec library version ABI compatible with
+ * @brief Checks if loaded library version is ABI compatible.
+ * @details Macro. Returns 1 if the loaded xmlsec library version ABI compatible with
  * the one used to compile the caller, 0 if it does not or a negative
  * value if an error occurs.
  */
@@ -164,15 +151,11 @@ XMLSEC_EXPORT xmlSecSize                        xmlSecStrlen            (const x
     xmlSecCheckVersionExt(XMLSEC_VERSION_MAJOR, XMLSEC_VERSION_MINOR, XMLSEC_VERSION_SUBMINOR, xmlSecCheckVersionABICompatible)
 
 /**
- * xmlSecCheckVersionMode:
- * @xmlSecCheckVersionExactMatch:       the version should match exactly.
- * @xmlSecCheckVersionABICompatible:    the version should be ABI compatible.
- *
- * The xmlsec library version mode.
+ * @brief The xmlsec library version mode.
  */
 typedef enum {
-    xmlSecCheckVersionExactMatch = 0,
-    xmlSecCheckVersionABICompatible
+    xmlSecCheckVersionExactMatch = 0,  /**< the version should match exactly. */
+    xmlSecCheckVersionABICompatible  /**< the version should be ABI compatible. */
 } xmlSecCheckVersionMode;
 
 XMLSEC_EXPORT int       xmlSecCheckVersionExt   (int major,
@@ -180,10 +163,10 @@ XMLSEC_EXPORT int       xmlSecCheckVersionExt   (int major,
                                                  int subminor,
                                                  xmlSecCheckVersionMode mode);
 
+/** @} */ /* xmlsec_core_helpers */
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
 #endif /* __XMLSEC_H__ */
-
-

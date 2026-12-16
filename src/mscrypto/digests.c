@@ -1,30 +1,26 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
  * Copyright (c) 2005-2006 Cryptocom LTD (http://www.cryptocom.ru).
  */
 /**
- * SECTION:digests
- * @Short_description: Digests transforms implementation for Microsoft Crypto API.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_mscrypto_crypto
+ * @brief Digests transforms implementation for MSCrypto.
  */
-
 #include "globals.h"
 
 #include <string.h>
-#include <windows.h>
-#include <wincrypt.h>
+
 #ifndef XMLSEC_NO_GOST
 #include "csp_calg.h"
 #endif
 
 #include <xmlsec/xmlsec.h>
+#include <xmlsec/buffer.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
@@ -50,7 +46,7 @@ struct _xmlSecMSCryptoDigestCtx {
  *
  * MSCrypto Digest transforms
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(MSCryptoDigest, xmlSecMSCryptoDigestCtx)
 #define xmlSecMSCryptoDigestSize XMLSEC_TRANSFORM_SIZE(MSCryptoDigest)
 
@@ -71,6 +67,7 @@ static int      xmlSecMSCryptoDigestCheckId     (xmlSecTransformPtr transform);
  *
  * MUST END with { NULL, 0 } !!!
  */
+#ifndef XMLSEC_NO_SHA1
 static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Sha1[] = {
     { XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV,                PROV_RSA_AES},
     { XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_PROTOTYPE,      PROV_RSA_AES },
@@ -79,6 +76,7 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Sha1[] = {
     { MS_DEF_PROV,                                      PROV_RSA_FULL },
     { NULL, 0 }
 };
+#endif /* XMLSEC_NO_SHA1*/
 
 static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Sha2[] = {
     { XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV,                PROV_RSA_AES},
@@ -93,7 +91,7 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Md5[] = {
     { MS_DEF_PROV,                                      PROV_RSA_FULL },
     { NULL, 0 }
 };
-#endif /* XMLSEC_NO_MD5 */
+#endif /* XMLSEC_NO_MD5*/
 
 #ifndef XMLSEC_NO_GOST
 static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Gost[] = {
@@ -272,6 +270,7 @@ xmlSecMSCryptoDigestVerify(xmlSecTransformPtr transform,
                            xmlSecSize dataSize,
                            xmlSecTransformCtxPtr transformCtx) {
     xmlSecMSCryptoDigestCtxPtr ctx;
+    int ret;
 
     xmlSecAssert2(xmlSecMSCryptoDigestCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCryptoDigestSize), -1);
@@ -291,7 +290,12 @@ xmlSecMSCryptoDigestVerify(xmlSecTransformPtr transform,
         return(0);
     }
 
-    if(memcmp(ctx->dgst, data, ctx->dgstSize) != 0) {
+    ret = xmlSecMemEqual(ctx->dgst, data, ctx->dgstSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMemEqual", xmlSecTransformGetName(transform));
+        return(-1);
+    }
+    if(ret == 0) {
         xmlSecInvalidDataError("data and digest do not match",
                 xmlSecTransformGetName(transform));
         transform->status = xmlSecTransformStatusFail;
@@ -403,7 +407,7 @@ xmlSecMSCryptoDigestExecute(xmlSecTransformPtr transform,
  *
  * MD5
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoMd5Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* size_t klassSize */
@@ -430,11 +434,8 @@ static xmlSecTransformKlass xmlSecMSCryptoMd5Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformMd5GetKlass:
- *
- * SHA-1 digest transform klass.
- *
- * Returns: pointer to SHA-1 digest transform klass.
+ * @brief SHA-1 digest transform klass.
+ * @return pointer to SHA-1 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformMd5GetKlass(void) {
@@ -447,7 +448,7 @@ xmlSecMSCryptoTransformMd5GetKlass(void) {
  *
  * SHA1
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoSha1Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* size_t klassSize */
@@ -474,11 +475,8 @@ static xmlSecTransformKlass xmlSecMSCryptoSha1Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformSha1GetKlass:
- *
- * SHA-1 digest transform klass.
- *
- * Returns: pointer to SHA-1 digest transform klass.
+ * @brief SHA-1 digest transform klass.
+ * @return pointer to SHA-1 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformSha1GetKlass(void) {
@@ -491,7 +489,7 @@ xmlSecMSCryptoTransformSha1GetKlass(void) {
  *
  * SHA256
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoSha256Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),              /* size_t klassSize */
@@ -518,11 +516,8 @@ static xmlSecTransformKlass xmlSecMSCryptoSha256Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformSha256GetKlass:
- *
- * SHA-256 digest transform klass.
- *
- * Returns: pointer to SHA-256 digest transform klass.
+ * @brief SHA-256 digest transform klass.
+ * @return pointer to SHA-256 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformSha256GetKlass(void) {
@@ -535,7 +530,7 @@ xmlSecMSCryptoTransformSha256GetKlass(void) {
  *
  * SHA384
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoSha384Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),              /* size_t klassSize */
@@ -562,11 +557,8 @@ static xmlSecTransformKlass xmlSecMSCryptoSha384Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformSha384GetKlass:
- *
- * SHA-384 digest transform klass.
- *
- * Returns: pointer to SHA-384 digest transform klass.
+ * @brief SHA-384 digest transform klass.
+ * @return pointer to SHA-384 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformSha384GetKlass(void) {
@@ -579,7 +571,7 @@ xmlSecMSCryptoTransformSha384GetKlass(void) {
  *
  * SHA512
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoSha512Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),              /* size_t klassSize */
@@ -606,11 +598,8 @@ static xmlSecTransformKlass xmlSecMSCryptoSha512Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformSha512GetKlass:
- *
- * SHA-512 digest transform klass.
- *
- * Returns: pointer to SHA-512 digest transform klass.
+ * @brief SHA-512 digest transform klass.
+ * @return pointer to SHA-512 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformSha512GetKlass(void) {
@@ -623,7 +612,7 @@ xmlSecMSCryptoTransformSha512GetKlass(void) {
  *
  * GOSTR3411_94
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoGostR3411_94Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* size_t klassSize */
@@ -650,11 +639,8 @@ static xmlSecTransformKlass xmlSecMSCryptoGostR3411_94Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformGostR3411_94GetKlass:
- *
- * GOSTR3411_94 digest transform klass.
- *
- * Returns: pointer to GOSTR3411_94 digest transform klass.
+ * @brief GOSTR3411_94 digest transform klass.
+ * @return pointer to GOSTR3411_94 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformGostR3411_94GetKlass(void) {
@@ -665,7 +651,7 @@ xmlSecMSCryptoTransformGostR3411_94GetKlass(void) {
  *
  * GOSTR3411-2012/256
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoGostR3411_2012_256Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* size_t klassSize */
@@ -692,11 +678,8 @@ static xmlSecTransformKlass xmlSecMSCryptoGostR3411_2012_256Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformGostR3411_2012_256GetKlass:
- *
- * GOSTR3411_2012_256 digest transform klass.
- *
- * Returns: pointer to GOSTR3411_2012_256 digest transform klass.
+ * @brief GOSTR3411_2012_256 digest transform klass.
+ * @return pointer to GOSTR3411_2012_256 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformGostR3411_2012_256GetKlass(void) {
@@ -708,7 +691,7 @@ xmlSecMSCryptoTransformGostR3411_2012_256GetKlass(void) {
  *
  * GOSTR3411-2012/512
  *
- *****************************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCryptoGostR3411_2012_512Klass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* size_t klassSize */
@@ -735,15 +718,11 @@ static xmlSecTransformKlass xmlSecMSCryptoGostR3411_2012_512Klass = {
 };
 
 /**
- * xmlSecMSCryptoTransformGostR3411_2012_512GetKlass:
- *
- * GOSTR3411_2012_512 digest transform klass.
- *
- * Returns: pointer to GOSTR3411_2012_512 digest transform klass.
+ * @brief GOSTR3411_2012_512 digest transform klass.
+ * @return pointer to GOSTR3411_2012_512 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformGostR3411_2012_512GetKlass(void) {
     return(&xmlSecMSCryptoGostR3411_2012_512Klass);
 }
 #endif /* XMLSEC_NO_GOST*/
-

@@ -1,13 +1,20 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2003 America Online, Inc.  All rights reserved.
  */
 #ifndef __XMLSEC_NSS_X509_H__
 #define __XMLSEC_NSS_X509_H__
+
+/**
+ * @defgroup xmlsec_nss_x509 NSS X.509 Support
+ * @ingroup xmlsec_nss
+ * @brief X.509 certificate handling for the NSS back-end.
+ * @{
+ */
 
 #ifndef XMLSEC_NO_X509
 
@@ -25,9 +32,7 @@ extern "C" {
 #endif /* __cplusplus */
 
 /**
- * xmlSecNssKeyDataX509Id:
- *
- * The NSS X509 data klass.
+ * @brief The NSS X509 data klass.
  */
 #define xmlSecNssKeyDataX509Id \
         xmlSecNssKeyDataX509GetKlass()
@@ -52,48 +57,54 @@ XMLSEC_CRYPTO_EXPORT xmlSecKeyDataPtr   xmlSecNssX509CertGetKey         (CERTCer
 
 
 /**
- * xmlSecNssKeyDataRawX509CertId:
- *
- * The NSS raw X509 certificate klass.
+ * @brief The NSS raw X509 certificate klass.
  */
 #define xmlSecNssKeyDataRawX509CertId \
         xmlSecNssKeyDataRawX509CertGetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecNssKeyDataRawX509CertGetKlass(void);
 
 /**
- * xmlSecNssX509StoreId:
- *
- * The NSS X509 store klass.
+ * @brief The NSS X509 store klass.
  */
 #define xmlSecNssX509StoreId \
         xmlSecNssX509StoreGetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecKeyDataStoreId xmlSecNssX509StoreGetKlass(void);
-XMLSEC_CRYPTO_EXPORT CERTCertificate*           xmlSecNssX509StoreFindCert      (xmlSecKeyDataStorePtr store,
+
+
+XMLSEC_CRYPTO_EXPORT CERTCertificate*           xmlSecNssX509StoreVerify   (xmlSecKeyDataStorePtr store,
+                                                                            CERTCertList* certs,
+                                                                            xmlSecKeyInfoCtx* keyInfoCtx);
+XMLSEC_CRYPTO_EXPORT int                        xmlSecNssX509StoreAdoptCert (xmlSecKeyDataStorePtr store,
+                                                                             CERTCertificate* cert,
+                                                                             xmlSecKeyDataType type);
+XMLSEC_CRYPTO_EXPORT int                        xmlSecNssX509StoreAdoptCrl  (xmlSecKeyDataStorePtr store,
+                                                                             CERTSignedCrl* crl);
+
+
+/******************************************************************************
+ *
+ * DEPRECATED
+ *
+  *****************************************************************************/
+XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED CERTCertificate*  xmlSecNssX509StoreFindCert      (xmlSecKeyDataStorePtr store,
                                                                                  xmlChar *subjectName,
                                                                                  xmlChar *issuerName,
                                                                                  xmlChar *issuerSerial,
                                                                                  xmlChar *ski,
                                                                                  xmlSecKeyInfoCtx* keyInfoCtx);
-XMLSEC_CRYPTO_EXPORT CERTCertificate*           xmlSecNssX509StoreFindCert_ex   (xmlSecKeyDataStorePtr store,
+XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED CERTCertificate*  xmlSecNssX509StoreFindCert_ex   (xmlSecKeyDataStorePtr store,
                                                                                  xmlChar *subjectName,
                                                                                  xmlChar *issuerName,
                                                                                  xmlChar *issuerSerial,
                                                                                  xmlSecByte * ski,
                                                                                  xmlSecSize skiSize,
                                                                                  xmlSecKeyInfoCtx* keyInfoCtx);
-
-XMLSEC_CRYPTO_EXPORT CERTCertificate*           xmlSecNssX509StoreVerify        (xmlSecKeyDataStorePtr store,
-                                                                                 CERTCertList* certs,
-                                                                                 xmlSecKeyInfoCtx* keyInfoCtx);
-XMLSEC_CRYPTO_EXPORT int                        xmlSecNssX509StoreAdoptCert (xmlSecKeyDataStorePtr store,
-                                                                             CERTCertificate* cert,
-                                                                             xmlSecKeyDataType type);
-
-
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
 #endif /* XMLSEC_NO_X509 */
+
+/** @} */ /** xmlsec_nss_x509 */
 
 #endif /* __XMLSEC_NSS_X509_H__ */

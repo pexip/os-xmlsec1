@@ -20,21 +20,25 @@ libxmlsec1_nss_la_CPPFLAGS = \
 
 libxmlsec1_nss_la_SOURCES =\
 	app.c \
-	bignum.c \
-	ciphers.c \
+	ciphers_cbc.c \
+	ciphers_aead.c \
 	crypto.c \
 	digests.c \
+	globals.h \
 	hmac.c \
+	keysstore.c \
+	keytrans.c \
+	kw_des.c \
+	kw_rfc_3394.c \
+	kdf.c \
+	der_encoded_value.c \
 	pkikeys.c \
+	private.h \
+	key_agrmnt.c \
 	signatures.c \
 	symkeys.c \
 	x509.c \
 	x509vfy.c \
-	keysstore.c \
-	keytrans.c \
-	kw_des.c \
-	kw_aes.c \
-	globals.h \
 	$(NULL)
 
 libxmlsec1_nss_la_LIBADD = \

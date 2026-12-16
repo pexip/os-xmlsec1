@@ -1,17 +1,13 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:enveloped
- * @Short_description: Enveloped transform implementation.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_core_transforms
+ * @brief [Enveloped signature transform](https://www.w3.org/TR/xmldsig-core1/#sec-EnvelopedSignature) implementation.
  */
 #include "globals.h"
 
@@ -28,11 +24,11 @@
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
 
-/**************************************************************************
+/******************************************************************************
  *
  *  Enveloped transform
  *
- *************************************************************************/
+  *****************************************************************************/
 static int      xmlSecTransformEnvelopedExecute         (xmlSecTransformPtr transform,
                                                          int last,
                                                          xmlSecTransformCtxPtr transformCtx);
@@ -66,9 +62,8 @@ static xmlSecTransformKlass xmlSecTransformEnvelopedKlass = {
 };
 
 /**
- * xmlSecTransformEnvelopedGetKlass:
- *
- * The enveloped transform klass (http://www.w3.org/TR/xmldsig-core/#sec-EnvelopedSignature):
+ * @brief Gets the enveloped signature transform klass.
+ * @details The enveloped transform klass (http://www.w3.org/TR/xmldsig-core/#sec-EnvelopedSignature):
  *
  * An enveloped signature transform T removes the whole Signature element
  * containing T from the digest calculation of the Reference element
@@ -78,11 +73,13 @@ static xmlSecTransformKlass xmlSecTransformEnvelopedKlass = {
  * result from replacing T with an XPath transform containing the following
  * XPath parameter element:
  *
+ * @code{.xml}
  *   <XPath xmlns:dsig="...">
  *     count(ancestor-or-self::dsig:Signature |
  *     here()/ancestor::dsig:Signature[1]) >
  *     count(ancestor-or-self::dsig:Signature)
  *   </XPath>
+ * @endcode
  *
  * The input and output requirements of this transform are identical to
  * those of the XPath transform, but may only be applied to a node-set from
@@ -91,7 +88,7 @@ static xmlSecTransformKlass xmlSecTransformEnvelopedKlass = {
  * MUST produce output in exactly the same manner as the XPath transform
  * parameterized by the XPath expression above.
  *
- * Returns: enveloped transform id.
+ * @return enveloped transform id.
  */
 xmlSecTransformId
 xmlSecTransformEnvelopedGetKlass(void) {
@@ -135,7 +132,7 @@ xmlSecTransformEnvelopedExecute(xmlSecTransformPtr transform, int last,
         return(-1);
     }
 
-    /* intersect <dsig:Signature/> node children with input nodes (if exist) */
+    /* intersect &lt;dsig:Signature/&gt; node children with input nodes (if exist) */
     transform->outNodes = xmlSecNodeSetAdd(transform->inNodes, children, xmlSecNodeSetIntersection);
     if(transform->outNodes == NULL) {
         xmlSecInternalError("xmlSecNodeSetAdd",
@@ -146,4 +143,3 @@ xmlSecTransformEnvelopedExecute(xmlSecTransformPtr transform, int last,
 
     return(0);
 }
-

@@ -1,10 +1,12 @@
 /**
- * XMLSec library
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * See Copyright for the status of this software.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library command line utility tools.
  */
 #ifndef __XMLSEC_APPS_CRYPTO_H__
 #define __XMLSEC_APPS_CRYPTO_H__
@@ -27,11 +29,11 @@ xmlSecKeyPtr xmlSecAppCryptoKeyGenerate                         (const char* key
                                                                  const char* name,
                                                                  xmlSecKeyDataType type);
 
-/*****************************************************************************
+/******************************************************************************
  *
  * Simple keys manager
  *
- ****************************************************************************/
+  *****************************************************************************/
 int     xmlSecAppCryptoSimpleKeysMngrInit                       (xmlSecKeysMngrPtr mngr);
 int     xmlSecAppCryptoSimpleKeysMngrLoad                       (xmlSecKeysMngrPtr mngr,
                                                                  const char* filename);
@@ -42,22 +44,37 @@ int     xmlSecAppCryptoSimpleKeysMngrCertLoad                   (xmlSecKeysMngrP
                                                                  const char* filename,
                                                                  xmlSecKeyDataFormat format,
                                                                  xmlSecKeyDataType type);
+int     xmlSecAppCryptoSimpleKeysMngrCrlLoad                    (xmlSecKeysMngrPtr mngr,
+                                                                 const char* filename,
+                                                                 xmlSecKeyDataFormat format);
+int     xmlSecAppCryptoSimpleKeysMngrCrlLoadAndVerify           (xmlSecKeysMngrPtr mngr,
+                                                                 const char* filename,
+                                                                 xmlSecKeyDataFormat format,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
 int     xmlSecAppCryptoSimpleKeysMngrKeyAndCertsLoad            (xmlSecKeysMngrPtr mngr,
                                                                  const char* files,
                                                                  const char* pwd,
                                                                  const char* name,
-                                                                 xmlSecKeyDataFormat format);
+                                                                 xmlSecKeyDataType type,
+                                                                 xmlSecKeyDataFormat format,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx,
+                                                                 int verifyKey);
 int     xmlSecAppCryptoSimpleKeysMngrEngineKeyAndCertsLoad      (xmlSecKeysMngrPtr mngr,
                                                                  const char* engineAndKeyId,
                                                                  const char* certFiles,
                                                                  const char* pwd,
                                                                  const char* name,
+                                                                 xmlSecKeyDataType type,
                                                                  xmlSecKeyDataFormat keyFormat,
-                                                                 xmlSecKeyDataFormat certFormat);
+                                                                 xmlSecKeyDataFormat certFormat,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx,
+                                                                 int verifyKey);
 int     xmlSecAppCryptoSimpleKeysMngrPkcs12KeyLoad              (xmlSecKeysMngrPtr mngr,
                                                                  const char* filename,
                                                                  const char* pwd,
-                                                                 const char* name);
+                                                                 const char* name,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx,
+                                                                 int verifyKey);
 int     xmlSecAppCryptoSimpleKeysMngrBinaryKeyLoad              (xmlSecKeysMngrPtr mngr,
                                                                  const char* keyKlass,
                                                                  const char* filename,
@@ -72,6 +89,3 @@ int     xmlSecAppCryptoSimpleKeysMngrKeyGenerate                (xmlSecKeysMngrP
 #endif /* __cplusplus */
 
 #endif /* __XMLSEC_APPS_CRYPTO_H__ */
-
-
-

@@ -1,19 +1,26 @@
 /**
- * XML Security Library example: Decrypting an encrypted file using a single key.
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Decrypts encrypted XML file using a single DES key from a binary file
+ * This is free software; see the Copyright file in the source distribution for precise wording.
+ *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library example: Decrypting an encrypted file using a single key.
+ * @details Decrypts encrypted XML file using a single DES key from a binary file
  *
  * Usage:
+ *
+ * \code{.sh}
  *      ./decrypt1 <xml-enc> <des-key-file>
+ * \endcode
  *
  * Example:
+ *
+ * \code{.sh}
  *      ./decrypt1 encrypt1-res.xml deskey.bin
  *      ./decrypt1 encrypt2-res.xml deskey.bin
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * \endcode
  */
 #include <stdlib.h>
 #include <string.h>
@@ -49,18 +56,13 @@ main(int argc, char **argv) {
         return(1);
     }
 
-    /* Init libxml and libxslt libraries */
+    /* Init LibXML2 */
     xmlInitParser();
     LIBXML_TEST_VERSION
-    xmlLoadExtDtdDefaultValue = XML_DETECT_IDS | XML_COMPLETE_ATTRS;
-    xmlSubstituteEntitiesDefault(1);
-#ifndef XMLSEC_NO_XSLT
-    xmlIndentTreeOutput = 1;
-#endif /* XMLSEC_NO_XSLT */
 
-    /* Init libxslt */
+    /* Init LibXSLT */
 #ifndef XMLSEC_NO_XSLT
-    /* disable everything */
+    /* disable all XSLT file and network access */
     xsltSecPrefs = xsltNewSecurityPrefs();
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
@@ -71,7 +73,7 @@ main(int argc, char **argv) {
 #endif /* XMLSEC_NO_XSLT */
 
 
-    /* Init xmlsec library */
+    /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
         return(-1);
@@ -119,10 +121,10 @@ main(int argc, char **argv) {
     /* Shutdown crypto library */
     xmlSecCryptoAppShutdown();
 
-    /* Shutdown xmlsec library */
+    /* Shutdown XMLSec */
     xmlSecShutdown();
 
-    /* Shutdown libxslt/libxml */
+    /* Shutdown LibXSLT / LibXML2*/
 #ifndef XMLSEC_NO_XSLT
     xsltCleanupGlobals();
 #endif /* XMLSEC_NO_XSLT */
@@ -132,14 +134,12 @@ main(int argc, char **argv) {
 }
 
 /**
- * decrypt_file:
- * @enc_file:           the encrypted XML  file name.
- * @key_file:           the Triple DES key file.
- *
- * Decrypts the XML file #enc_file using DES key from #key_file and
+ * @brief Decrypts an encrypted XML file using a DES key.
+ * @details Decrypts the XML file #enc_file using DES key from #key_file and
  * prints results to stdout.
- *
- * Returns 0 on success or a negative value if an error occurs.
+ * @param enc_file the encrypted XML  file name.
+ * @param key_file the Triple DES key file.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 decrypt_file(const char* enc_file, const char* key_file) {
@@ -152,7 +152,7 @@ decrypt_file(const char* enc_file, const char* key_file) {
     assert(key_file);
 
     /* load template */
-    doc = xmlParseFile(enc_file);
+    doc = xmlReadFile(enc_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", enc_file);
         goto done;
@@ -179,7 +179,7 @@ decrypt_file(const char* enc_file, const char* key_file) {
         goto done;
     }
 
-    /* set key name to the file name, this is just an example! */
+    /* set the key name to the file name; this is only an example */
     if(xmlSecKeySetName(encCtx->encKey, BAD_CAST key_file) < 0) {
         fprintf(stderr,"Error: failed to set key name for key from \"%s\"\n", key_file);
         goto done;
@@ -221,4 +221,3 @@ done:
     }
     return(res);
 }
-

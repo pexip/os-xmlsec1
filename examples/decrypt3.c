@@ -1,21 +1,28 @@
 /**
- * XML Security Library example: Decrypting an encrypted file using a custom keys manager.
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Decrypts encrypted XML file using a custom files based keys manager.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
+ *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library example: Decrypting an encrypted file using a custom keys manager.
+ * @details Decrypts encrypted XML file using a custom files based keys manager.
  * We assume that key's name in <dsig:KeyName/> element is just
  * key's file name in the current folder.
  *
  * Usage:
+ *
+ * \code{.sh}
  *      ./decrypt3 <xml-enc>
+ * \endcode
  *
  * Example:
+ *
+ * \code{.sh}
  *      ./decrypt3 encrypt1-res.xml
  *      ./decrypt3 encrypt2-res.xml
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * \endcode
  */
 #include <stdlib.h>
 #include <string.h>
@@ -55,18 +62,13 @@ main(int argc, char **argv) {
         return(1);
     }
 
-    /* Init libxml and libxslt libraries */
+    /* Init LibXML2 */
     xmlInitParser();
     LIBXML_TEST_VERSION
-    xmlLoadExtDtdDefaultValue = XML_DETECT_IDS | XML_COMPLETE_ATTRS;
-    xmlSubstituteEntitiesDefault(1);
-#ifndef XMLSEC_NO_XSLT
-    xmlIndentTreeOutput = 1;
-#endif /* XMLSEC_NO_XSLT */
 
-    /* Init libxslt */
+    /* Init LibXSLT */
 #ifndef XMLSEC_NO_XSLT
-    /* disable everything */
+    /* disable all XSLT file and network access */
     xsltSecPrefs = xsltNewSecurityPrefs();
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
@@ -76,7 +78,7 @@ main(int argc, char **argv) {
     xsltSetDefaultSecurityPrefs(xsltSecPrefs);
 #endif /* XMLSEC_NO_XSLT */
 
-    /* Init xmlsec library */
+    /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
         return(-1);
@@ -134,10 +136,10 @@ main(int argc, char **argv) {
     /* Shutdown crypto library */
     xmlSecCryptoAppShutdown();
 
-    /* Shutdown xmlsec library */
+    /* Shutdown XMLSec */
     xmlSecShutdown();
 
-    /* Shutdown libxslt/libxml */
+    /* Shutdown LibXSLT / LibXML2*/
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
@@ -148,14 +150,12 @@ main(int argc, char **argv) {
 }
 
 /**
- * decrypt_file:
- * @mngr:               the pointer to keys manager.
- * @enc_file:           the encrypted XML  file name.
- *
- * Decrypts the XML file #enc_file using DES key from #key_file and
+ * @brief Decrypts an encrypted XML file using a DES key from keys manager.
+ * @details Decrypts the XML file #enc_file using DES key from #key_file and
  * prints results to stdout.
- *
- * Returns 0 on success or a negative value if an error occurs.
+ * @param mngr the pointer to keys manager.
+ * @param enc_file the encrypted XML  file name.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 decrypt_file(xmlSecKeysMngrPtr mngr, const char* enc_file) {
@@ -168,7 +168,7 @@ decrypt_file(xmlSecKeysMngrPtr mngr, const char* enc_file) {
     assert(enc_file);
 
     /* load template */
-    doc = xmlParseFile(enc_file);
+    doc = xmlReadFile(enc_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", enc_file);
         goto done;
@@ -226,19 +226,17 @@ done:
 }
 
 /**
- * create_files_keys_mngr:
- *
- * Creates a files based keys manager: we assume that key name is
- * the key file name,
- *
- * Returns pointer to newly created keys manager or NULL if an error occurs.
+ * @brief Creates a files-based keys manager.
+ * @details Creates a files based keys manager: we assume that key name is
+ * the key file name.
+ * @return pointer to newly created keys manager or NULL if an error occurs.
  */
 xmlSecKeysMngrPtr
 create_files_keys_mngr(void) {
     xmlSecKeyStorePtr keysStore;
     xmlSecKeysMngrPtr mngr;
 
-    /* create files based keys store */
+    /* create a file-based keys store */
     keysStore = xmlSecKeyStoreCreate(files_keys_store_get_klass());
     if(keysStore == NULL) {
         fprintf(stderr, "Error: failed to create keys store.\n");
@@ -273,14 +271,14 @@ create_files_keys_mngr(void) {
     return(mngr);
 }
 
-/****************************************************************************
+/******************************************************************************
  *
  * Files Keys Store: we assume that key's name (content of the
  * <dsig:KeyName/> element is a name of the file with a key (in the
  * current folder).
  * Attention: this probably not a good solution for high traffic systems.
  *
- ***************************************************************************/
+  *****************************************************************************/
 static xmlSecKeyPtr             files_keys_store_find_key       (xmlSecKeyStorePtr store,
                                                                  const xmlChar* name,
                                                                  xmlSecKeyInfoCtxPtr keyInfoCtx);
@@ -291,19 +289,17 @@ static xmlSecKeyStoreKlass files_keys_store_klass = {
     NULL,                               /* xmlSecKeyStoreInitializeMethod initialize; */
     NULL,                               /* xmlSecKeyStoreFinalizeMethod finalize; */
     files_keys_store_find_key,          /* xmlSecKeyStoreFindKeyMethod findKey; */
+    NULL,                               /* xmlSecKeyStoreFindKeyFromX509DataMethod findKeyFromX509Data; */
 
     /* reserved for the future */
     NULL,                               /* void* reserved0; */
-    NULL,                               /* void* reserved1; */
 };
 
 /**
- * files_keys_store_get_klass:
- *
- * The files based keys store klass: we assume that key name is the
- * key file name,
- *
- * Returns files based keys store klass.
+ * @brief Gets the files-based keys store klass.
+ * @details Returns the file-based keys store klass; it assumes that the key
+ * name is the key file name.
+ * @return the file-based keys store klass.
  */
 xmlSecKeyStoreId
 files_keys_store_get_klass(void) {
@@ -311,15 +307,13 @@ files_keys_store_get_klass(void) {
 }
 
 /**
- * files_keys_store_find_key:
- * @store:              the pointer to simple keys store.
- * @name:               the desired key name.
- * @keyInfoCtx:         the pointer to <dsig:KeyInfo/> node processing context.
- *
- * Lookups key in the @store. The caller is responsible for destroying
- * returned key with #xmlSecKeyDestroy function.
- *
- * Returns pointer to key or NULL if key not found or an error occurs.
+ * @brief Finds a key in the files-based keys store.
+ * @details Looks up a key in #store. The caller is responsible for destroying
+ * the returned key with #xmlSecKeyDestroy.
+ * @param store the pointer to simple keys store.
+ * @param name the desired key name.
+ * @param keyInfoCtx the pointer to <dsig:KeyInfo/> node processing context.
+ * @return pointer to key or NULL if key not found or an error occurs.
  */
 static xmlSecKeyPtr
 files_keys_store_find_key(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKeyInfoCtxPtr keyInfoCtx) {
@@ -329,14 +323,14 @@ files_keys_store_find_key(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
     assert(store);
     assert(keyInfoCtx);
 
-    /* it's possible to do not have the key name or desired key type
-     * but we could do nothing in this case */
+    /* it is possible that the key name or desired key type is missing,
+     * and there is nothing we can do in that case */
     if((name == NULL) || (keyInfoCtx->keyReq.keyId == xmlSecKeyDataIdUnknown)){
         return(NULL);
     }
 
-    /* we don't want to open files in a folder other than "current";
-     * to prevent it limit the characters in the key name to alpha/digit,
+    /* we do not want to open files outside the current folder;
+     * to prevent that, limit the characters in the key name to letters, digits,
      * '.', '-' or '_'.
      */
     for(p = name; (*p) != '\0'; ++p) {
@@ -347,7 +341,7 @@ files_keys_store_find_key(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
 
     if((keyInfoCtx->keyReq.keyId == xmlSecKeyDataDsaId) || (keyInfoCtx->keyReq.keyId == xmlSecKeyDataRsaId)) {
         /* load key from a pem file, if key is not found then it's an error (is it?) */
-        key = xmlSecCryptoAppKeyLoad((const char*)name, xmlSecKeyDataFormatPem, NULL, NULL, NULL);
+        key = xmlSecCryptoAppKeyLoadEx((const char*)name, xmlSecKeyDataTypePrivate, xmlSecKeyDataFormatPem, NULL, NULL, NULL);
         if(key == NULL) {
             fprintf(stderr,"Error: failed to load public pem key from \"%s\"\n", name);
             return(NULL);
@@ -370,4 +364,3 @@ files_keys_store_find_key(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
 
     return(key);
 }
-

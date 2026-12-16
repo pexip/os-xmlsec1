@@ -1,15 +1,19 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Memory buffer.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 #ifndef __XMLSEC_BUFFER_H__
 #define __XMLSEC_BUFFER_H__
+
+/**
+ * @defgroup xmlsec_core_buffer Dynamic Buffer
+ * @ingroup xmlsec_core
+ * @brief Dynamic binary buffer implementation.
+ * @{
+ */
 
 #include <libxml/tree.h>
 
@@ -25,39 +29,28 @@ typedef struct _xmlSecBuffer                                    xmlSecBuffer,
 
 
 /**
- * xmlSecAllocMode:
- * @xmlSecAllocModeExact:       the memory allocation mode that minimizes total
- *                              allocated memory size.
- * @xmlSecAllocModeDouble:      the memory allocation mode that tries to minimize
- *                              the number of malloc calls.
- *
- * The memory allocation mode (used by @xmlSecBuffer and @xmlSecList).
+ * @brief The memory allocation mode.
+ * @details The memory allocation mode (used by xmlSecBuffer and xmlSecList).
  */
 typedef enum {
-    xmlSecAllocModeExact = 0,
-    xmlSecAllocModeDouble
+    xmlSecAllocModeExact = 0,  /**< the memory allocation mode that minimizes total allocated memory size. */
+    xmlSecAllocModeDouble  /**< the memory allocation mode that tries to minimize the number of malloc calls. */
 } xmlSecAllocMode;
 
-/*****************************************************************************
+/******************************************************************************
  *
  * xmlSecBuffer
  *
- ****************************************************************************/
+  *****************************************************************************/
 
 /**
- * xmlSecBuffer:
- * @data: the pointer to buffer data.
- * @size: the current data size.
- * @maxSize: the max data size (allocated buffer size).
- * @allocMode: the buffer memory allocation mode.
- *
- * Binary data buffer.
+ * @brief Binary data buffer.
  */
 struct _xmlSecBuffer {
-    xmlSecByte*         data;
-    xmlSecSize          size;
-    xmlSecSize          maxSize;
-    xmlSecAllocMode     allocMode;
+    xmlSecByte*         data;  /**< the pointer to buffer data. */
+    xmlSecSize          size;  /**< the current data size. */
+    xmlSecSize          maxSize;  /**< the max data size (allocated buffer size). */
+    xmlSecAllocMode     allocMode;  /**< the buffer memory allocation mode. */
 };
 
 XMLSEC_EXPORT void              xmlSecBufferSetDefaultAllocMode (xmlSecAllocMode defAllocMode,
@@ -68,6 +61,7 @@ XMLSEC_EXPORT void              xmlSecBufferDestroy             (xmlSecBufferPtr
 XMLSEC_EXPORT int               xmlSecBufferInitialize          (xmlSecBufferPtr buf,
                                                                  xmlSecSize size);
 XMLSEC_EXPORT void              xmlSecBufferFinalize            (xmlSecBufferPtr buf);
+XMLSEC_EXPORT int               xmlSecBufferIsEmpty             (xmlSecBufferPtr buf);
 XMLSEC_EXPORT xmlSecByte*       xmlSecBufferGetData             (xmlSecBufferPtr buf);
 XMLSEC_EXPORT int               xmlSecBufferSetData             (xmlSecBufferPtr buf,
                                                                  const xmlSecByte* data,
@@ -79,6 +73,8 @@ XMLSEC_EXPORT xmlSecSize        xmlSecBufferGetMaxSize          (xmlSecBufferPtr
 XMLSEC_EXPORT int               xmlSecBufferSetMaxSize          (xmlSecBufferPtr buf,
                                                                  xmlSecSize size);
 XMLSEC_EXPORT void              xmlSecBufferEmpty               (xmlSecBufferPtr buf);
+XMLSEC_EXPORT void              xmlSecBufferSwap                (xmlSecBufferPtr buf1,
+                                                                 xmlSecBufferPtr buf2);
 XMLSEC_EXPORT int               xmlSecBufferAppend              (xmlSecBufferPtr buf,
                                                                  const xmlSecByte* data,
                                                                  xmlSecSize size);
@@ -97,13 +93,26 @@ XMLSEC_EXPORT int               xmlSecBufferBase64NodeContentRead(xmlSecBufferPt
 XMLSEC_EXPORT int               xmlSecBufferBase64NodeContentWrite(xmlSecBufferPtr buf,
                                                                  xmlNodePtr node,
                                                                  int columns);
+XMLSEC_EXPORT int               xmlSecBufferHexRead             (xmlSecBufferPtr buf,
+                                                                 const xmlChar* hexStr);
+
+XMLSEC_EXPORT void              xmlSecBufferDebugHexDump        (xmlSecBufferPtr buf,
+                                                                 FILE* output);
 
 XMLSEC_EXPORT xmlOutputBufferPtr xmlSecBufferCreateOutputBuffer (xmlSecBufferPtr buf);
 
+
+/**
+ * Helpers
+ */
+XMLSEC_EXPORT int               xmlSecMemEqual                  (const xmlSecByte* buf1,
+																 const xmlSecByte* buf2,
+																 xmlSecSize size);
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_BUFFER_H__ */
+/** @} */ /** xmlsec_core_buffer */
 
+#endif /* __XMLSEC_BUFFER_H__ */

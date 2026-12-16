@@ -1,29 +1,28 @@
 /**
- * XML Security Library example: Verifying a simple SAML response with X509 certificate
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Verifies a simple SAML response. In addition to regular verification
- * we ensure that the signature has only one <dsig:Reference/> element
- * with an empty or NULL URI attribute and one enveloped signature transform
- * as it is required by SAML specification.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
+ *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library example: Verifying a file signed with X509 certificate
+ * @details Verifies a file signed with X509 certificate.
  *
  * This example was developed and tested with OpenSSL crypto library. The
  * certificates management policies for another crypto library may break it.
  *
  * Usage:
- *      verify4 <signed-file> <trusted-cert-pem-file1> [<trusted-cert-pem-file2> [...]]
  *
- * Example (success):
- *      ./verify4 verify4-res.xml ca2cert.pem cacert.pem
+ * \code{.sh}
+ *      verify4 <signed-file> <id-attribute-to-verify> <trusted-cert-pem-file1> [<trusted-cert-pem-file2> [...]]
+ * \endcode
  *
- * Example (failure):
- *      ./verify4 verify4-bad-res.xml ca2cert.pem cacert.pem
- * In the same time, verify3 example successfully verifies this signature:
- *      ./verify3 verify4-bad-res.xml ca2cert.pem cacert.pem
+ * Example:
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * \code{.sh}
+ *      ./verify4 sign4-res.xml "data" ca2cert.pem cacert.pem
+ * \endcode
  */
 #include <stdlib.h>
 #include <string.h>
@@ -44,7 +43,8 @@
 #include <xmlsec/crypto.h>
 
 xmlSecKeysMngrPtr load_trusted_certs(char** files, int files_size);
-int verify_file(xmlSecKeysMngrPtr mngr, const char* xml_file);
+int verify_file(xmlSecKeysMngrPtr mngr, const char* xml_file, const char* id_attr);
+int verify_signature_results(xmlSecDSigCtxPtr dsigCtx, const char* id_attr);
 
 int
 main(int argc, char **argv) {
@@ -55,24 +55,19 @@ main(int argc, char **argv) {
 
     assert(argv);
 
-    if(argc < 3) {
+    if(argc < 4) {
         fprintf(stderr, "Error: wrong number of arguments.\n");
-        fprintf(stderr, "Usage: %s <xml-file> <cert-file1> [<cert-file2> [...]]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <xml-file> <id-attribute-to-verify> <cert-file1> [<cert-file2> [...]]\n", argv[0]);
         return(1);
     }
 
-    /* Init libxml and libxslt libraries */
+    /* Init LibXML2 */
     xmlInitParser();
     LIBXML_TEST_VERSION
-    xmlLoadExtDtdDefaultValue = XML_DETECT_IDS | XML_COMPLETE_ATTRS;
-    xmlSubstituteEntitiesDefault(1);
-#ifndef XMLSEC_NO_XSLT
-    xmlIndentTreeOutput = 1;
-#endif /* XMLSEC_NO_XSLT */
 
-    /* Init libxslt */
+    /* Init LibXSLT */
 #ifndef XMLSEC_NO_XSLT
-    /* disable everything */
+    /* disable all XSLT file and network access */
     xsltSecPrefs = xsltNewSecurityPrefs();
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
@@ -82,7 +77,7 @@ main(int argc, char **argv) {
     xsltSetDefaultSecurityPrefs(xsltSecPrefs);
 #endif /* XMLSEC_NO_XSLT */
 
-    /* Init xmlsec library */
+    /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
         return(-1);
@@ -121,13 +116,13 @@ main(int argc, char **argv) {
     }
 
     /* create keys manager and load trusted certificates */
-    mngr = load_trusted_certs(&(argv[2]), argc - 2);
+    mngr = load_trusted_certs(&(argv[3]), argc - 3);
     if(mngr == NULL) {
         return(-1);
     }
 
     /* verify file */
-    if(verify_file(mngr, argv[1]) < 0) {
+    if(verify_file(mngr, argv[1], argv[2]) < 0) {
         xmlSecKeysMngrDestroy(mngr);
         return(-1);
     }
@@ -141,10 +136,10 @@ main(int argc, char **argv) {
     /* Shutdown crypto library */
     xmlSecCryptoAppShutdown();
 
-    /* Shutdown xmlsec library */
+    /* Shutdown XMLSec */
     xmlSecShutdown();
 
-    /* Shutdown libxslt/libxml */
+    /* Shutdown LibXSLT / LibXML2*/
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
@@ -155,15 +150,13 @@ main(int argc, char **argv) {
 }
 
 /**
- * load_trusted_certs:
- * @files:              the list of filenames.
- * @files_size:         the number of filenames in #files.
- *
- * Creates simple keys manager and load trusted certificates from PEM #files.
+ * @brief Creates a keys manager and loads trusted X.509 certificates.
+ * @details Creates a simple keys manager and loads trusted certificates from PEM #files.
  * The caller is responsible for destroying returned keys manager using
- * @xmlSecKeysMngrDestroy.
- *
- * Returns the pointer to newly created keys manager or NULL if an error
+ * #xmlSecKeysMngrDestroy.
+ * @param files the list of filenames.
+ * @param files_size the number of filenames in #files.
+ * @return the pointer to newly created keys manager or NULL if an error
  * occurs.
  */
 xmlSecKeysMngrPtr
@@ -204,16 +197,15 @@ load_trusted_certs(char** files, int files_size) {
 }
 
 /**
- * verify_file:
- * @mngr:               the pointer to keys manager.
- * @xml_file:           the signed XML file name.
- *
- * Verifies XML signature in #xml_file.
- *
- * Returns 0 on success or a negative value if an error occurs.
+ * @brief Verifies XML signature in #xml_file.
+ * @param mngr the pointer to keys manager.
+ * @param xml_file the signed XML file name.
+ * @param id_attr the expected ID attribute for the signed node
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
-verify_file(xmlSecKeysMngrPtr mngr, const char* xml_file) {
+verify_file(xmlSecKeysMngrPtr mngr, const char* xml_file, const char* id_attr) {
+    const xmlChar* id_attributes[] = { BAD_CAST "id", BAD_CAST "ID", NULL };
     xmlDocPtr doc = NULL;
     xmlNodePtr node = NULL;
     xmlSecDSigCtxPtr dsigCtx = NULL;
@@ -221,13 +213,17 @@ verify_file(xmlSecKeysMngrPtr mngr, const char* xml_file) {
 
     assert(mngr);
     assert(xml_file);
+    assert(id_attr);
 
     /* load file */
-    doc = xmlParseFile(xml_file);
+    doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET);
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", xml_file);
         goto done;
     }
+
+    /* add ID attributes to the doc context since we don't have DTDs */
+    xmlSecAddIDs(doc, NULL, id_attributes);
 
     /* find start node */
     node = xmlSecFindNode(xmlDocGetRootElement(doc), xmlSecNodeSignature, xmlSecDSigNs);
@@ -243,49 +239,14 @@ verify_file(xmlSecKeysMngrPtr mngr, const char* xml_file) {
         goto done;
     }
 
-    /* limit the Reference URI attributes to empty or NULL */
-    dsigCtx->enabledReferenceUris = xmlSecTransformUriTypeEmpty;
-
-    /* limit allowed transforms for signature and reference processing */
-    if((xmlSecDSigCtxEnableSignatureTransform(dsigCtx, xmlSecTransformInclC14NId) < 0) ||
-       (xmlSecDSigCtxEnableSignatureTransform(dsigCtx, xmlSecTransformExclC14NId) < 0) ||
-       (xmlSecDSigCtxEnableSignatureTransform(dsigCtx, xmlSecTransformSha1Id) < 0) ||
-       (xmlSecDSigCtxEnableSignatureTransform(dsigCtx, xmlSecTransformRsaSha1Id) < 0)) {
-
-        fprintf(stderr,"Error: failed to limit allowed signature transforms\n");
-        goto done;
-    }
-    if((xmlSecDSigCtxEnableReferenceTransform(dsigCtx, xmlSecTransformInclC14NId) < 0) ||
-       (xmlSecDSigCtxEnableReferenceTransform(dsigCtx, xmlSecTransformExclC14NId) < 0) ||
-       (xmlSecDSigCtxEnableReferenceTransform(dsigCtx, xmlSecTransformSha1Id) < 0) ||
-       (xmlSecDSigCtxEnableReferenceTransform(dsigCtx, xmlSecTransformEnvelopedId) < 0)) {
-
-        fprintf(stderr,"Error: failed to limit allowed reference transforms\n");
-        goto done;
-    }
-
-    /* in addition, limit possible key data to valid X509 certificates only */
-    if(xmlSecPtrListAdd(&(dsigCtx->keyInfoReadCtx.enabledKeyData), BAD_CAST xmlSecKeyDataX509Id) < 0) {
-        fprintf(stderr,"Error: failed to limit allowed key data\n");
-        goto done;
-    }
-
     /* Verify signature */
     if(xmlSecDSigCtxVerify(dsigCtx, node) < 0) {
         fprintf(stderr,"Error: signature verify\n");
         goto done;
     }
 
-    /* check that we have only one Reference */
-    if((dsigCtx->status == xmlSecDSigStatusSucceeded) &&
-        (xmlSecPtrListGetSize(&(dsigCtx->signedInfoReferences)) != 1)) {
-
-        fprintf(stderr,"Error: only one reference is allowed\n");
-        goto done;
-    }
-
-    /* print verification result to stdout */
-    if(dsigCtx->status == xmlSecDSigStatusSucceeded) {
+    /* verify results and print outcome to stdout */
+    if(verify_signature_results(dsigCtx, id_attr) == 0) {
         fprintf(stdout, "Signature is OK\n");
     } else {
         fprintf(stdout, "Signature is INVALID\n");
@@ -306,4 +267,63 @@ done:
     return(res);
 }
 
+/**
+ * @brief Verifies XML signature results match expected data.
+ * @details Verifies XML signature results to ensure that signature was applied
+ * to the expected data.
+ * @param dsigCtx the XMLDSig context
+ * @param id_attr the expected ID attribute for the signed node
+ * @return 0 on success or a negative value if an error occurs.
+ */
+int
+verify_signature_results(xmlSecDSigCtxPtr dsigCtx, const char* id_attr) {
+    xmlSecDSigReferenceCtxPtr dsigRefCtx;
+    xmlSecTransformPtr transform;
+    char uri[1024];
 
+    assert(dsigCtx);
+    assert(id_attr);
+
+    /* check that signature verification succeeded */
+    if(dsigCtx->status != xmlSecDSigStatusSucceeded) {
+        fprintf(stderr,"Error: Signature verification result is not SUCCESS\n");
+        return(-1);
+    }
+
+    /* in this example we expect exactly ONE reference with URI="" and
+    *  exactly ONE enveloped signature transform (i.e. the whole document is signed)*/
+    if(xmlSecPtrListGetSize(&(dsigCtx->signedInfoReferences)) != 1) {
+        fprintf(stderr,"Error: Exactly one Reference is expected\n");
+        return(-1);
+    }
+    dsigRefCtx = (xmlSecDSigReferenceCtxPtr)xmlSecPtrListGetItem(&(dsigCtx->signedInfoReferences), 0);
+    if((dsigRefCtx == NULL) || (dsigRefCtx->status != xmlSecDSigStatusSucceeded)) {
+        fprintf(stderr,"Error: Reference verification result is not SUCCESS\n");
+        return(-1);
+    }
+
+    /* check URI */
+    if (strlen(id_attr) + 2 > sizeof(uri)) {
+        fprintf(stderr, "Error: id attribute is too long\n");
+        return(-1);
+    }
+    sprintf(uri, "#%s", id_attr);
+
+    if(!xmlStrEqual(dsigRefCtx->uri, BAD_CAST uri)) {
+        fprintf(stderr,"Error: Reference URI value doesn't match expected one\n");
+        return(-1);
+    }
+
+    /* check transforms: all transforms should be inserted by XMLSec */
+    transform = dsigRefCtx->transformCtx.first;
+    while(transform != NULL) {
+        if((transform->flags & XMLSEC_TRANSFORM_FLAGS_USER_SPECIFIED) != 0) {
+            fprintf(stderr,"Error: Found unexpected Transform name '%s'\n", transform->id->name);
+            return(-1);
+        }
+        transform = transform->next;
+    }
+
+    /* all good! */
+    return(0);
+}

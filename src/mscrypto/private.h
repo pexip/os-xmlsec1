@@ -1,19 +1,18 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * THIS IS A PRIVATE XMLSEC HEADER FILE
- * DON'T USE IT IN YOUR APPLICATION
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief Internal private header for MSCrypto.
  */
 #ifndef __XMLSEC_MSCRYPTO_PRIVATE_H__
 #define __XMLSEC_MSCRYPTO_PRIVATE_H__
 
 #ifndef XMLSEC_PRIVATE
-#error "private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "mscrypto/private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
 #endif /* XMLSEC_PRIVATE */
 
 #if defined(__MINGW32__) && defined(XMLSEC_CUSTOM_CRYPT32)
@@ -24,22 +23,22 @@
 extern "C" {
 #endif /* __cplusplus */
 
-/********************************************************************
+/******************************************************************************
  *
  * Utils
  *
- ********************************************************************/
+  *****************************************************************************/
 int                ConvertEndian                    (const xmlSecByte * src,
                                                      xmlSecByte * dst,
                                                      xmlSecSize size);
 int                ConvertEndianInPlace             (xmlSecByte * buf,
                                                      xmlSecSize size);
 
-/********************************************************************
+/******************************************************************************
  *
  * Crypto Providers
  *
- ********************************************************************/
+  *****************************************************************************/
 
 /* We need to redefine both to ensure that we can pick the right one at runtime (instead of compile time) */
 #define XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_PROTOTYPE_A     "Microsoft Enhanced RSA and AES Cryptographic Provider (Prototype)"
@@ -59,9 +58,7 @@ int                ConvertEndianInPlace             (xmlSecByte * buf,
 #endif
 
 /**
- * xmlSecMSCryptoProviderInfo:
- *
- * Contains information for looking up provider from MS Crypto.
+ * @brief Contains information for looking up provider from MS Crypto.
  */
 typedef struct _xmlSecMSCryptoProviderInfo {
     LPCTSTR                 providerName;
@@ -83,7 +80,7 @@ HCRYPTPROV         xmlSecMSCryptoFindProvider                   (const xmlSecMSC
  * just like that. These functions are based upon MS kb article #228786
  * and "Base Provider Key BLOBs" article for priv key blob format.
  *
- ******************************************************************************/
+  *****************************************************************************/
 BOOL               xmlSecMSCryptoCreatePrivateExponentOneKey    (HCRYPTPROV hProv,
                                                                  HCRYPTKEY *hPrivateKey);
 
@@ -99,7 +96,7 @@ BOOL               xmlSecMSCryptoImportPlainSessionBlob         (HCRYPTPROV hPro
  *
  * X509 Util functions
  *
- ******************************************************************************/
+  *****************************************************************************/
 #ifndef XMLSEC_NO_X509
 PCCERT_CONTEXT     xmlSecMSCryptoX509FindCertBySubject          (HCERTSTORE store,
                                                                  const LPTSTR wcSubject,

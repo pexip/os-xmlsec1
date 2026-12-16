@@ -1,11 +1,13 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * Copyright (c) 2005-2006 Cryptocom LTD (http://www.cryptocom.ru).
- * All rights reserved.
+ * Copyright (C) 2005-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (c) 2005-2006 Cryptocom LTD (http://www.cryptocom.ru). All rights reserved.
+ */
+/**
+ * @brief GOST cryptographic algorithm identifiers for MSCrypto.
  */
 #ifndef CRYPTOCOM_CSP_CALG_H
 #define CRYPTOCOM_CSP_CALG_H
@@ -31,13 +33,6 @@
 #define ALG_SID_GR3410EL                                35
 #define ALG_SID_DH_EL_SF                                36
 #define ALG_SID_DH_EL_EPHEM                             37
-
-/*! \defgroup CALG_MAGPRO CALG_MAGPRO
- *  \brief The description of CALG_MAGPRO
- *
- * @{
- */
-
 
 #define CALG_MAGPRO_SIGN_R3410_94       (ALG_CLASS_SIGNATURE | ALG_TYPE_GR3410 | ALG_SID_MAGPRO_R3410_94)
 
@@ -72,12 +67,6 @@
 
 #define CALG_DH_EL_EPHEM                                (ALG_CLASS_KEY_EXCHANGE | ALG_TYPE_DH | ALG_SID_DH_EL_EPHEM)
 
-/*! @} */
-/*! \defgroup PROV_TYPE PROV_TYPE
- *  \brief The description of PROV_MAGPRO_GOST
- *
- * @{
- */
 #define PROV_MAGPRO_GOST            501
 #define MAGPRO_CSP_A                "MagPro CSP"
 #define MAGPRO_CSP_W                L"MagPro CSP"
@@ -106,16 +95,10 @@
 #define CRYPTOPRO_CSP_512 CRYPTOPRO_CSP_512_A
 #endif
 
-/*! @} */
-/*! \defgroup PP_MAGPRO PP_MAGPRO
- *
- * @{
- */
 
 #define PP_RNGTYPE                      201
 #define PP_RNGSHARED            202
 #define PP_SETUP_UI                     203
 
-/*! @} */
 
 #endif //CRYPTOCOM_CSP_CALG_H

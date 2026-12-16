@@ -1,7 +1,13 @@
 /**
- * XML Security Library example: Signing a file with a dynamicaly created template and an X509 certificate.
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * Signs a file using a dynamicaly created template, key from PEM file and
+ * This is free software; see the Copyright file in the source distribution for precise wording.
+ *
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief XML Security Library example: Signing a file with a dynamically created template and an X509 certificate.
+ * @details Signs a file using a dynamically created template, a key from a PEM file, and
  * an X509 certificate. The signature has one reference with one enveloped
  * transform to sign the whole document except the <dsig:Signature/> node
  * itself. The key certificate is written in the <dsig:X509Data/> node.
@@ -10,18 +16,22 @@
  * certificates management policies for another crypto library may break it.
  *
  * Usage:
- *      sign3 <xml-doc> <pem-key>
+ *
+ * \code{.sh}
+ *      sign3 <xml-doc> <pem-key-file> <pem-cert-file>
+ * \endcode
  *
  * Example:
+ *
+ * \code{.sh}
  *      ./sign3 sign3-doc.xml rsakey.pem rsacert.pem > sign3-res.xml
+ * \endcode
  *
- * The result signature could be validated using verify3 example:
+ * The resulting signature can be validated using the verify3 example:
+ *
+ * \code{.sh}
  *      ./verify3 sign3-res.xml ca2cert.pem cacert.pem
- *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * \endcode
  */
 #include <stdlib.h>
 #include <string.h>
@@ -58,18 +68,13 @@ main(int argc, char **argv) {
         return(1);
     }
 
-    /* Init libxml and libxslt libraries */
+    /* Init LibXML2 */
     xmlInitParser();
     LIBXML_TEST_VERSION
-    xmlLoadExtDtdDefaultValue = XML_DETECT_IDS | XML_COMPLETE_ATTRS;
-    xmlSubstituteEntitiesDefault(1);
-#ifndef XMLSEC_NO_XSLT
-    xmlIndentTreeOutput = 1;
-#endif /* XMLSEC_NO_XSLT */
 
-    /* Init libxslt */
+    /* Init LibXSLT */
 #ifndef XMLSEC_NO_XSLT
-    /* disable everything */
+    /* disable all XSLT file and network access */
     xsltSecPrefs = xsltNewSecurityPrefs();
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
@@ -79,7 +84,7 @@ main(int argc, char **argv) {
     xsltSetDefaultSecurityPrefs(xsltSecPrefs);
 #endif /* XMLSEC_NO_XSLT */
 
-    /* Init xmlsec library */
+    /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
         return(-1);
@@ -127,10 +132,10 @@ main(int argc, char **argv) {
     /* Shutdown crypto library */
     xmlSecCryptoAppShutdown();
 
-    /* Shutdown xmlsec library */
+    /* Shutdown XMLSec */
     xmlSecShutdown();
 
-    /* Shutdown libxslt/libxml */
+    /* Shutdown LibXSLT / LibXML2*/
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
@@ -141,16 +146,14 @@ main(int argc, char **argv) {
 }
 
 /**
- * sign_file:
- * @xml_file:           the XML file name.
- * @key_file:           the PEM private key file name.
- * @cert_file:          the x509 certificate PEM file.
- *
- * Signs the @xml_file using private key from @key_file and dynamicaly
- * created enveloped signature template. The certificate from @cert_file
+ * @brief Signs an XML file using a private key and X.509 certificate.
+ * @details Signs #xml_file using the private key from #key_file and a
+ * dynamically created enveloped signature template. The certificate from #cert_file
  * is placed in the <dsig:X509Data/> node.
- *
- * Returns 0 on success or a negative value if an error occurs.
+ * @param xml_file the XML file name.
+ * @param key_file the PEM private key file name.
+ * @param cert_file the x509 certificate PEM file.
+ * @return 0 on success or a negative value if an error occurs.
  */
 int
 sign_file(const char* xml_file, const char* key_file, const char* cert_file) {
@@ -167,7 +170,7 @@ sign_file(const char* xml_file, const char* key_file, const char* cert_file) {
     assert(cert_file);
 
     /* load doc file */
-    doc = xmlParseFile(xml_file);
+    doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", xml_file);
         goto done;
@@ -186,7 +189,7 @@ sign_file(const char* xml_file, const char* key_file, const char* cert_file) {
 
     /* add reference */
     refNode = xmlSecTmplSignatureAddReference(signNode, xmlSecTransformSha1Id,
-                                        NULL, NULL, NULL);
+                                        NULL, BAD_CAST "", NULL);
     if(refNode == NULL) {
         fprintf(stderr, "Error: failed to add reference to signature template\n");
         goto done;
@@ -228,8 +231,13 @@ sign_file(const char* xml_file, const char* key_file, const char* cert_file) {
         goto done;
     }
 
-    /* load private key, assuming that there is not password */
-    dsigCtx->signKey = xmlSecCryptoAppKeyLoad(key_file, xmlSecKeyDataFormatPem, NULL, NULL, NULL);
+    /* load private key, assuming that there is no password */
+    dsigCtx->signKey = xmlSecCryptoAppKeyLoadEx(key_file,
+        xmlSecKeyDataTypePrivate,
+        xmlSecKeyDataFormatPem,
+        NULL,
+        NULL,
+        NULL);
     if(dsigCtx->signKey == NULL) {
         fprintf(stderr,"Error: failed to load private pem key from \"%s\"\n", key_file);
         goto done;
@@ -241,7 +249,7 @@ sign_file(const char* xml_file, const char* key_file, const char* cert_file) {
         goto done;
     }
 
-    /* set key name to the file name, this is just an example! */
+    /* set the key name to the file name; this is only an example */
     if(xmlSecKeySetName(dsigCtx->signKey, BAD_CAST key_file) < 0) {
         fprintf(stderr,"Error: failed to set key name for key from \"%s\"\n", key_file);
         goto done;
@@ -270,4 +278,3 @@ done:
     }
     return(res);
 }
-

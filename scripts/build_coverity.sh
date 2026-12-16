@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# input
+# Input parameters.
 cov_token=$1
 version=$2
 if [ "x$version" = "x" ]; then
@@ -8,14 +8,16 @@ if [ "x$version" = "x" ]; then
     exit 1
 fi
 
-# config
+# Configuration.
 cov_url="https://scan.coverity.com/builds?project=xmlsec"
 cov_email="aleksey@aleksey.com"
 cur_pwd=`pwd`
+script_pwd=$(dirname "$0")
 today=`date +%F-%H-%M-%S`
 tar_file="xmlsec1-$version-$today.tar.gz"
 
 echo "============= Building xmlsec"
+"$script_pwd/../configure" --enable-legacy-features --enable-ftp --enable-http --enable-gcrypt
 make clean
 rm -rf cov-int/
 cov-build --dir cov-int make -j4
@@ -33,5 +35,3 @@ curl \
 echo "============== Cleanup"
 cd "$cur_pwd"
 #rm -rf "$build_root"
-
-

@@ -1,12 +1,12 @@
-/*
- * XML Security Library
+/**
+ * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * globals.h: internal header only used during the compilation
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ */
+/**
+ * @brief Internal global header for GnuTLS used during compilation.
  */
 #ifndef __XMLSEC_GLOBALS_H__
 #define __XMLSEC_GLOBALS_H__
@@ -24,36 +24,16 @@
 /* Include common error helper macros. */
 #include "../errors_helpers.h"
 
-/**
- * xmlSecGnuTLSGCryptError:
- * @errorFunction:      the failed function name.
- * @errCode:            the GCrypt error code.
- * @errorObject:        the error specific error object (e.g. transform, key data, etc).
- *
- * Macro. The XMLSec library macro for reporting GnuTLS-GCrypt errors.
- */
-#define xmlSecGnuTLSGCryptError(errorFunction, errCode, errorObject)  \
-    {                                                       \
-        const char* source = gcry_strsource((errCode));     \
-        const char* message = gcry_strerror((errCode));     \
-        xmlSecError(XMLSEC_ERRORS_HERE,                     \
-                    (const char*)(errorObject),             \
-                    (errorFunction),                        \
-                    XMLSEC_ERRORS_R_CRYPTO_FAILED,          \
-                    "gcrypt error: %u: %s: %s",   \
-                    (errCode),                              \
-                    xmlSecErrorsSafeString(source),      \
-                    xmlSecErrorsSafeString(message)         \
-        );                                                  \
-    }
+
+/** Max digest size */
+#define XMLSEC_GNUTLS_MAX_DIGEST_SIZE 128
 
 /**
- * xmlSecGnuTLSError:
- * @errorFunction:      the failed function name.
- * @errCode:            the GnuTLS error code.
- * @errorObject:        the error specific error object (e.g. transform, key data, etc).
- *
- * Macro. The XMLSec library macro for reporting GnuTLS errors.
+ * @brief Macro. Reports GnuTLS crypto errors.
+ * @details Macro. The XMLSec library macro for reporting GnuTLS errors.
+ * @param errorFunction the failed function name.
+ * @param errCode the GnuTLS error code.
+ * @param errorObject the error specific error object (e.g. transform, key data, etc).
  */
 #define xmlSecGnuTLSError(errorFunction, errCode, errorObject)  \
     {                                                       \
@@ -69,14 +49,13 @@
     }
 
 /**
- * xmlSecGnuTLSError2:
- * @errorFunction:      the failed function name.
- * @errCode:            the GnuTLS error code.
- * @errorObject:        the error specific error object (e.g. transform, key data, etc).
- * @msg:                the extra message.
- * @param:              the extra message param.
- *
- * Macro. The XMLSec library macro for reporting GnuTLS errors.
+ * @brief Macro. Reports GnuTLS crypto errors.
+ * @details Macro. The XMLSec library macro for reporting GnuTLS errors.
+ * @param errorFunction the failed function name.
+ * @param errCode the GnuTLS error code.
+ * @param errorObject the error specific error object (e.g. transform, key data, etc).
+ * @param msg the extra message.
+ * @param param the extra message param.
  */
 #define xmlSecGnuTLSError2(errorFunction, errCode, errorObject, msg, param)  \
     {                                                       \
@@ -85,7 +64,7 @@
                     (const char*)(errorObject),             \
                     (errorFunction),                        \
                     XMLSEC_ERRORS_R_CRYPTO_FAILED,          \
-                    msg  "gnutls error: %d: %s",            \
+                    msg  "; gnutls error: %d: %s",          \
                     (param),                                \
                     (errCode),                              \
                     xmlSecErrorsSafeString(message)         \

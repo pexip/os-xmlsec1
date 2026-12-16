@@ -1,19 +1,14 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
- *
- * Copyright (C) 2002-2024 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
+ * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * SECTION:ciphers
- * @Short_description: Ciphers transforms implementation for GCrypt.
- * @Stability: Private
- *
+ * @addtogroup xmlsec_gcrypt_crypto
+ * @brief Ciphers transforms implementation for GCrypt.
  */
-
 #include "globals.h"
 
 #include <string.h>
@@ -30,11 +25,11 @@
 #include "../cast_helpers.h"
 #include "../keysdata_helpers.h"
 
-/**************************************************************************
+/******************************************************************************
  *
  * Internal GCrypt Block cipher CTX
  *
- *****************************************************************************/
+  *****************************************************************************/
 typedef struct _xmlSecGCryptBlockCipherCtx              xmlSecGCryptBlockCipherCtx,
                                                         *xmlSecGCryptBlockCipherCtxPtr;
 struct _xmlSecGCryptBlockCipherCtx {
@@ -302,13 +297,16 @@ xmlSecGCryptBlockCipherCtxFinal(xmlSecGCryptBlockCipherCtxPtr ctx,
     }
 
     if(encrypt == 0) {
+        xmlSecSize padding;
+
         /* check padding */
-        if(inSize < outBuf[blockSize - 1]) {
+        padding = (xmlSecSize)outBuf[blockLen - 1];
+        if(inSize < padding) {
             xmlSecInvalidSizeLessThanError("Input data padding",
-                    inSize, outBuf[blockSize - 1], cipherName);
+                    inSize, padding, cipherName);
             return(-1);
         }
-        outSize2 = inSize - outBuf[blockSize - 1];
+        outSize2 = inSize - padding;
     } else {
         outSize2 = inSize;
     }
@@ -340,7 +338,7 @@ xmlSecGCryptBlockCipherCtxFinal(xmlSecGCryptBlockCipherCtxPtr ctx,
  *
  *  xmlSecTransform + xmlSecGCryptBlockCipherCtx
  *
- *****************************************************************************/
+  *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(GCryptBlockCipher, xmlSecGCryptBlockCipherCtx)
 #define xmlSecGCryptBlockCipherSize XMLSEC_TRANSFORM_SIZE(GCryptBlockCipher)
 
@@ -596,11 +594,11 @@ xmlSecGCryptBlockCipherExecute(xmlSecTransformPtr transform, int last, xmlSecTra
 
 
 #ifndef XMLSEC_NO_AES
-/*********************************************************************
+/******************************************************************************
  *
  * AES CBC cipher transforms
  *
- ********************************************************************/
+  *****************************************************************************/
 static xmlSecTransformKlass xmlSecGCryptAes128CbcKlass = {
     /* klass/object sizes */
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
@@ -629,11 +627,8 @@ static xmlSecTransformKlass xmlSecGCryptAes128CbcKlass = {
 };
 
 /**
- * xmlSecGCryptTransformAes128CbcGetKlass:
- *
- * AES 128 CBC encryption transform klass.
- *
- * Returns: pointer to AES 128 CBC encryption transform.
+ * @brief AES 128 CBC encryption transform klass.
+ * @return pointer to AES 128 CBC encryption transform.
  */
 xmlSecTransformId
 xmlSecGCryptTransformAes128CbcGetKlass(void) {
@@ -668,11 +663,8 @@ static xmlSecTransformKlass xmlSecGCryptAes192CbcKlass = {
 };
 
 /**
- * xmlSecGCryptTransformAes192CbcGetKlass:
- *
- * AES 192 CBC encryption transform klass.
- *
- * Returns: pointer to AES 192 CBC encryption transform.
+ * @brief AES 192 CBC encryption transform klass.
+ * @return pointer to AES 192 CBC encryption transform.
  */
 xmlSecTransformId
 xmlSecGCryptTransformAes192CbcGetKlass(void) {
@@ -707,11 +699,8 @@ static xmlSecTransformKlass xmlSecGCryptAes256CbcKlass = {
 };
 
 /**
- * xmlSecGCryptTransformAes256CbcGetKlass:
- *
- * AES 256 CBC encryption transform klass.
- *
- * Returns: pointer to AES 256 CBC encryption transform.
+ * @brief AES 256 CBC encryption transform klass.
+ * @return pointer to AES 256 CBC encryption transform.
  */
 xmlSecTransformId
 xmlSecGCryptTransformAes256CbcGetKlass(void) {
@@ -749,15 +738,11 @@ static xmlSecTransformKlass xmlSecGCryptDes3CbcKlass = {
 };
 
 /**
- * xmlSecGCryptTransformDes3CbcGetKlass:
- *
- * Triple DES CBC encryption transform klass.
- *
- * Returns: pointer to Triple DES encryption transform.
+ * @brief Triple DES CBC encryption transform klass.
+ * @return pointer to Triple DES encryption transform.
  */
 xmlSecTransformId
 xmlSecGCryptTransformDes3CbcGetKlass(void) {
     return(&xmlSecGCryptDes3CbcKlass);
 }
 #endif /* XMLSEC_NO_DES */
-

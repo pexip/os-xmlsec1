@@ -1,13 +1,20 @@
-/*
+/**
  * XML Security Library (http://www.aleksey.com/xmlsec).
  *
- * This is free software; see Copyright file in the source
- * distribution for preciese wording.
+ * This is free software; see the Copyright file in the source distribution for precise wording.
  *
+ * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2003 America Online, Inc.  All rights reserved.
  */
 #ifndef __XMLSEC_NSS_PKIKEYS_H__
 #define __XMLSEC_NSS_PKIKEYS_H__
+
+/**
+ * @defgroup xmlsec_nss_pkikeys NSS PKI Keys
+ * @ingroup xmlsec_nss
+ * @brief PKI key-data handling for the NSS back-end.
+ * @{
+ */
 
 #include <nspr.h>
 #include <nss.h>
@@ -39,6 +46,6 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecNssPKIKeyDataDuplicate    (xmlSecK
 }
 #endif /* __cplusplus */
 
+/** @} */ /** xmlsec_nss_pkikeys */
+
 #endif /* __XMLSEC_NSS_PKIKEYS_H__ */
-
-
