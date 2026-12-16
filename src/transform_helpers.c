@@ -66,14 +66,14 @@
  * TODO: only bit aligned bit strings are supported (https://github.com/lsh123/xmlsec/issues/514)
  */
 static int
-xmlSecTransformConcatKdfParamsReadsBitsAttr(xmlSecBufferPtr buf, xmlNodePtr node, const xmlChar* attrName) {
+xmlSecTransformConcatKdfParamsReadBitsAttr(xmlSecBufferPtr buf, xmlNodePtr node, const xmlChar* attrName) {
     xmlChar * attrValue;
     xmlSecByte* data;
     xmlSecSize size;
     int ret;
 
     xmlSecAssert2(buf != NULL, -1);
-    xmlSecAssert2(node!= NULL, -1);
+    xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(attrName != NULL, -1);
 
     attrValue = xmlGetProp(node, attrName);
@@ -93,7 +93,6 @@ xmlSecTransformConcatKdfParamsReadsBitsAttr(xmlSecBufferPtr buf, xmlNodePtr node
     data = xmlSecBufferGetData(buf);
     size = xmlSecBufferGetSize(buf);
     if((data == NULL) || (size <= 0)) {
-        /* xmlSecInvalidSizeDataError("size", size, "at least one byte is expected", NULL); */
         /* ignore empty buffer */
         return(0);
     }
@@ -106,7 +105,7 @@ xmlSecTransformConcatKdfParamsReadsBitsAttr(xmlSecBufferPtr buf, xmlNodePtr node
 
     ret = xmlSecBufferRemoveHead(buf, 1);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferHexRead", NULL);
+        xmlSecInternalError("xmlSecBufferRemoveHead", NULL);
         return(-1);
     }
 
@@ -128,30 +127,35 @@ xmlSecTransformConcatKdfParamsInitialize(xmlSecTransformConcatKdfParamsPtr param
         xmlSecTransformConcatKdfParamsFinalize(params);
         return(-1);
     }
+
     ret = xmlSecBufferInitialize(&(params->bufPartyUInfo), XMLSEC_TRANSFORM_CONCATKDF_DEFAULT_BUF_SIZE);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferInitialize(bufPartyUInfo)", NULL);
         xmlSecTransformConcatKdfParamsFinalize(params);
         return(-1);
     }
+
     ret = xmlSecBufferInitialize(&(params->bufPartyVInfo), XMLSEC_TRANSFORM_CONCATKDF_DEFAULT_BUF_SIZE);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferInitialize(bufPartyVInfo)", NULL);
         xmlSecTransformConcatKdfParamsFinalize(params);
         return(-1);
     }
+
     ret = xmlSecBufferInitialize(&(params->bufSuppPubInfo), XMLSEC_TRANSFORM_CONCATKDF_DEFAULT_BUF_SIZE);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferInitialize(bufSuppPubInfo)", NULL);
         xmlSecTransformConcatKdfParamsFinalize(params);
         return(-1);
     }
+
     ret = xmlSecBufferInitialize(&(params->bufSuppPrivInfo), XMLSEC_TRANSFORM_CONCATKDF_DEFAULT_BUF_SIZE);
     if(ret < 0) {
         xmlSecInternalError("xmlSecBufferInitialize(bufSuppPrivInfo)", NULL);
         xmlSecTransformConcatKdfParamsFinalize(params);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(params->bufSuppPrivInfo));
 
     /* done */
     return(0);
@@ -179,6 +183,7 @@ xmlSecTransformConcatKdfParamsRead(xmlSecTransformConcatKdfParamsPtr params, xml
     int ret;
 
     xmlSecAssert2(params != NULL, -1);
+    xmlSecAssert2(params->digestMethod == NULL, -1);
     xmlSecAssert2(node != NULL, -1);
 
     /* first (and only) node is required DigestMethod */
@@ -196,34 +201,34 @@ xmlSecTransformConcatKdfParamsRead(xmlSecTransformConcatKdfParamsPtr params, xml
 
     /* if we have something else then it's an error */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
     /* now read all attributes */
-    ret = xmlSecTransformConcatKdfParamsReadsBitsAttr(&(params->bufAlgorithmID), node, xmlSecNodeConcatKDFAttrAlgorithmID);
+    ret = xmlSecTransformConcatKdfParamsReadBitsAttr(&(params->bufAlgorithmID), node, xmlSecAttrConcatKDFAlgorithmID);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadsBitsAttr(AlgorithmID)", NULL);
+        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadBitsAttr(AlgorithmID)", NULL);
         return(-1);
     }
-    ret = xmlSecTransformConcatKdfParamsReadsBitsAttr(&(params->bufPartyUInfo), node, xmlSecNodeConcatKDFAttrPartyUInfo);
+    ret = xmlSecTransformConcatKdfParamsReadBitsAttr(&(params->bufPartyUInfo), node, xmlSecAttrConcatKDFPartyUInfo);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadsBitsAttr(PartyUInfo)", NULL);
+        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadBitsAttr(PartyUInfo)", NULL);
         return(-1);
     }
-    ret = xmlSecTransformConcatKdfParamsReadsBitsAttr(&(params->bufPartyVInfo), node, xmlSecNodeConcatKDFAttrPartyVInfo);
+    ret = xmlSecTransformConcatKdfParamsReadBitsAttr(&(params->bufPartyVInfo), node, xmlSecAttrConcatKDFPartyVInfo);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadsBitsAttr(PartyVInfo)", NULL);
+        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadBitsAttr(PartyVInfo)", NULL);
         return(-1);
     }
-    ret = xmlSecTransformConcatKdfParamsReadsBitsAttr(&(params->bufSuppPubInfo), node, xmlSecNodeConcatKDFAttrSuppPubInfo);
+    ret = xmlSecTransformConcatKdfParamsReadBitsAttr(&(params->bufSuppPubInfo), node, xmlSecAttrConcatKDFSuppPubInfo);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadsBitsAttr(SuppPubInfo)", NULL);
+        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadBitsAttr(SuppPubInfo)", NULL);
         return(-1);
     }
-    ret = xmlSecTransformConcatKdfParamsReadsBitsAttr(&(params->bufSuppPrivInfo), node, xmlSecNodeConcatKDFAttrSuppPrivInfo);
+    ret = xmlSecTransformConcatKdfParamsReadBitsAttr(&(params->bufSuppPrivInfo), node, xmlSecAttrConcatKDFSuppPrivInfo);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadsBitsAttr(ASuppPrivInfo)", NULL);
+        xmlSecInternalError("xmlSecTransformConcatKdfParamsReadBitsAttr(SuppPrivInfo)", NULL);
         return(-1);
     }
 
@@ -318,22 +323,22 @@ xmlSecTransformReadKeyInfoNode(xmlSecKeyDataType keyType, xmlNodePtr node,
     xmlSecAssert2(keysMngr != NULL, NULL);
     xmlSecAssert2(keysMngr->getKey != NULL, NULL);
 
-     /* create keyinfo ctx */
+    /* create keyinfo ctx */
     ret = xmlSecKeyInfoCtxInitialize(&keyInfoCtx, keysMngr);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeyInfoCtxInitialize(recipient)", xmlSecNodeGetName(node));
+        xmlSecInternalError("xmlSecKeyInfoCtxInitialize", xmlSecNodeGetName(node));
         return(NULL);
     }
     ret = xmlSecKeyInfoCtxCopyUserPref(&keyInfoCtx, transformCtx->parentKeyInfoCtx);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeyInfoCtxCopyUserPref(recipient)", xmlSecNodeGetName(node));
+        xmlSecInternalError("xmlSecKeyInfoCtxCopyUserPref", xmlSecNodeGetName(node));
         goto done;
     }
     keyInfoCtx.mode = xmlSecKeyInfoModeRead;
 
     ret = xmlSecTransformSetKeyReq(transform, &(keyInfoCtx.keyReq));
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformSetKeyReq(originator)", xmlSecNodeGetName(node));
+        xmlSecInternalError("xmlSecTransformSetKeyReq", xmlSecNodeGetName(node));
         goto done;
     }
     keyInfoCtx.keyReq.keyType = keyType;
@@ -344,7 +349,7 @@ xmlSecTransformReadKeyInfoNode(xmlSecKeyDataType keyType, xmlNodePtr node,
         goto done;
     }
     if(!xmlSecKeyMatch(key, NULL, &(keyInfoCtx.keyReq))) {
-        xmlSecOtherError(XMLSEC_ERRORS_R_KEY_NOT_FOUND, xmlSecNodeGetName(node), "key doesn't match requiremetns");
+        xmlSecOtherError(XMLSEC_ERRORS_R_KEY_NOT_FOUND, xmlSecNodeGetName(node), "key doesn't match requirements");
         goto done;
     }
 
@@ -370,21 +375,21 @@ xmlSecTransformWriteKeyInfoNode(xmlSecKeyPtr key, xmlNodePtr node,
     int res = -1;
 
     xmlSecAssert2(node != NULL, -1);
-    xmlSecAssert2(node != NULL, -1);
+    xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
     xmlSecAssert2(transformCtx->parentKeyInfoCtx != NULL, -1);
 
 
-     /* create keyinfo ctx */
+    /* create keyinfo ctx */
     ret = xmlSecKeyInfoCtxInitialize(&keyInfoCtx, NULL);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeyInfoCtxInitialize(recipient)", xmlSecNodeGetName(node));
+        xmlSecInternalError("xmlSecKeyInfoCtxInitialize", xmlSecNodeGetName(node));
         return(-1);
     }
     ret = xmlSecKeyInfoCtxCopyUserPref(&keyInfoCtx, transformCtx->parentKeyInfoCtx);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecKeyInfoCtxCopyUserPref(recipient)", xmlSecNodeGetName(node));
+        xmlSecInternalError("xmlSecKeyInfoCtxCopyUserPref", xmlSecNodeGetName(node));
         goto done;
     }
     keyInfoCtx.mode = xmlSecKeyInfoModeWrite;
@@ -463,6 +468,20 @@ xmlSecTransformKAMFinalize(xmlSecTransformKAMPtr params) {
     memset(params, 0, sizeof(*params));
 }
 
+/**
+ * @brief Reads an AgreementMethod element into @p params.
+ * @details Reads the KeyDerivationMethod, OriginatorKeyInfo and
+ * RecipientKeyInfo child elements of @p node and populates @p params.
+ * @param params the KAM transform parameters.
+ * @param node the AgreementMethod element.
+ * @param kamTransform the KAM transform.
+ * @param transformCtx the transform context.
+ *
+ * Note: in case of failure, the transform state is undefined until
+ * the #xmlSecTransformDestroy function is called.
+ *
+ * @return 0 on success or a negative value if an error occurs.
+ */
 int
 xmlSecTransformKAMRead(xmlSecTransformKAMPtr params, xmlNodePtr node, xmlSecTransformPtr kamTransform, xmlSecTransformCtxPtr transformCtx)
 {
@@ -502,13 +521,19 @@ xmlSecTransformKAMRead(xmlSecTransformKAMPtr params, xmlNodePtr node, xmlSecTran
     /* start with the first child element of the node */
     cur = xmlSecGetNextElementNode(node->children);
 
+    /* skip the optional leading KA-Nonce (xmlenc-core1 AgreementMethodType);
+     * the transform does not use it */
+    if((cur != NULL) && xmlSecCheckNodeName(cur, xmlSecNodeKANonce, xmlSecEncNs)) {
+        cur = xmlSecGetNextElementNode(cur->next);
+    }
+
     /* first is required KeyDerivationMethod */
     if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeKeyDerivationMethod, xmlSecEnc11Ns))) {
         xmlSecInvalidNodeError(cur, xmlSecNodeKeyDerivationMethod, NULL);
         return(-1);
     }
     params->kdfTransform = xmlSecTransformNodeRead(cur, xmlSecTransformUsageKeyDerivationMethod, transformCtx);
-    if(params->kdfTransform  == NULL) {
+    if(params->kdfTransform == NULL) {
         xmlSecInternalError("xmlSecTransformNodeRead", xmlSecNodeGetName(node));
         return(-1);
     }
@@ -519,7 +544,7 @@ xmlSecTransformKAMRead(xmlSecTransformKAMPtr params, xmlNodePtr node, xmlSecTran
     }
     cur = xmlSecGetNextElementNode(cur->next);
 
-    /* next node is required OriginatorKeyInfo (we need public key) */
+    /* next node is required OriginatorKeyInfo (originator key: private for encrypt, public for decrypt) */
     if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeOriginatorKeyInfo, xmlSecEncNs))) {
         xmlSecInvalidNodeError(cur, xmlSecNodeOriginatorKeyInfo, NULL);
         return(-1);
@@ -534,7 +559,7 @@ xmlSecTransformKAMRead(xmlSecTransformKAMPtr params, xmlNodePtr node, xmlSecTran
     }
     cur = xmlSecGetNextElementNode(cur->next);
 
-    /* next node is required RecipientKeyInfo (we need private key) */
+    /* next node is required RecipientKeyInfo (recipient key: public for encrypt, private for decrypt) */
     if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeRecipientKeyInfo, xmlSecEncNs))) {
         xmlSecInvalidNodeError(cur, xmlSecNodeRecipientKeyInfo, NULL);
         return(-1);
@@ -549,16 +574,16 @@ xmlSecTransformKAMRead(xmlSecTransformKAMPtr params, xmlNodePtr node, xmlSecTran
     }
     cur = xmlSecGetNextElementNode(cur->next);
 
-    /* if there is something left than it's an error */
+    /* if there is something left, then it's an error */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
     /* append MemBuf transform after kdf transform to collect results */
     params->memBufTransform = xmlSecTransformCreate(xmlSecTransformMemBufId);
-    if(!xmlSecTransformIsValid(params->memBufTransform )) {
-        xmlSecInternalError("xmlSecTransformCreate(MemBufId)",  xmlSecNodeGetName(node));
+    if(!xmlSecTransformIsValid(params->memBufTransform)) {
+        xmlSecInternalError("xmlSecTransformCreate(MemBufId)", xmlSecNodeGetName(node));
         return(-1);
     }
     params->kdfTransform->next = params->memBufTransform;
@@ -591,6 +616,12 @@ xmlSecTransformKAMWrite(xmlSecTransformKAMPtr params, xmlNodePtr node, xmlSecTra
 
     /* start with the first child element of the node */
     cur = xmlSecGetNextElementNode(node->children);
+
+    /* skip the optional leading KA-Nonce (xmlenc-core1 AgreementMethodType);
+     * the transform does not use it */
+    if((cur != NULL) && xmlSecCheckNodeName(cur, xmlSecNodeKANonce, xmlSecEncNs)) {
+        cur = xmlSecGetNextElementNode(cur->next);
+    }
 
     /* first is required KeyDerivationMethod */
     if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeKeyDerivationMethod, xmlSecEnc11Ns))) {
@@ -628,9 +659,9 @@ xmlSecTransformKAMWrite(xmlSecTransformKAMPtr params, xmlNodePtr node, xmlSecTra
     }
     cur = xmlSecGetNextElementNode(cur->next);
 
-    /* if there is something left than it's an error */
+    /* if there is something left, then it's an error */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         goto done;
     }
 
@@ -737,7 +768,7 @@ done:
  * Note that CipherReference node is not currently supported
  *
  * @code{.xml}
- *  <as:EncapsulationMechanism xmlns:as="XMLSEC_ALKESEY_EXPERIMENTAL_2025_12"Algorithm="some uri">
+ *  <as:EncapsulationMechanism xmlns:as="XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12" Algorithm="some uri">
  *      <ds:KeyInfo/>
  *      <enc:CipherData>
  *          <enc:CipherValue/>
@@ -784,7 +815,7 @@ xmlSecTransformKEMRead(xmlNodePtr node, xmlSecTransformPtr kemTransform, xmlSecT
             keyType = xmlSecKeyDataTypePrivate;
             break;
         default:
-            xmlSecInternalError2("invalid operation", NULL, "operation=%u", transformCtx->parentKeyInfoCtx->operation);
+            xmlSecInternalError2("invalid operation", NULL, "operation=%d", (int)transformCtx->parentKeyInfoCtx->operation);
             return(-1);
     }
 
@@ -801,7 +832,7 @@ xmlSecTransformKEMRead(xmlNodePtr node, xmlSecTransformPtr kemTransform, xmlSecT
         kemData->encapsulationKey = xmlSecTransformReadKeyInfoNode(keyType, cur, kemTransform, transformCtx);
         if(kemData->encapsulationKey == NULL) {
             xmlSecInternalError("xmlSecTransformReadKeyInfoNode(KeyInfo)", xmlSecNodeGetName(node));
-             return(-1);
+            return(-1);
         }
     }
     cur = xmlSecGetNextElementNode(cur->next);
@@ -819,7 +850,7 @@ xmlSecTransformKEMRead(xmlNodePtr node, xmlSecTransformPtr kemTransform, xmlSecT
         /* find CipherValue inside CipherData */
         cipherValueNode = xmlSecGetNextElementNode(cur->children);
         if((cipherValueNode == NULL) || (!xmlSecCheckNodeName(cipherValueNode, xmlSecNodeCipherValue, xmlSecEncNs))) {
-            xmlSecInvalidNodeError(cipherValueNode, xmlSecNodeCipherValue, xmlSecNodeGetName(node));
+            xmlSecInvalidNodeError(cipherValueNode, xmlSecNodeCipherValue, NULL);
             return(-1);
         }
 
@@ -890,7 +921,7 @@ xmlSecTransformKEMWrite(xmlNodePtr node, xmlSecTransformPtr kemTransform, xmlSec
 
         cipherValueNode = xmlSecGetNextElementNode(cur->children);
         if((cipherValueNode == NULL) || (!xmlSecCheckNodeName(cipherValueNode, xmlSecNodeCipherValue, xmlSecEncNs))) {
-            xmlSecInvalidNodeError(cipherValueNode, xmlSecNodeCipherValue, xmlSecNodeGetName(node));
+            xmlSecInvalidNodeError(cipherValueNode, xmlSecNodeCipherValue, NULL);
             return(-1);
         }
 
@@ -971,10 +1002,11 @@ xmlSecTransformHmacReadOutputBitsSize(xmlNodePtr node, xmlSecSize defaultSize, x
     cur = xmlSecGetNextElementNode(node->children);
     if ((cur != NULL) && xmlSecCheckNodeName(cur, xmlSecNodeHMACOutputLength, xmlSecDSigNs)) {
         xmlSecSize minSize;
+        xmlSecSize maxSize;
         int ret;
 
-        ret = xmlSecGetNodeContentAsSize(cur, defaultSize, res);
-        if (ret != 0) {
+        ret = xmlSecGetNodeContentAsSize(cur, 0, res);
+        if ((ret != 0) || (*res == 0)) {
             xmlSecInternalError("xmlSecGetNodeContentAsSize(HMACOutputLength)", NULL);
             return(-1);
         }
@@ -991,7 +1023,21 @@ xmlSecTransformHmacReadOutputBitsSize(xmlNodePtr node, xmlSecSize defaultSize, x
             return(-1);
         }
 
+        /* Ensure that HMAC length does not exceed the maximum buffer size.
+           Otherwise, an attacker can set an oversized value that causes
+           out-of-bounds reads when the truncated digest is accessed.
+        */
+        maxSize = XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE * 8;
+        if ((*res) > maxSize) {
+            xmlSecInvalidNodeContentError3(cur, NULL,
+                "HMAC output length=" XMLSEC_SIZE_FMT "; HMAC max output length=" XMLSEC_SIZE_FMT,
+                (*res), maxSize);
+            return(-1);
+        }
+
         cur = xmlSecGetNextElementNode(cur->next);
+    } else {
+        (*res) = defaultSize;
     }
 
     /* no other nodes expected */
@@ -1010,13 +1056,14 @@ xmlSecTransformHmacWriteOutput(const xmlSecByte * hmac, xmlSecSize hmacSizeInBit
     xmlSecSize hmacSize;
     xmlSecByte lastByteMask;
     xmlSecByte* outData;
+    xmlSecSize outSize;
     int ret;
 
     xmlSecAssert2(hmac != NULL, -1);
     xmlSecAssert2(hmacSizeInBits > 0, -1);
     xmlSecAssert2(out != NULL, -1);
 
-    hmacSize = (hmacSizeInBits + 7) / 8;
+    hmacSize = XMLSEC_BITS_TO_BYTES(hmacSizeInBits);
     xmlSecAssert2(hmacSize > 0, -1);
     xmlSecAssert2(hmacSize <= hmacMaxSizeInBytes, -1);
 
@@ -1029,11 +1076,12 @@ xmlSecTransformHmacWriteOutput(const xmlSecByte * hmac, xmlSecSize hmacSizeInBit
     /* fix up last byte */
     lastByteMask = g_hmac_last_byte_masks[hmacSizeInBits % 8];
     outData = xmlSecBufferGetData(out);
-    if(outData == NULL) {
+    outSize = xmlSecBufferGetSize(out);
+    if((outData == NULL) || (outSize == 0)) {
         xmlSecInternalError("xmlSecBufferGetData", NULL);
         return(-1);
     }
-    outData[hmacSize - 1] &= lastByteMask;
+    outData[outSize - 1] &= lastByteMask;
 
     /* success */
     return(0);
@@ -1054,7 +1102,7 @@ xmlSecTransformHmacVerify(const xmlSecByte* data, xmlSecSize dataSize,
     xmlSecAssert2(hmac != NULL, -1);
     xmlSecAssert2(hmacSizeInBits > 0, -1);
 
-    hmacSize = (hmacSizeInBits + 7) / 8;
+    hmacSize = XMLSEC_BITS_TO_BYTES(hmacSizeInBits);
     xmlSecAssert2(hmacSize > 0, -1);
     xmlSecAssert2(hmacSize <= hmacMaxSizeInBytes, -1);
 
@@ -1092,7 +1140,7 @@ xmlSecTransformHmacVerify(const xmlSecByte* data, xmlSecSize dataSize,
 /*
  * THIS IS EXPERIMENTAL AND NON-STANDARD
  *
- * <SignatureMethod Algorithm="XMLSEC_ALKESEY_EXPERIMENTAL_2025_12#ml-dsa-44">
+ * <SignatureMethod Algorithm="XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12#ml-dsa-44">
  *   <mldsa:MLDSAContextString>base64 encoded context string</mldsa:MLDSAContextString>
  * </SignatureMethod>
  */
@@ -1116,7 +1164,7 @@ xmlSecTransformMLDSAReadContextString(xmlNodePtr node, xmlSecBufferPtr res) {
         /* ensure length is not exceeded */
         if (xmlSecBufferGetSize(res) > XMLSEC_MLDSA_MAX_SIZE) {
             xmlSecInvalidNodeContentError3(cur, NULL,
-                "MLDSA context string length=" XMLSEC_SIZE_FMT " exceeds max expected length =" XMLSEC_SIZE_FMT,
+                "MLDSA context string length=" XMLSEC_SIZE_FMT " exceeds max expected length=" XMLSEC_SIZE_FMT,
                 xmlSecBufferGetSize(res), XMLSEC_MLDSA_MAX_SIZE);
             return(-1);
         }
@@ -1140,7 +1188,7 @@ xmlSecTransformMLDSAReadContextString(xmlNodePtr node, xmlSecBufferPtr res) {
 /*
  * THIS IS EXPERIMENTAL AND NON-STANDARD
  *
- * <SignatureMethod Algorithm="XMLSEC_ALKESEY_EXPERIMENTAL_2025_12#slh-dsa-44">
+ * <SignatureMethod Algorithm="XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12#slh-dsa-44">
  *   <slhdsa:SLHDSAContextString>base64 encoded context string</slhdsa:SLHDSAContextString>
  * </SignatureMethod>
  */
@@ -1164,7 +1212,7 @@ xmlSecTransformSLHDSAReadContextString(xmlNodePtr node, xmlSecBufferPtr res) {
         /* ensure length is not exceeded */
         if (xmlSecBufferGetSize(res) > XMLSEC_SLHDSA_MAX_SIZE) {
             xmlSecInvalidNodeContentError3(cur, NULL,
-                "SLHDSA context string length=" XMLSEC_SIZE_FMT " exceeds max expected length =" XMLSEC_SIZE_FMT,
+                "SLHDSA context string length=" XMLSEC_SIZE_FMT " exceeds max expected length=" XMLSEC_SIZE_FMT,
                 xmlSecBufferGetSize(res), XMLSEC_SLHDSA_MAX_SIZE);
             return(-1);
         }
@@ -1212,7 +1260,7 @@ xmlSecTransformEdDSAReadContextString(xmlNodePtr node, xmlSecBufferPtr res) {
         /* ensure length is not exceeded */
         if (xmlSecBufferGetSize(res) > XMLSEC_EDDSA_MAX_SIZE) {
             xmlSecInvalidNodeContentError3(cur, NULL,
-                "EdDSA context string length=" XMLSEC_SIZE_FMT " exceeds max expected length =" XMLSEC_SIZE_FMT,
+                "EdDSA context string length=" XMLSEC_SIZE_FMT " exceeds max expected length=" XMLSEC_SIZE_FMT,
                 xmlSecBufferGetSize(res), XMLSEC_EDDSA_MAX_SIZE);
             return(-1);
         }
@@ -1245,7 +1293,7 @@ xmlSecTransformPbkdf2ParamsInitialize(xmlSecTransformPbkdf2ParamsPtr params) {
 
     ret = xmlSecBufferInitialize(&(params->salt), XMLSEC_TRANSFORM_PBKDF2_DEFAULT_BUF_SIZE);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecBufferInitialize(bufAlgorithmID)", NULL);
+        xmlSecInternalError("xmlSecBufferInitialize(salt)", NULL);
         xmlSecTransformPbkdf2ParamsFinalize(params);
         return(-1);
     }
@@ -1312,7 +1360,7 @@ xmlSecTransformPbkdf2ParamsReadSalt(xmlSecTransformPbkdf2ParamsPtr params, xmlNo
     xmlSecAssert2(params != NULL, -1);
     xmlSecAssert2(node != NULL, -1);
 
-    /* first and onluy node is required Salt / Specified (Salt / OtherSource is not supported)*/
+    /* first and only node is required Salt / Specified (Salt / OtherSource is not supported) */
     cur  = xmlSecGetNextElementNode(node->children);
     if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodePbkdf2SaltSpecified, xmlSecEnc11Ns))) {
         xmlSecInvalidNodeError(cur, xmlSecNodePbkdf2SaltSpecified, NULL);
@@ -1327,7 +1375,7 @@ xmlSecTransformPbkdf2ParamsReadSalt(xmlSecTransformPbkdf2ParamsPtr params, xmlNo
     /* if we have something else then it's an error */
     cur = xmlSecGetNextElementNode(cur->next);
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
@@ -1367,6 +1415,10 @@ xmlSecTransformPbkdf2ParamsRead(xmlSecTransformPbkdf2ParamsPtr params, xmlNodePt
         xmlSecInternalError("xmlSecGetNodeContentAsSize(iterationCount)", NULL);
         return(-1);
     }
+    if(params->iterationCount > XMLSEC_PBKDF2_MAX_ITERATIONS) {
+        xmlSecInvalidSizeDataError("iterationCount", params->iterationCount, "too big", NULL);
+        return(-1);
+    }
 
     /* next is required KeyLength */
     cur = xmlSecGetNextElementNode(cur->next);
@@ -1377,6 +1429,10 @@ xmlSecTransformPbkdf2ParamsRead(xmlSecTransformPbkdf2ParamsPtr params, xmlNodePt
     ret = xmlSecGetNodeContentAsSize(cur, 0, &(params->keyLength));
     if((ret < 0) || (params->keyLength <= 0)) {
         xmlSecInternalError("xmlSecGetNodeContentAsSize(keyLength)", NULL);
+        return(-1);
+    }
+    if(params->keyLength > XMLSEC_PBKDF2_MAX_KEY_LENGTH) {
+        xmlSecInvalidSizeDataError("keyLength", params->keyLength, "too big", NULL);
         return(-1);
     }
 
@@ -1396,7 +1452,7 @@ xmlSecTransformPbkdf2ParamsRead(xmlSecTransformPbkdf2ParamsPtr params, xmlNodePt
     /* if we have something else then it's an error */
     cur = xmlSecGetNextElementNode(cur->next);
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
@@ -1404,7 +1460,7 @@ xmlSecTransformPbkdf2ParamsRead(xmlSecTransformPbkdf2ParamsPtr params, xmlNodePt
     return(0);
 }
 
-#endif /* XMLSEC_NO_CONCATKDF */
+#endif /* XMLSEC_NO_PBKDF2 */
 
 
 #ifndef XMLSEC_NO_HKDF
@@ -1427,6 +1483,7 @@ xmlSecTransformHkdfParamsInitialize(xmlSecTransformHkdfParamsPtr params) {
         xmlSecInternalError("xmlSecBufferInitialize(salt)", NULL);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(params->salt));
 
     ret = xmlSecBufferInitialize(&(params->info), 0);
     if(ret < 0) {
@@ -1434,6 +1491,7 @@ xmlSecTransformHkdfParamsInitialize(xmlSecTransformHkdfParamsPtr params) {
         xmlSecBufferFinalize(&(params->salt));
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(params->info));
 
     return(0);
 }
@@ -1456,13 +1514,14 @@ xmlSecTransformHkdfParamsRead(xmlSecTransformHkdfParamsPtr params, xmlNodePtr no
     int ret;
 
     xmlSecAssert2(params != NULL, -1);
+    xmlSecAssert2(params->prfAlgorithmHref == NULL, -1);
     xmlSecAssert2(node != NULL, -1);
 
     /* iterate over child nodes */
     cur = xmlSecGetNextElementNode(node->children);
 
     /* required: PRF */
-    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfPRF, xmlSecXmldsig2021MoreNs))) {
+    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfPRF, xmlSecDSig2021MoreNs))) {
         xmlSecInvalidNodeError(cur, xmlSecNodeHkdfPRF, NULL);
         return(-1);
     }
@@ -1474,7 +1533,7 @@ xmlSecTransformHkdfParamsRead(xmlSecTransformHkdfParamsPtr params, xmlNodePtr no
     cur = xmlSecGetNextElementNode(cur->next);
 
     /* optional: Salt */
-    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeHkdfSalt, xmlSecXmldsig2021MoreNs))) {
+    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeHkdfSalt, xmlSecDSig2021MoreNs))) {
         ret = xmlSecBufferBase64NodeContentRead(&(params->salt), cur);
         if(ret < 0) {
             xmlSecInternalError("xmlSecBufferBase64NodeContentRead(salt)", NULL);
@@ -1484,7 +1543,7 @@ xmlSecTransformHkdfParamsRead(xmlSecTransformHkdfParamsPtr params, xmlNodePtr no
     }
 
     /* optional: Info */
-    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeHkdfInfo, xmlSecXmldsig2021MoreNs))) {
+    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeHkdfInfo, xmlSecDSig2021MoreNs))) {
         ret = xmlSecBufferBase64NodeContentRead(&(params->info), cur);
         if(ret < 0) {
             xmlSecInternalError("xmlSecBufferBase64NodeContentRead(info)", NULL);
@@ -1494,9 +1553,9 @@ xmlSecTransformHkdfParamsRead(xmlSecTransformHkdfParamsPtr params, xmlNodePtr no
     }
 
     /* optional: KeyLength */
-    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeHkdfKeyLength, xmlSecXmldsig2021MoreNs))) {
-        ret = xmlSecGetNodeContentAsSize(cur, 1, &(params->keyLength));
-        if(ret < 0) {
+    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeHkdfKeyLength, xmlSecDSig2021MoreNs))) {
+        ret = xmlSecGetNodeContentAsSize(cur, 0, &(params->keyLength));
+        if((ret < 0) || (params->keyLength == 0)) {
             xmlSecInternalError("xmlSecGetNodeContentAsSize(KeyLength)", NULL);
             return(-1);
         }
@@ -1550,13 +1609,13 @@ xmlSecTransformChaCha20ParamsRead(xmlNodePtr node, xmlSecByte *iv, xmlSecSize iv
 
     ret = xmlSecBufferInitialize(&buf, XMLSEC_CHACHA20_IV_SIZE);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecGetNodeContentAsHex(Nonce)", NULL);
+        xmlSecInternalError("xmlSecBufferInitialize", NULL);
         return(-1);
     }
 
     /* first optional Nonce node (12 bytes, hex-encoded) */
     cur = xmlSecGetNextElementNode(node->children);
-    if((cur != NULL) && (xmlSecCheckNodeName(cur,  xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs))) {
+    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs))) {
         ret = xmlSecGetNodeContentAsHex(cur, &buf);
         if(ret < 0) {
             xmlSecInternalError("xmlSecGetNodeContentAsHex(Nonce)", NULL);
@@ -1579,7 +1638,7 @@ xmlSecTransformChaCha20ParamsRead(xmlNodePtr node, xmlSecByte *iv, xmlSecSize iv
     }
 
     /* second is required Counter node (4 bytes, hex-encoded) */
-    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Counter, xmlSecXmldsig2021MoreNs))) {
+    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Counter, xmlSecDSig2021MoreNs))) {
         xmlSecInvalidNodeError(cur, xmlSecNodeChaCha20Counter, NULL);
         xmlSecBufferFinalize(&buf);
         return(-1);
@@ -1627,14 +1686,14 @@ xmlSecTransformChaCha20ParamsWrite(xmlNodePtr node, const xmlSecByte *iv, xmlSec
 
     /* add nonce node if needed */
     cur = xmlSecGetNextElementNode(node->children);
-    if((cur == NULL) || (!xmlSecCheckNodeName(cur,  xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs))) {
+    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs))) {
         xmlNodePtr nonceNode;
 
-         /* add nonce node */
+        /* add nonce node */
         if (cur != NULL) {
-            nonceNode = xmlSecAddPrevSibling(cur, xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs);
+            nonceNode = xmlSecAddPrevSibling(cur, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs);
         } else {
-            nonceNode = xmlSecAddChild(node, xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs);
+            nonceNode = xmlSecAddChild(node, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs);
         }
         if(nonceNode == NULL) {
             xmlSecInternalError2("xmlSecAddChild or xmlSecAddPrevSibling", NULL, "node=%s", xmlSecErrorsSafeString(xmlSecNodeChaCha20Nonce));
@@ -1643,7 +1702,7 @@ xmlSecTransformChaCha20ParamsWrite(xmlNodePtr node, const xmlSecByte *iv, xmlSec
         cur = nonceNode;
     }
     xmlSecAssert2(cur != NULL, -1);
-    xmlSecAssert2(xmlSecCheckNodeName(cur,  xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs), -1);
+    xmlSecAssert2(xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs), -1);
 
     /* set nonce content */
     ret = xmlSecSetNodeContentAsHex(cur, iv + XMLSEC_CHACHA20_COUNTER_SIZE, XMLSEC_CHACHA20_NONCE_SIZE);
@@ -1654,14 +1713,14 @@ xmlSecTransformChaCha20ParamsWrite(xmlNodePtr node, const xmlSecByte *iv, xmlSec
 
     /* add counter node if needed */
     cur = xmlSecGetNextElementNode(cur->next);
-    if((cur == NULL) || (!xmlSecCheckNodeName(cur,  xmlSecNodeChaCha20Counter, xmlSecXmldsig2021MoreNs))) {
+    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Counter, xmlSecDSig2021MoreNs))) {
         xmlNodePtr counterNode;
 
-         /* add counter node */
+        /* add counter node */
         if (cur != NULL) {
-            counterNode = xmlSecAddPrevSibling(cur, xmlSecNodeChaCha20Counter, xmlSecXmldsig2021MoreNs);
+            counterNode = xmlSecAddPrevSibling(cur, xmlSecNodeChaCha20Counter, xmlSecDSig2021MoreNs);
         } else {
-            counterNode = xmlSecAddChild(node, xmlSecNodeChaCha20Counter, xmlSecXmldsig2021MoreNs);
+            counterNode = xmlSecAddChild(node, xmlSecNodeChaCha20Counter, xmlSecDSig2021MoreNs);
         }
         if(counterNode == NULL) {
             xmlSecInternalError2("xmlSecAddChild or xmlSecAddPrevSibling", NULL, "node=%s", xmlSecErrorsSafeString(xmlSecNodeChaCha20Counter));
@@ -1670,7 +1729,7 @@ xmlSecTransformChaCha20ParamsWrite(xmlNodePtr node, const xmlSecByte *iv, xmlSec
         cur = counterNode;
     }
     xmlSecAssert2(cur != NULL, -1);
-    xmlSecAssert2(xmlSecCheckNodeName(cur,  xmlSecNodeChaCha20Counter, xmlSecXmldsig2021MoreNs), -1);
+    xmlSecAssert2(xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Counter, xmlSecDSig2021MoreNs), -1);
 
     /* set counter content */
     ret = xmlSecSetNodeContentAsHex(cur, iv, XMLSEC_CHACHA20_COUNTER_SIZE);
@@ -1724,13 +1783,13 @@ xmlSecTransformChaCha20Poly1305ParamsRead(xmlNodePtr node, xmlSecBufferPtr aad,
 
     ret = xmlSecBufferInitialize(&buf, XMLSEC_CHACHA20_NONCE_SIZE);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecGetNodeContentAsHex(Nonce)", NULL);
+        xmlSecInternalError("xmlSecBufferInitialize", NULL);
         return(-1);
     }
 
     /* first optional Nonce node (12 bytes, hex-encoded) */
     cur = xmlSecGetNextElementNode(node->children);
-    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs))) {
+    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs))) {
         ret = xmlSecGetNodeContentAsHex(cur, &buf);
         if(ret < 0) {
             xmlSecInternalError("xmlSecGetNodeContentAsHex(Nonce)", NULL);
@@ -1752,7 +1811,7 @@ xmlSecTransformChaCha20Poly1305ParamsRead(xmlNodePtr node, xmlSecBufferPtr aad,
     }
 
     /* second optional AAD node (plain text string) */
-    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Poly1305AAD, xmlSecXmldsig2021MoreNs))) {
+    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Poly1305AAD, xmlSecDSig2021MoreNs))) {
         xmlChar* aadContent = xmlNodeGetContent(cur);
         if(aadContent != NULL) {
             int aadContentLen = xmlStrlen(aadContent);
@@ -1796,14 +1855,14 @@ xmlSecTransformChaCha20Poly1305ParamsWrite(xmlNodePtr node, const xmlSecByte *iv
 
     /* add nonce node if needed */
     cur = xmlSecGetNextElementNode(node->children);
-    if((cur == NULL) || (!xmlSecCheckNodeName(cur,  xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs))) {
+    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs))) {
         xmlNodePtr nonceNode;
 
-         /* add nonce node */
+        /* add nonce node */
         if (cur != NULL) {
-            nonceNode = xmlSecAddPrevSibling(cur, xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs);
+            nonceNode = xmlSecAddPrevSibling(cur, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs);
         } else {
-            nonceNode = xmlSecAddChild(node, xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs);
+            nonceNode = xmlSecAddChild(node, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs);
         }
         if(nonceNode == NULL) {
             xmlSecInternalError2("xmlSecAddChild or xmlSecAddPrevSibling", NULL, "node=%s", xmlSecErrorsSafeString(xmlSecNodeChaCha20Nonce));
@@ -1812,7 +1871,7 @@ xmlSecTransformChaCha20Poly1305ParamsWrite(xmlNodePtr node, const xmlSecByte *iv
         cur = nonceNode;
     }
     xmlSecAssert2(cur != NULL, -1);
-    xmlSecAssert2(xmlSecCheckNodeName(cur,  xmlSecNodeChaCha20Nonce, xmlSecXmldsig2021MoreNs), -1);
+    xmlSecAssert2(xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Nonce, xmlSecDSig2021MoreNs), -1);
 
     /* set nonce content */
     ret = xmlSecSetNodeContentAsHex(cur, iv, XMLSEC_CHACHA20_NONCE_SIZE);
@@ -1823,7 +1882,7 @@ xmlSecTransformChaCha20Poly1305ParamsWrite(xmlNodePtr node, const xmlSecByte *iv
 
     /* next is optional AAD node (plain text string) */
     cur = xmlSecGetNextElementNode(cur->next);
-    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Poly1305AAD, xmlSecXmldsig2021MoreNs))) {
+    if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeChaCha20Poly1305AAD, xmlSecDSig2021MoreNs))) {
         cur = xmlSecGetNextElementNode(cur->next);
     }
 
@@ -1879,12 +1938,13 @@ xmlSecTransformRsaOaepParamsFinalize(xmlSecTransformRsaOaepParamsPtr oaepParams)
  *      <OAEPparams>9lWu3Q==</OAEPparams>
  *      <xenc11:MGF Algorithm="http://www.w3.org/2001/04/xmlenc#MGF1withSHA1" />
  *      <ds:DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1" />
- *  <EncryptionMethod>
-*/
+ *  </EncryptionMethod>
+ */
 int
 xmlSecTransformRsaOaepParamsRead(xmlSecTransformRsaOaepParamsPtr oaepParams, xmlNodePtr node) {
     xmlNodePtr cur;
     int ret;
+    int oaepParamsPresent = 0;
 
     xmlSecAssert2(oaepParams != NULL, -1);
     xmlSecAssert2(xmlSecBufferGetSize(&(oaepParams->oaepParams)) == 0, -1);
@@ -1892,42 +1952,47 @@ xmlSecTransformRsaOaepParamsRead(xmlSecTransformRsaOaepParamsPtr oaepParams, xml
     xmlSecAssert2(oaepParams->mgf1DigestAlgorithm == NULL, -1);
     xmlSecAssert2(node != NULL, -1);
 
+    /* the optional OAEPparams, MGF and DigestMethod elements are accepted
+     * in any order; each of them is allowed at most once */
     cur = xmlSecGetNextElementNode(node->children);
-    while (cur != NULL) {
-        if (xmlSecCheckNodeName(cur, xmlSecNodeRsaOAEPparams, xmlSecEncNs)) {
+    while(cur != NULL) {
+        if(xmlSecCheckNodeName(cur, xmlSecNodeRsaOAEPparams, xmlSecEncNs)) {
+            if(oaepParamsPresent != 0) {
+                xmlSecInvalidNodeError(cur, NULL, "OAEPparams already set");
+                return(-1);
+            }
             ret = xmlSecBufferBase64NodeContentRead(&(oaepParams->oaepParams), cur);
-            if (ret < 0) {
+            if(ret < 0) {
                 xmlSecInternalError("xmlSecBufferBase64NodeContentRead", NULL);
                 return(-1);
             }
-        } else if (xmlSecCheckNodeName(cur, xmlSecNodeDigestMethod, xmlSecDSigNs)) {
-            /* digest algorithm attribute is required; free any previously
-             * stored value to avoid a leak if the node appears more than once */
-            if (oaepParams->digestAlgorithm != NULL) {
-                xmlFree(oaepParams->digestAlgorithm);
-                oaepParams->digestAlgorithm = NULL;
+            /* the decoded value can legitimately be empty, so the buffer size
+             * cannot serve as the "already set" marker; track presence instead
+             * (same pattern as the digestAlgorithm/mgf1DigestAlgorithm checks) */
+            oaepParamsPresent = 1;
+        } else if(xmlSecCheckNodeName(cur, xmlSecNodeDigestMethod, xmlSecDSigNs)) {
+            if(oaepParams->digestAlgorithm != NULL) {
+                xmlSecInvalidNodeError(cur, NULL, "DigestMethod already set");
+                return(-1);
             }
             oaepParams->digestAlgorithm = xmlGetProp(cur, xmlSecAttrAlgorithm);
-            if (oaepParams->digestAlgorithm == NULL) {
+            if(oaepParams->digestAlgorithm == NULL) {
                 xmlSecInvalidNodeAttributeError(cur, xmlSecAttrAlgorithm, NULL, "empty");
                 return(-1);
             }
-        } else if (xmlSecCheckNodeName(cur, xmlSecNodeRsaMGF, xmlSecEnc11Ns)) {
-            /* mgf1 digest algorithm attribute is required; free any previously
-             * stored value to avoid a leak if the node appears more than once */
-            if (oaepParams->mgf1DigestAlgorithm != NULL) {
-                xmlFree(oaepParams->mgf1DigestAlgorithm);
-                oaepParams->mgf1DigestAlgorithm = NULL;
+        } else if(xmlSecCheckNodeName(cur, xmlSecNodeRsaMGF, xmlSecEnc11Ns)) {
+            if(oaepParams->mgf1DigestAlgorithm != NULL) {
+                xmlSecInvalidNodeError(cur, NULL, "MGF already set");
+                return(-1);
             }
             oaepParams->mgf1DigestAlgorithm = xmlGetProp(cur, xmlSecAttrAlgorithm);
-            if (oaepParams->mgf1DigestAlgorithm == NULL) {
+            if(oaepParams->mgf1DigestAlgorithm == NULL) {
                 xmlSecInvalidNodeAttributeError(cur, xmlSecAttrAlgorithm, NULL, "empty");
                 return(-1);
             }
         } else {
-            /* node not recognized */
             xmlSecUnexpectedNodeError(cur, NULL);
-                return(-1);
+            return(-1);
         }
 
         /* next node */

@@ -31,7 +31,7 @@
 
 /******************************************************************************
  *
- * Symmetic (binary) keys - just a wrapper for xmlSecKeyDataBinary
+ * Symmetric (binary) keys - just a wrapper for xmlSecKeyDataBinary
  *
   *****************************************************************************/
 static int      xmlSecMSCryptoSymKeyDataInitialize      (xmlSecKeyDataPtr data);
@@ -136,15 +136,19 @@ xmlSecMSCryptoSymKeyDataBinWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 static int
 xmlSecMSCryptoSymKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecBufferPtr buffer;
+    xmlSecSize sizeBytes;
 
     xmlSecAssert2(xmlSecMSCryptoSymKeyDataCheckId(data), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
     xmlSecAssert2(buffer != NULL, -1);
 
-    return(xmlSecMSCryptoGenerateRandom(buffer, (sizeBits + 7) / 8));
+    sizeBytes = XMLSEC_BITS_TO_BYTES(sizeBits);
+    xmlSecAssert2(sizeBytes > 0, -1);
+
+    return(xmlSecMSCryptoGenerateRandom(buffer, sizeBytes));
 }
 
 static xmlSecKeyDataType
@@ -191,13 +195,13 @@ xmlSecMSCryptoSymKeyDataKlassCheck(xmlSecKeyDataKlass* klass) {
 
 #ifndef XMLSEC_NO_AES
     if(klass == xmlSecMSCryptoKeyDataAesId) {
-                return(1);
+        return(1);
     } else
 #endif /* XMLSEC_NO_AES */
 
 #ifndef XMLSEC_NO_HMAC
     if(klass == xmlSecMSCryptoKeyDataHmacId) {
-                return(1);
+        return(1);
     } else
 #endif /* XMLSEC_NO_HMAC */
 
@@ -222,7 +226,7 @@ xmlSecMSCryptoCreatePrivateExponentOneKey(HCRYPTPROV hProv, HCRYPTKEY *hPrivateK
 {
     HCRYPTKEY hKey = 0;
     LPBYTE keyBlob = NULL;
-    DWORD keyBlobLen;
+    DWORD keyBlobLen = 0;
     PUBLICKEYSTRUC* pubKeyStruc;
     RSAPUBKEY* rsaPubKey;
     DWORD bitLen, n;
@@ -235,7 +239,14 @@ xmlSecMSCryptoCreatePrivateExponentOneKey(HCRYPTPROV hProv, HCRYPTKEY *hPrivateK
     /* just in case */
     *hPrivateKey = 0;
 
-    /* Generate the private key */
+    /* Generate the private key.
+     * NOTE: the third CryptGenKey parameter is dwExportBits (the RSA key length
+     * in bits for AT_KEYEXCHANGE; 0 = provider default), but upstream has always
+     * passed the CRYPT_EXPORTABLE export-mask constant here by mistake. The base
+     * CSP ignores the bogus value and uses its default RSA length, which is also
+     * what the matching CryptExportKey/KP_KEYLEN round-trip below assumes.
+     * Kept as-is for provider-compatibility; a future strict provider that
+     * honors dwExportBits would need a real RSA bit length (>= 8 * (keyMaterialLen + 3)). */
     if(!CryptGenKey(hProv, AT_KEYEXCHANGE, CRYPT_EXPORTABLE, &hKey)) {
         xmlSecMSCryptoError("CryptGenKey", NULL);
         goto done;
@@ -253,6 +264,10 @@ xmlSecMSCryptoCreatePrivateExponentOneKey(HCRYPTPROV hProv, HCRYPTKEY *hPrivateK
         goto done;
     }
 
+    /* NOTE: the real export below writes into keyBlob before the sanity checks;
+     * this is safe only because the provider returns the exact same size for the
+     * NULL-probe call and the real call. The checks are kept after the write for
+     * upstream compatibility; a misbehaving provider would overflow the buffer. */
     if(!CryptExportKey(hKey, 0, PRIVATEKEYBLOB, 0, keyBlob, &keyBlobLen)) {
         xmlSecMSCryptoError("CryptExportKey", NULL);
         goto done;
@@ -289,7 +304,7 @@ xmlSecMSCryptoCreatePrivateExponentOneKey(HCRYPTPROV hProv, HCRYPTKEY *hPrivateK
     }
     bitLen = rsaPubKey->bitlen;
 
-    /*  Modify the Exponent in Key BLOB format Key BLOB format is documented in SDK */
+    /*  Modify the Exponent in Key BLOB format; Key BLOB format is documented in SDK */
     rsaPubKey->pubexp = 1;
 
     /* Private-key BLOBs, type PRIVATEKEYBLOB, are used to store private keys outside a CSP.
@@ -306,7 +321,7 @@ xmlSecMSCryptoCreatePrivateExponentOneKey(HCRYPTPROV hProv, HCRYPTKEY *hPrivateK
      * BYTE privateExponent[rsapubkey.bitlen/8];        1/8
      */
     if(keyBlobLen < sizeof(PUBLICKEYSTRUC) + sizeof(RSAPUBKEY) + bitLen / 2 + bitLen / 16) {
-        xmlSecMSCryptoError2("CryptExportKey", NULL, "keBlobLen=%lu", keyBlobLen);
+        xmlSecMSCryptoError2("CryptExportKey", NULL, "keyBlobLen=%lu", keyBlobLen);
         goto done;
     }
     ptr = (BYTE*)(keyBlob + sizeof(PUBLICKEYSTRUC) + sizeof(RSAPUBKEY));
@@ -333,8 +348,8 @@ xmlSecMSCryptoCreatePrivateExponentOneKey(HCRYPTPROV hProv, HCRYPTKEY *hPrivateK
     /* Skip coefficient */
     ptr += bitLen / 16;
 
-    /* Convert privateExponent to 1 */
-    for (n = 0; n < (bitLen / 16); n++) {
+    /* Convert privateExponent to 1 (the field is bitLen/8 bytes long) */
+    for (n = 0; n < (bitLen / 8); n++) {
         if (n == 0) ptr[n] = 1;
         else ptr[n] = 0;
     }
@@ -350,6 +365,7 @@ xmlSecMSCryptoCreatePrivateExponentOneKey(HCRYPTPROV hProv, HCRYPTKEY *hPrivateK
 
 done:
     if(keyBlob != NULL) {
+        xmlSecMemCleanse(keyBlob, keyBlobLen);
         xmlFree(keyBlob);
     }
     if (hKey != 0) {
@@ -362,11 +378,11 @@ done:
 BOOL
 xmlSecMSCryptoImportPlainSessionBlob(HCRYPTPROV hProv, HCRYPTKEY hPrivateKey,
                                      ALG_ID algId, LPBYTE pbKeyMaterial,
-                                     DWORD dwKeyMaterial, BOOL bCheckKeyLength,
+                                     DWORD dwKeyMaterialLen, BOOL bCheckKeyLength,
                                      HCRYPTKEY *hSessionKey) {
     ALG_ID dwPrivKeyAlg;
     LPBYTE keyBlob = NULL;
-    DWORD keyBlobLen, rndBlobSize, dwSize, n;
+    DWORD keyBlobLen = 0, rndBlobSize, dwSize, n;
     PUBLICKEYSTRUC* pubKeyStruc;
     ALG_ID* pAlgId;
     DWORD dwPublicKeySize;
@@ -381,8 +397,11 @@ xmlSecMSCryptoImportPlainSessionBlob(HCRYPTPROV hProv, HCRYPTKEY hPrivateKey,
     xmlSecAssert2(hProv != 0, FALSE);
     xmlSecAssert2(hPrivateKey != 0, FALSE);
     xmlSecAssert2(pbKeyMaterial != NULL, FALSE);
-    xmlSecAssert2(dwKeyMaterial > 0, FALSE);
+    xmlSecAssert2(dwKeyMaterialLen > 0, FALSE);
     xmlSecAssert2(hSessionKey != NULL, FALSE);
+
+    /* just in case */
+    (*hSessionKey) = 0;
 
     /*  Double check to see if this provider supports this algorithm and key size */
     fFound = FALSE;
@@ -397,7 +416,11 @@ xmlSecMSCryptoImportPlainSessionBlob(HCRYPTPROV hProv, HCRYPTKEY hPrivateKey,
         dwFlags = 0;
     }
     if(!fFound) {
-        xmlSecMSCryptoError2("CryptGetProvParam", NULL, "algId=%u is not supported", algId);
+        if(GetLastError() != (DWORD)NTE_NO_MORE_ITEMS) {
+            xmlSecMSCryptoError("CryptGetProvParam", NULL);
+        } else {
+            xmlSecMSCryptoError2("CryptGetProvParam", NULL, "algId=%u is not supported", algId);
+        }
         goto done;
     }
 
@@ -418,37 +441,38 @@ xmlSecMSCryptoImportPlainSessionBlob(HCRYPTPROV hProv, HCRYPTKEY hPrivateKey,
         CryptDestroyKey(hTempKey);
         hTempKey = 0;
 
-        /* yell if key is too big */
-        if ((8 * dwKeyMaterial) > dwProvSessionKeySize) {
+        /* yell if key is too big (use 64-bit arithmetic to avoid overflow) */
+        if ((LONGLONG)dwKeyMaterialLen * 8 > (LONGLONG)dwProvSessionKeySize) {
             xmlSecMSCryptoError3("CryptGetKeyParam(KP_KEYLEN)", NULL,
-                "8*dwKeyMaterial=%lu; dwProvSessionKeySize=%lu", (8 * dwKeyMaterial), dwProvSessionKeySize);
+                "8*dwKeyMaterialLen=%llu; dwProvSessionKeySize=%lu",
+                (unsigned long long)((LONGLONG)dwKeyMaterialLen * 8), dwProvSessionKeySize);
             goto done;
         }
     } else {
-        dwProvSessionKeySize = dwKeyMaterial * 8;
+        dwProvSessionKeySize = dwKeyMaterialLen * 8;
     }
 
     /* Get private key's algorithm */
     dwSize = sizeof(ALG_ID);
     if(!CryptGetKeyParam(hPrivateKey, KP_ALGID, (LPBYTE)&dwPrivKeyAlg, &dwSize, 0)) {
-        xmlSecMSCryptoError2("CryptGetKeyParam(KP_ALGID)", NULL, "algId=%u", algId);
+        xmlSecMSCryptoError2("CryptGetKeyParam(hPrivateKey, KP_ALGID)", NULL, "session key algId=%u", algId);
         goto done;
     }
 
     /* Get private key's length in bits */
     dwSize = sizeof(dwPublicKeySize);
     if(!CryptGetKeyParam(hPrivateKey, KP_KEYLEN, (LPBYTE)&dwPublicKeySize, &dwSize, 0)) {
-        xmlSecMSCryptoError2("CryptGetKeyParam(KP_KEYLEN)", NULL, "algId=%u", algId);
+        xmlSecMSCryptoError2("CryptGetKeyParam(hPrivateKey, KP_KEYLEN)", NULL, "session key algId=%u", algId);
         goto done;
     }
 
     /* 3 is for the first reserved byte after the key material and the 2 reserved bytes at the end. */
-    if(dwPublicKeySize / 8 < dwKeyMaterial + 3) {
+    if(dwPublicKeySize / 8 < dwKeyMaterialLen + 3) {
         xmlSecMSCryptoError3("CryptGetKeyParam(KP_KEYLEN)", NULL,
-            "dwKeyMaterial+3=%lu; dwProvSessionKeySize/8=%lu", (dwKeyMaterial + 3), (dwPublicKeySize / 3));
+            "dwKeyMaterialLen+3=%lu; dwPublicKeySize/8=%lu", (dwKeyMaterialLen + 3), (dwPublicKeySize / 8));
         goto done;
     }
-    rndBlobSize = dwPublicKeySize / 8 - (dwKeyMaterial + 3);
+    rndBlobSize = dwPublicKeySize / 8 - (dwKeyMaterialLen + 3);
 
     /* Simple key BLOBs, type SIMPLEBLOB, are used to store and transport session keys outside a CSP.
      * Base provider simple-key BLOBs are always encrypted with a key exchange public key. The pbData
@@ -483,10 +507,10 @@ xmlSecMSCryptoImportPlainSessionBlob(HCRYPTPROV hProv, HCRYPTKEY hPrivateKey,
 
     /* Place the key material in reverse order */
     pbPtr                   = (BYTE*)(keyBlob + sizeof(PUBLICKEYSTRUC) + sizeof(ALG_ID));
-    for (n = 0; n < dwKeyMaterial; n++) {
-        pbPtr[n] = pbKeyMaterial[dwKeyMaterial - n - 1];
+    for (n = 0; n < dwKeyMaterialLen; n++) {
+        pbPtr[n] = pbKeyMaterial[dwKeyMaterialLen - n - 1];
     }
-    pbPtr += dwKeyMaterial;
+    pbPtr += dwKeyMaterialLen;
 
     /* skip reserved byte */
     pbPtr += 1;
@@ -496,7 +520,10 @@ xmlSecMSCryptoImportPlainSessionBlob(HCRYPTPROV hProv, HCRYPTKEY hPrivateKey,
         xmlSecMSCryptoError2("CryptGenRandom", NULL, "rndBlobSize=%lu", rndBlobSize);
         goto done;
     }
-    /* aleksey: why are we doing this? */
+
+    /* Workaround: MSCrypto's simple-blob import can corrupt the imported
+     * key if the random padding area contains zero bytes, so replace any
+     * zeros with 0x01. */
     for (n = 0; n < rndBlobSize; n++) {
         if (pbPtr[n] == 0) pbPtr[n] = 1;
     }
@@ -517,6 +544,7 @@ done:
         CryptDestroyKey(hTempKey);
     }
     if(keyBlob != NULL) {
+        xmlSecMemCleanse(keyBlob, keyBlobLen);
         xmlFree(keyBlob);
     }
     return(res);
@@ -541,7 +569,7 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataAesKlass = {
     xmlSecNs,                                   /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecMSCryptoSymKeyDataInitialize,         /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecMSCryptoSymKeyDataInitialize,         /* xmlSecKeyDataInitMethod initialize; */
     xmlSecMSCryptoSymKeyDataDuplicate,          /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecMSCryptoSymKeyDataFinalize,           /* xmlSecKeyDataFinalizeMethod finalize; */
     xmlSecMSCryptoSymKeyDataGenerate,           /* xmlSecKeyDataGenerateMethod generate; */
@@ -616,7 +644,7 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataDesKlass = {
     xmlSecNs,                                   /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecMSCryptoSymKeyDataInitialize,         /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecMSCryptoSymKeyDataInitialize,         /* xmlSecKeyDataInitMethod initialize; */
     xmlSecMSCryptoSymKeyDataDuplicate,          /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecMSCryptoSymKeyDataFinalize,           /* xmlSecKeyDataFinalizeMethod finalize; */
     xmlSecMSCryptoSymKeyDataGenerate,           /* xmlSecKeyDataGenerateMethod generate; */
@@ -624,7 +652,7 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataDesKlass = {
     /* get info */
     xmlSecMSCryptoSymKeyDataGetType,            /* xmlSecKeyDataGetTypeMethod getType; */
     xmlSecMSCryptoSymKeyDataGetSize,            /* xmlSecKeyDataGetSizeMethod getSize; */
-        NULL,                                   /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     xmlSecMSCryptoSymKeyDataXmlRead,            /* xmlSecKeyDataXmlReadMethod xmlRead; */
@@ -670,7 +698,7 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataHmacKlass = {
     xmlSecNs,                                   /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecMSCryptoSymKeyDataInitialize,         /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecMSCryptoSymKeyDataInitialize,         /* xmlSecKeyDataInitMethod initialize; */
     xmlSecMSCryptoSymKeyDataDuplicate,          /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecMSCryptoSymKeyDataFinalize,           /* xmlSecKeyDataFinalizeMethod finalize; */
     xmlSecMSCryptoSymKeyDataGenerate,           /* xmlSecKeyDataGenerateMethod generate; */
@@ -678,7 +706,7 @@ static xmlSecKeyDataKlass xmlSecMSCryptoKeyDataHmacKlass = {
     /* get info */
     xmlSecMSCryptoSymKeyDataGetType,            /* xmlSecKeyDataGetTypeMethod getType; */
     xmlSecMSCryptoSymKeyDataGetSize,            /* xmlSecKeyDataGetSizeMethod getSize; */
-        NULL,                                   /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */
 
     /* read/write */
     xmlSecMSCryptoSymKeyDataXmlRead,            /* xmlSecKeyDataXmlReadMethod xmlRead; */

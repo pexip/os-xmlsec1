@@ -14,11 +14,8 @@
 
 #ifndef XMLSEC_NO_X509
 
-#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
-#include <errno.h>
 #include <time.h>
 
 #include <gnutls/gnutls.h>
@@ -31,7 +28,6 @@
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/keysmngr.h>
 #include <xmlsec/x509.h>
-#include <xmlsec/base64.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/private.h>
 
@@ -47,7 +43,7 @@
  * X509 utility functions
  *
   *****************************************************************************/
-static int              xmlSecGnuTLSKVerifyAndAdoptX509KeyData  (xmlSecKeyPtr key,
+static int              xmlSecGnuTLSVerifyAndAdoptX509KeyData  (xmlSecKeyPtr key,
                                                                  xmlSecKeyDataPtr data,
                                                                  xmlSecKeyInfoCtxPtr keyInfoCtx);
 
@@ -124,7 +120,7 @@ static xmlSecKeyDataKlass xmlSecGnuTLSKeyDataX509Klass = {
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecGnuTLSKeyDataX509Initialize,          /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecGnuTLSKeyDataX509Initialize,          /* xmlSecKeyDataInitMethod initialize; */
     xmlSecGnuTLSKeyDataX509Duplicate,           /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecGnuTLSKeyDataX509Finalize,            /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
@@ -164,8 +160,9 @@ xmlSecGnuTLSKeyDataX509GetKlass(void) {
  * @param data the pointer to X509 key data.
  *
  *
- * @return the key's certificate or NULL if key data was not used for key
- * extraction or an error occurs.
+ * @return a borrowed pointer to the key's certificate, or NULL if key data
+ * was not used for key extraction or an error occurs; the caller must NOT
+ * free it.
  */
 gnutls_x509_crt_t
 xmlSecGnuTLSKeyDataX509GetKeyCert(xmlSecKeyDataPtr data) {
@@ -220,10 +217,20 @@ xmlSecGnuTLSKeyDataX509AddCertInternal(xmlSecGnuTLSX509DataCtxPtr ctx, gnutls_x5
         if(cert2 == NULL) {
             continue;
         }
-        if((cert == cert2) || (gnutls_x509_crt_equals(cert, cert2) != 0)) {
+        if(cert2 == cert) {
+            gnutls_x509_crt_t sameCert;
+            /* the exact same cert is already in the list: the list owns it, so
+             * it must not be deinited (gnutls_x509_crt_t does NOT use refcounting)
+             * If this ever changes then this code will leak certs. */
+            sameCert = (gnutls_x509_crt_t)xmlSecPtrListRemoveAndReturn(&(ctx->certsList), ii);
+            xmlSecAssert2(sameCert == cert, -1);
+            break;
+        } else if(gnutls_x509_crt_equals(cert, cert2) == 1) {
+            /* a content-equal cert with a distinct pointer can be replaced
+             * by the new one */
             ret = xmlSecPtrListRemove(&(ctx->certsList), ii);
             if(ret < 0) {
-                xmlSecInternalError("xmlSecPtrListRemove()", NULL);
+                xmlSecInternalError("xmlSecPtrListRemove(certsList)", NULL);
                 return(-1);
             }
             break;
@@ -250,12 +257,12 @@ xmlSecGnuTLSKeyDataX509AddCertInternal(xmlSecGnuTLSX509DataCtxPtr ctx, gnutls_x5
 }
 
 /**
- * @brief Adds certificate to the X509 key data and sets the it as the key's
+ * @brief Adds certificate to the X509 key data and sets it as the key's
+ * certificate in @p data.
+ * @details On success, ownership of @p cert transfers to xmlsec; on failure
+ * the caller retains ownership.
  * @param data the pointer to X509 key data.
  * @param cert the pointer to GnuTLS X509 certificate.
- *
- * certificate in @p data. On success, the @p data owns the cert.
- *
  * @return 0 on success or a negative value if an error occurs.
  */
 int
@@ -268,12 +275,6 @@ xmlSecGnuTLSKeyDataX509AdoptKeyCert(xmlSecKeyDataPtr data, gnutls_x509_crt_t cer
 
     ctx = xmlSecGnuTLSX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
-
-    /* check if for some reasons same cert is used */
-    if((ctx->keyCert != NULL) && ((cert == ctx->keyCert) || (gnutls_x509_crt_equals(cert, ctx->keyCert) != 0))) {
-        gnutls_x509_crt_deinit(cert);  /* caller expects data to own the cert on success. */
-        return(0);
-    }
     xmlSecAssert2(ctx->keyCert == NULL, -1);
 
     ret = xmlSecGnuTLSKeyDataX509AddCertInternal(ctx, cert, 1); /* key cert */
@@ -289,6 +290,7 @@ xmlSecGnuTLSKeyDataX509AdoptKeyCert(xmlSecKeyDataPtr data, gnutls_x509_crt_t cer
 
 /**
  * @brief Adds certificate to the X509 key data.
+ * @details On success, ownership of @p cert transfers to xmlsec; on failure the caller retains ownership.
  * @param data the pointer to X509 key data.
  * @param cert the pointer to GnuTLS X509 certificate.
  * @return 0 on success or a negative value if an error occurs.
@@ -303,9 +305,11 @@ xmlSecGnuTLSKeyDataX509AdoptCert(xmlSecKeyDataPtr data, gnutls_x509_crt_t cert) 
     ctx = xmlSecGnuTLSX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
 
-    /* pkcs12 files sometime have key cert twice: as the key cert and as the cert in the chain */
-    if((ctx->keyCert != NULL) && ((cert == ctx->keyCert) || (gnutls_x509_crt_equals(cert, ctx->keyCert) != 0))) {
-        gnutls_x509_crt_deinit(cert); /* caller expects data to own the cert on success. */
+    /* pkcs12 files sometimes have key cert twice: as the key cert and as the cert in the chain */
+    if((ctx->keyCert != NULL) && ((cert == ctx->keyCert) || (gnutls_x509_crt_equals(cert, ctx->keyCert) == 1))) {
+        if(cert != ctx->keyCert) {
+            gnutls_x509_crt_deinit(cert); /* the list owns ctx->keyCert; the caller expects data to own the cert on success. */
+        }
         return(0);
     }
     return(xmlSecGnuTLSKeyDataX509AddCertInternal(ctx, cert, 0)); /* not a key cert */
@@ -317,8 +321,9 @@ xmlSecGnuTLSKeyDataX509AdoptCert(xmlSecKeyDataPtr data, gnutls_x509_crt_t cert) 
  * @param pos the desired certificate position.
  *
  *
- * @return the pointer to certificate or NULL if @p pos is larger than the
- * number of certificates in @p data or an error occurs.
+ * @return a borrowed pointer to the certificate, or NULL if @p pos is larger
+ * than the number of certificates in @p data or an error occurs; the caller
+ * must NOT free it.
  */
 gnutls_x509_crt_t
 xmlSecGnuTLSKeyDataX509GetCert(xmlSecKeyDataPtr data, xmlSecSize pos) {
@@ -337,7 +342,7 @@ xmlSecGnuTLSKeyDataX509GetCert(xmlSecKeyDataPtr data, xmlSecSize pos) {
 /**
  * @brief Gets the number of certificates in @p data.
  * @param data the pointer to X509 key data.
- * @return te number of certificates in @p data.
+ * @return the number of certificates in @p data.
  */
 xmlSecSize
 xmlSecGnuTLSKeyDataX509GetCertsSize(xmlSecKeyDataPtr data) {
@@ -402,7 +407,7 @@ xmlSecGnuTLSKeyDataX509GetCrl(xmlSecKeyDataPtr data, xmlSecSize pos) {
 /**
  * @brief Gets the number of crls in @p data.
  * @param data the pointer to X509 key data.
- * @return te number of crls in @p data.
+ * @return the number of crls in @p data.
  */
 xmlSecSize
 xmlSecGnuTLSKeyDataX509GetCrlsSize(xmlSecKeyDataPtr data) {
@@ -478,7 +483,7 @@ xmlSecGnuTLSKeyDataX509Duplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
         xmlSecSize ii, size;
 
         size = xmlSecPtrListGetSize(&(ctxDst->certsList));
-        xmlSecAssert2(size == xmlSecPtrListGetSize(&(ctxDst->certsList)), -1);
+        xmlSecAssert2(size == xmlSecPtrListGetSize(&(ctxSrc->certsList)), -1);
         for(ii = 0; ii < size; ++ii) {
             gnutls_x509_crt_t cert = xmlSecPtrListGetItem(&(ctxSrc->certsList), ii);
             if(cert == ctxSrc->keyCert) {
@@ -538,9 +543,10 @@ xmlSecGnuTLSKeyDataX509XmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
         return(0);
     }
 
-    ret = xmlSecGnuTLSKVerifyAndAdoptX509KeyData(key, data, keyInfoCtx);
+    /* if not, then try to extract the key from certificates */
+    ret = xmlSecGnuTLSVerifyAndAdoptX509KeyData(key, data, keyInfoCtx);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecGnuTLSKVerifyAndAdoptX509KeyData", xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecGnuTLSVerifyAndAdoptX509KeyData", xmlSecKeyDataKlassGetName(id));
         xmlSecKeyDataDestroy(data);
         return(-1);
     } else if(ret != 1) {
@@ -548,7 +554,7 @@ xmlSecGnuTLSKeyDataX509XmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
         xmlSecKeyDataDestroy(data);
         return(0);
     }
-    data = NULL; /* owned by data now */
+    data = NULL; /* owned by key now */
 
     /* success */
     return(0);
@@ -611,9 +617,10 @@ xmlSecGnuTLSKeyDataX509DebugDump(xmlSecKeyDataPtr data, FILE* output) {
         }
     }
 
-    /* other certs */
+    /* other certs (key cert, if present, is the first one and already dumped above) */
     size = xmlSecGnuTLSKeyDataX509GetCertsSize(data);
-    for(pos = 0; pos < size; ++pos) {
+    pos = (xmlSecGnuTLSKeyDataX509GetKeyCert(data) != NULL) ? 1 : 0;
+    for(; pos < size; ++pos) {
         gnutls_x509_crt_t cert;
 
         cert = xmlSecGnuTLSKeyDataX509GetCert(data, pos);
@@ -639,7 +646,7 @@ xmlSecGnuTLSKeyDataX509DebugDump(xmlSecKeyDataPtr data, FILE* output) {
                                  "pos=" XMLSEC_SIZE_FMT, pos);
             return;
         }
-        fprintf(output, "==== Crl:\n");
+        fprintf(output, "==== CRL:\n");
         xmlSecGnuTLSX509CrlDebugDump(crl, output);
     }
 }
@@ -665,9 +672,10 @@ xmlSecGnuTLSKeyDataX509DebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
         }
     }
 
-    /* other certs */
+    /* other certs (key cert, if present, is the first one and already dumped above) */
     size = xmlSecGnuTLSKeyDataX509GetCertsSize(data);
-    for(pos = 0; pos < size; ++pos) {
+    pos = (xmlSecGnuTLSKeyDataX509GetKeyCert(data) != NULL) ? 1 : 0;
+    for(; pos < size; ++pos) {
         gnutls_x509_crt_t cert;
 
         cert = xmlSecGnuTLSKeyDataX509GetCert(data, pos);
@@ -699,7 +707,6 @@ xmlSecGnuTLSKeyDataX509DebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
         fprintf(output, "</CRL>\n");
     }
 
-    /* we don't print out crls */
     fprintf(output, "</X509Data>\n");
 }
 
@@ -707,7 +714,6 @@ xmlSecGnuTLSKeyDataX509DebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
 static int
 xmlSecGnuTLSKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x509Value,
                              xmlSecKeysMngrPtr keysMngr, unsigned int flags) {
-    xmlSecKeyDataStorePtr x509Store;
     gnutls_x509_crt_t cert = NULL;
     gnutls_x509_crl_t crl = NULL;
     int ret;
@@ -717,12 +723,6 @@ xmlSecGnuTLSKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x50
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGnuTLSKeyDataX509Id), -1);
     xmlSecAssert2(x509Value != NULL, -1);
     xmlSecAssert2(keysMngr != NULL, -1);
-
-    x509Store = xmlSecKeysMngrGetDataStore(keysMngr, xmlSecGnuTLSX509StoreId);
-    if(x509Store == NULL) {
-        xmlSecInternalError("xmlSecKeysMngrGetDataStore", xmlSecKeyDataGetName(data));
-        goto done;
-    }
 
     if(xmlSecBufferGetSize(&(x509Value->cert)) > 0) {
         cert = xmlSecGnuTLSX509CertRead(xmlSecBufferGetData(&(x509Value->cert)),
@@ -744,8 +744,15 @@ xmlSecGnuTLSKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x50
 
     /* if there is no cert in the X509Data node then try to find one */
     if(cert == NULL) {
+        xmlSecKeyDataStorePtr x509Store;
         gnutls_x509_crt_t storeCert = NULL;
         int stopOnUnknownCert = 0;
+
+        x509Store = xmlSecKeysMngrGetDataStore(keysMngr, xmlSecGnuTLSX509StoreId);
+        if(x509Store == NULL) {
+            xmlSecInternalError("xmlSecKeysMngrGetDataStore", xmlSecKeyDataGetName(data));
+            goto done;
+        }
 
         /* determine what to do */
         if((flags & XMLSEC_KEYINFO_FLAGS_X509DATA_STOP_ON_UNKNOWN_CERT) != 0) {
@@ -834,7 +841,7 @@ xmlSecGnuTLSKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyX509DataValuePtr x
         if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_SKI_NODE)) {
             ret = xmlSecGnuTLSX509CertSKIWrite(cert, &(x509Value->ski));
             if(ret < 0) {
-                xmlSecInternalError2("xmlSecGnuTLSX509SKIWrite",
+                xmlSecInternalError2("xmlSecGnuTLSX509CertSKIWrite",
                     xmlSecKeyDataGetName(data),
                     "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
                 return(-1);
@@ -890,7 +897,7 @@ xmlSecGnuTLSKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyX509DataValuePtr x
             return(-1);
         }
 
-        if((content & XMLSEC_X509DATA_CRL_NODE) != 0) {
+        if (XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_CRL_NODE)) {
             ret = xmlSecGnuTLSX509CrlDerWrite(crl, &(x509Value->crl));
             if(ret < 0) {
                 xmlSecInternalError2("xmlSecGnuTLSX509CrlDerWrite",
@@ -911,8 +918,7 @@ xmlSecGnuTLSKeyDataX509Write(xmlSecKeyDataPtr data,  xmlSecKeyX509DataValuePtr x
 
 static int
 xmlSecGnuTLSX509CertSKIWrite(gnutls_x509_crt_t cert, xmlSecBufferPtr buf) {
-    size_t bufSizeT = 0;
-    xmlSecSize bufSize;
+    xmlSecSize bufSize = 0;
     xmlSecByte * bufData;
     unsigned int critical = 0;
     int ret;
@@ -922,12 +928,11 @@ xmlSecGnuTLSX509CertSKIWrite(gnutls_x509_crt_t cert, xmlSecBufferPtr buf) {
     xmlSecAssert2(buf != NULL, -1);
 
     /* get size */
-    err = gnutls_x509_crt_get_subject_key_id(cert, NULL, &bufSizeT, &critical);
-    if((err != GNUTLS_E_SHORT_MEMORY_BUFFER) || (bufSizeT <= 0)) {
+    err = gnutls_x509_crt_get_subject_key_id(cert, NULL, &bufSize, &critical);
+    if((err != GNUTLS_E_SHORT_MEMORY_BUFFER) || (bufSize <= 0)) {
         xmlSecGnuTLSError("gnutls_x509_crt_get_subject_key_id", err, NULL);
         return(-1);
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(bufSizeT, bufSize, return(-1), NULL);
 
     /* allocate buffer */
     ret = xmlSecBufferSetSize(buf, bufSize);
@@ -940,7 +945,7 @@ xmlSecGnuTLSX509CertSKIWrite(gnutls_x509_crt_t cert, xmlSecBufferPtr buf) {
     xmlSecAssert2(bufData != NULL, -1);
 
     /* write it out */
-    err = gnutls_x509_crt_get_subject_key_id(cert, bufData, &bufSizeT, &critical);
+    err = gnutls_x509_crt_get_subject_key_id(cert, bufData, &bufSize, &critical);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_x509_crt_get_subject_key_id", err, NULL);
         return(-1);
@@ -951,12 +956,18 @@ xmlSecGnuTLSX509CertSKIWrite(gnutls_x509_crt_t cert, xmlSecBufferPtr buf) {
 }
 
 static int
-xmlSecGnuTLSKVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data,  xmlSecKeyInfoCtxPtr keyInfoCtx) {
+xmlSecGnuTLSVerifyAndAdoptX509KeyData(
+    xmlSecKeyPtr key,
+    xmlSecKeyDataPtr data,
+    xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
     xmlSecGnuTLSX509DataCtxPtr ctx;
     xmlSecKeyDataStorePtr x509Store;
     gnutls_x509_crt_t cert;
     gnutls_x509_crt_t keyCert;
     xmlSecKeyDataPtr keyValue;
+    time_t origNotValidBefore;
+    time_t origNotValidAfter;
     int ret;
 
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecGnuTLSKeyDataX509Id), -1);
@@ -968,7 +979,7 @@ xmlSecGnuTLSKVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data, 
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->keyCert == NULL, -1);
 
-    if( (xmlSecPtrListGetSize(&(ctx->certsList)) <= 0) || (xmlSecKeyGetValue(key) != NULL)) {
+    if((xmlSecPtrListGetSize(&(ctx->certsList)) == 0) || (xmlSecKeyGetValue(key) != NULL)) {
         /* no certs or key was already found -> nothing to do (this shouldn't really happen) */
         return(0);
     }
@@ -1016,6 +1027,15 @@ xmlSecGnuTLSKVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data, 
         xmlSecKeyDataDestroy(keyValue);
         return(-1);
     }
+    /*
+     * from this point on we mutate the caller's key (set its value and validity
+     * times). save the original validity times so we can restore the key if a
+     * later step fails; the key value is guaranteed to be NULL here (see the
+     * check at the beginning of this function)
+     */
+    origNotValidBefore = key->notValidBefore;
+    origNotValidAfter = key->notValidAfter;
+
     ret = xmlSecKeySetValue(key, keyValue);
     if(ret < 0) {
         xmlSecInternalError("xmlSecKeySetValue", xmlSecKeyDataGetName(data));
@@ -1027,13 +1047,15 @@ xmlSecGnuTLSKVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data, 
     /* copy cert not before / not after times from the cert */
     key->notValidBefore = gnutls_x509_crt_get_activation_time(ctx->keyCert);
     if(key->notValidBefore == (time_t)-1) {
-        xmlSecGnuTLSError("gnutls_x509_crt_get_activation_time", GNUTLS_E_SUCCESS, xmlSecKeyDataGetName(data));
-        return(-1);
+        xmlSecInternalError("gnutls_x509_crt_get_activation_time (failed to get certificate activation time)",
+            xmlSecKeyDataGetName(data));
+        goto restore;
     }
     key->notValidAfter = gnutls_x509_crt_get_expiration_time(ctx->keyCert);
     if(key->notValidAfter == (time_t)-1) {
-        xmlSecGnuTLSError("gnutls_x509_crt_get_expiration_time", GNUTLS_E_SUCCESS, xmlSecKeyDataGetName(data));
-        return(-1);
+        xmlSecInternalError("gnutls_x509_crt_get_expiration_time (failed to get certificate expiration time)",
+            xmlSecKeyDataGetName(data));
+        goto restore;
     }
 
     /* THIS MUST BE THE LAST THING WE DO: add data to the key
@@ -1042,17 +1064,29 @@ xmlSecGnuTLSKVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data, 
     ret = xmlSecKeyAdoptData(key, data);
     if(ret < 0) {
         xmlSecInternalError("xmlSecKeyAdoptData", xmlSecKeyDataGetName(data));
-        return(-1);
+        goto restore;
     }
 
     /* success: cert found and data was adopted */
     return(1);
+
+restore:
+    /* restore the key to its original state */
+    ret = xmlSecKeySetValue(key, NULL);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecKeySetValue", xmlSecKeyDataGetName(data));
+        /* continue restoring the original state even if setting the value to NULL failed */
+    }
+    key->notValidBefore = origNotValidBefore;
+    key->notValidAfter = origNotValidAfter;
+    return(-1);
 }
 
 /**
  * @brief Extracts public key from the @p cert.
  * @param cert the certificate.
- * @return public key value or NULL if an error occurs.
+ * @return a new key data that the caller owns and must destroy with
+ * xmlSecKeyDataDestroy(), or NULL if an error occurs.
  */
 xmlSecKeyDataPtr
 xmlSecGnuTLSX509CertGetKey(gnutls_x509_crt_t cert) {
@@ -1113,7 +1147,7 @@ static xmlSecKeyDataKlass xmlSecGnuTLSKeyDataRawX509CertKlass = {
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    NULL,                                       /* xmlSecKeyDataInitializeMethod initialize; */
+    NULL,                                       /* xmlSecKeyDataInitMethod initialize; */
     NULL,                                       /* xmlSecKeyDataDuplicateMethod duplicate; */
     NULL,                                       /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
@@ -1183,9 +1217,9 @@ xmlSecGnuTLSKeyDataRawX509CertBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
     }
     cert = NULL; /* owned by data now */
 
-    ret = xmlSecGnuTLSKVerifyAndAdoptX509KeyData(key, data, keyInfoCtx);
+    ret = xmlSecGnuTLSVerifyAndAdoptX509KeyData(key, data, keyInfoCtx);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecGnuTLSKVerifyAndAdoptX509KeyData", xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecGnuTLSVerifyAndAdoptX509KeyData", xmlSecKeyDataKlassGetName(id));
         xmlSecKeyDataDestroy(data);
         return(-1);
     } else if(ret != 1) {
@@ -1193,10 +1227,15 @@ xmlSecGnuTLSKeyDataRawX509CertBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
         xmlSecKeyDataDestroy(data);
         return(0);
     }
-    data = NULL; /* owned by data now */
+    data = NULL; /* owned by key now */
 
     /* success */
     return(0);
 }
+
+#else /* XMLSEC_NO_X509 */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_X509 */

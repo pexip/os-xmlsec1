@@ -11,13 +11,9 @@
  */
 #include "globals.h"
 
-#include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/base64.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/membuf.h>
@@ -32,6 +28,8 @@
 #include "../keysdata_helpers.h"
 #include "../transform_helpers.h"
 
+#if !defined(XMLSEC_NO_EC) || !defined(XMLSEC_NO_DH) || !defined(XMLSEC_NO_XDH)
+
 
 /******************************************************************************
  *
@@ -44,7 +42,7 @@ typedef struct _xmlSecOpenSSLKeyAgreementCtx    xmlSecOpenSSLKeyAgreementCtx, *x
 struct _xmlSecOpenSSLKeyAgreementCtx {
     xmlSecTransformKAM params;
     xmlSecKeyDataId keyDataId;          /* Key data type (EC, DH, or XDH) */
-    size_t expected_secret_len;         /* Expected secret length (0 = dynamic) */
+    xmlSecSize expected_secret_len;     /* Expected secret length (0 = dynamic) */
 };
 
 /* Unified transform functions */
@@ -149,7 +147,7 @@ xmlSecOpenSSLKeyAgreementFinalize(xmlSecTransformPtr transform) {
     xmlSecAssert(ctx != NULL);
 
     xmlSecTransformKAMFinalize(&(ctx->params));
-    memset(ctx, 0, sizeof(xmlSecOpenSSLKeyAgreementCtx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLKeyAgreementCtx));
 }
 
 static int
@@ -175,7 +173,7 @@ xmlSecOpenSSLKeyAgreementSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) 
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLKeyAgreementSize), -1);
     xmlSecAssert2(key != NULL, -1);
 
-    /* key agreement uses two keys from ctxTransform->extraKeyData (KAM key data) */
+    /* key agreement uses two keys from transformCtx->extraKeyData (KAM key data) */
     return(0);
 }
 
@@ -257,8 +255,9 @@ xmlSecOpenSSLKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecT
             xmlSecInternalError("xmlSecBufferInitialize", xmlSecTransformGetName(transform));
             return(-1);
         }
+        xmlSecBufferMakeSecure(&secret);
 
-        /* Step 1: derive shared secret (keyOriginator required) */
+        /* Step 1: derive shared secret */
         kamKeyData = xmlSecTransformCtxExtraKeyDataGet(transformCtx, xmlSecKeyDataKAMId);
         if(kamKeyData == NULL) {
             xmlSecInternalError("xmlSecTransformCtxExtraKeyDataGet", xmlSecTransformGetName(transform));
@@ -269,25 +268,19 @@ xmlSecOpenSSLKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecT
         ret = xmlSecOpenSSLKeyAgreementGenerateSecret(ctx, transform->operation, kamKeyData, &secret);
         if(ret < 0) {
             xmlSecInternalError("xmlSecOpenSSLKeyAgreementGenerateSecret", xmlSecTransformGetName(transform));
-            /* Securely clear secret before finalize */
-            xmlSecBufferEmpty(&secret);
             xmlSecBufferFinalize(&secret);
             return(-1);
         }
 
-        /* step 2: generate key with kdf from secret */
+        /* Step 2: generate key with KDF from secret */
         ret = xmlSecTransformKAMExecuteKdf(&(ctx->params), transform->operation, &secret, out,
             transform->expectedOutputSize, transformCtx);
         if(ret < 0) {
             xmlSecInternalError("xmlSecTransformKAMExecuteKdf", xmlSecTransformGetName(transform));
-            /* Securely clear secret before finalize */
-            xmlSecBufferEmpty(&secret);
             xmlSecBufferFinalize(&secret);
             return(-1);
         }
-
-        /* Securely clear secret before finalize */
-        xmlSecBufferEmpty(&secret);
+        /* automatically cleansed on finalize */
         xmlSecBufferFinalize(&secret);
 
         transform->status = xmlSecTransformStatusFinished;
@@ -296,7 +289,7 @@ xmlSecOpenSSLKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecT
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -312,7 +305,6 @@ xmlSecOpenSSLKeyAgreementGenerateSecret(xmlSecOpenSSLKeyAgreementCtxPtr ctx, xml
     xmlSecKeyDataPtr myKeyValue, otherKeyValue;
     EVP_PKEY *myPrivKey;
     EVP_PKEY *otherPubKey;
-    size_t secret_len = 0;
     xmlSecByte * secretData;
     xmlSecSize secretSize;
     int ret;
@@ -322,6 +314,7 @@ xmlSecOpenSSLKeyAgreementGenerateSecret(xmlSecOpenSSLKeyAgreementCtxPtr ctx, xml
     xmlSecAssert2(kamKeyData != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(kamKeyData, xmlSecKeyDataKAMId), -1);
     xmlSecAssert2(secret != NULL, -1);
+    xmlSecAssert2(xmlSecBufferIsSecure(secret), -1); /* we expect secure buffer for the secret */
 
     kamData = (xmlSecKeyDataKAM*)kamKeyData;
     xmlSecAssert2(kamData != NULL, -1);
@@ -387,6 +380,12 @@ xmlSecOpenSSLKeyAgreementGenerateSecret(xmlSecOpenSSLKeyAgreementCtxPtr ctx, xml
         xmlSecOpenSSLError("EVP_PKEY_derive_init", NULL);
         goto done;
     }
+    /*
+     * EVP_PKEY_derive_set_peer() validates the peer key: it checks that the peer
+     * has the same key type and matching parameters (all OpenSSL versions), and
+     * performs a public key check (OpenSSL 3.0+; for DH keys on OpenSSL < 3.0
+     * the public key check is not performed).
+     */
     ret = EVP_PKEY_derive_set_peer(pKeyCtx, otherPubKey);
     if(ret != 1) {
         xmlSecOpenSSLError("EVP_PKEY_derive_set_peer", NULL);
@@ -394,25 +393,29 @@ xmlSecOpenSSLKeyAgreementGenerateSecret(xmlSecOpenSSLKeyAgreementCtxPtr ctx, xml
     }
 
     /* determine output buffer size */
-    ret = EVP_PKEY_derive(pKeyCtx, NULL, &secret_len);
-    if((ret != 1) || (secret_len == 0)) {
+    ret = EVP_PKEY_derive(pKeyCtx, NULL, &secretSize);
+    if((ret != 1) || (secretSize == 0)) {
         xmlSecOpenSSLError("EVP_PKEY_derive", NULL);
         goto done;
     }
 
     /* Validate secret size matches expected value (if specified) */
-    if((ctx->expected_secret_len != 0) && (secret_len != ctx->expected_secret_len)) {
-        xmlSecInvalidSizeDataError("EVP_PKEY_derive secret size", secret_len,
-            "expected", NULL);
+    if((ctx->expected_secret_len != 0) && (secretSize != ctx->expected_secret_len)) {
+        char expectedLenStr[32];
+
+        ret = xmlStrPrintf(BAD_CAST expectedLenStr, sizeof(expectedLenStr), XMLSEC_SIZE_FMT, ctx->expected_secret_len);
+        if(ret < 0) {
+            xmlSecInternalError("xmlStrPrintf", NULL);
+            goto done;
+        }
+        xmlSecInvalidSizeDataError("EVP_PKEY_derive secret size", secretSize, expectedLenStr, NULL);
         goto done;
     }
 
     /* allocate buffer */
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(secret_len, secretSize, goto done, NULL);
     ret = xmlSecBufferSetSize(secret, secretSize);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize", NULL,
-            "size=" XMLSEC_SIZE_FMT, secretSize);
+        xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, secretSize);
         goto done;
     }
     secretData = xmlSecBufferGetData(secret);
@@ -422,11 +425,16 @@ xmlSecOpenSSLKeyAgreementGenerateSecret(xmlSecOpenSSLKeyAgreementCtxPtr ctx, xml
     }
 
     /* derive the shared secret */
-    ret = EVP_PKEY_derive(pKeyCtx, secretData, &secret_len);
-    if((ret != 1) || (secret_len == 0)) {
+    ret = EVP_PKEY_derive(pKeyCtx, secretData, &secretSize);
+    if((ret != 1) || (secretSize == 0)) {
         xmlSecOpenSSLError("EVP_PKEY_derive", NULL);
-        /* Clear partial secret data on error */
-        xmlSecBufferEmpty(secret);
+        goto done;
+    }
+
+    /* set the size again just in case */
+    ret = xmlSecBufferSetSize(secret, secretSize);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, secretSize);
         goto done;
     }
 
@@ -436,10 +444,6 @@ xmlSecOpenSSLKeyAgreementGenerateSecret(xmlSecOpenSSLKeyAgreementCtxPtr ctx, xml
 done:
     if(pKeyCtx != NULL) {
         EVP_PKEY_CTX_free(pKeyCtx);
-    }
-    /* Clear secret buffer on error path */
-    if((res != 0) && (secret != NULL)) {
-        xmlSecBufferEmpty(secret);
     }
     return(res);
 }
@@ -485,7 +489,7 @@ static xmlSecTransformKlass xmlSecOpenSSL ## name ## Klass = {                  
 
 /******************************************************************************
  *
- * Ecdh key derivation algorithm
+ * Ecdh key agreement algorithm
  *
   *****************************************************************************/
 XMLSEC_OPENSSL_KEY_AGREEMENT_KLASS(Ecdh)
@@ -514,7 +518,7 @@ xmlSecOpenSSLTransformEcdhGetKlass(void) {
 
 /******************************************************************************
  *
- * Dh key derivation algorithm
+ * Dh key agreement algorithm
  *
   *****************************************************************************/
 XMLSEC_OPENSSL_KEY_AGREEMENT_KLASS_EX(Dh, xmlSecNameDhEs, xmlSecHrefDhEs)
@@ -564,3 +568,10 @@ xmlSecOpenSSLTransformX448GetKlass(void) {
 }
 
 #endif /* XMLSEC_NO_XDH */
+
+#else /* !defined(XMLSEC_NO_EC) || !defined(XMLSEC_NO_DH) || !defined(XMLSEC_NO_XDH) */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
+
+#endif /* !defined(XMLSEC_NO_EC) || !defined(XMLSEC_NO_DH) || !defined(XMLSEC_NO_XDH) */

@@ -6,7 +6,7 @@
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * @brief The strings constants.
+ * @brief String constants.
  */
 #include "globals.h"
 
@@ -14,8 +14,8 @@
 
 #include <xmlsec/xmlsec.h>
 
-/** THIS IS FOR EXPERIEMENTAL FEATURES, DO NOT USE IN PRODUCTION */
-#define XMLSEC_ALKESEY_EXPERIMENTAL_2025_12   "http://www.aleksey.com/xmlsec/2025/12/xmldsig-more#"
+/** THIS IS FOR EXPERIMENTAL FEATURES, DO NOT USE IN PRODUCTION */
+#define XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12   "http://www.aleksey.com/xmlsec/2025/12/xmldsig-more#"
 
 /******************************************************************************
  *
@@ -30,7 +30,7 @@ const xmlChar xmlSecEnc11Ns[]                   = "http://www.w3.org/2009/xmlenc
 const xmlChar xmlSecXPathNs[]                   = "http://www.w3.org/TR/1999/REC-xpath-19991116";
 const xmlChar xmlSecXPath2Ns[]                  = "http://www.w3.org/2002/06/xmldsig-filter2";
 const xmlChar xmlSecXPointerNs[]                = "http://www.w3.org/2001/04/xmldsig-more/xptr";
-const xmlChar xmlSecXmldsig2021MoreNs[]         = "http://www.w3.org/2021/04/xmldsig-more#";
+const xmlChar xmlSecDSig2021MoreNs[]            = "http://www.w3.org/2021/04/xmldsig-more#";
 
 /******************************************************************************
  *
@@ -164,6 +164,7 @@ const xmlChar xmlSecHrefKWCamellia256[]         = "http://www.w3.org/2001/04/xml
  * ChaCha20 strings
  *
   *****************************************************************************/
+#ifndef XMLSEC_NO_CHACHA20
 const xmlChar xmlSecNameChaCha20[]              = "chacha20";
 const xmlChar xmlSecHrefChaCha20[]              = "http://www.w3.org/2021/04/xmldsig-more#chacha20";
 const xmlChar xmlSecNodeChaCha20Nonce[]         = "Nonce";
@@ -175,6 +176,7 @@ const xmlChar xmlSecHrefChaCha20KeyValue[]      = "http://www.aleksey.com/xmlsec
 const xmlChar xmlSecNameChaCha20Poly1305[]      = "chacha20-poly1305";
 const xmlChar xmlSecHrefChaCha20Poly1305[]      = "http://www.w3.org/2021/04/xmldsig-more#chacha20poly1305";
 const xmlChar xmlSecNodeChaCha20Poly1305AAD[]   = "AAD";
+#endif /* XMLSEC_NO_CHACHA20 */
 
 /******************************************************************************
  *
@@ -213,24 +215,22 @@ const xmlChar xmlSecNsExcC14NWithComments[]     = "http://www.w3.org/2001/10/xml
 const xmlChar xmlSecNodeInclusiveNamespaces[]   = "InclusiveNamespaces";
 const xmlChar xmlSecAttrPrefixList[]            = "PrefixList";
 
-
 /******************************************************************************
  *
  * ConcatKDF strings
  *
   *****************************************************************************/
 const xmlChar xmlSecNameConcatKdfKey[]          = "concatkdf";
-const xmlChar xmlSecNodeConcatKdfKeyValue[]     = "ConcatKDFKeyValue";
 
 const xmlChar xmlSecNameConcatKdf[]             = "concatkdf";
 const xmlChar xmlSecHrefConcatKdf[]             = "http://www.w3.org/2009/xmlenc11#ConcatKDF";
 
-const xmlChar xmlSecNodeConcatKDFParams[]           = "ConcatKDFParams";
-const xmlChar xmlSecNodeConcatKDFAttrAlgorithmID[]  = "AlgorithmID";
-const xmlChar xmlSecNodeConcatKDFAttrPartyUInfo[]   = "PartyUInfo";
-const xmlChar xmlSecNodeConcatKDFAttrPartyVInfo[]   = "PartyVInfo";
-const xmlChar xmlSecNodeConcatKDFAttrSuppPubInfo[]  = "SuppPubInfo";
-const xmlChar xmlSecNodeConcatKDFAttrSuppPrivInfo[] = "SuppPrivInfo";
+const xmlChar xmlSecNodeConcatKDFParams[]       = "ConcatKDFParams";
+const xmlChar xmlSecAttrConcatKDFAlgorithmID[]  = "AlgorithmID";
+const xmlChar xmlSecAttrConcatKDFPartyUInfo[]   = "PartyUInfo";
+const xmlChar xmlSecAttrConcatKDFPartyVInfo[]   = "PartyVInfo";
+const xmlChar xmlSecAttrConcatKDFSuppPubInfo[]  = "SuppPubInfo";
+const xmlChar xmlSecAttrConcatKDFSuppPrivInfo[] = "SuppPrivInfo";
 
 /******************************************************************************
  *
@@ -323,6 +323,8 @@ const xmlChar xmlSecNodeDSAP[]                  = "P";
 const xmlChar xmlSecNodeDSAQ[]                  = "Q";
 const xmlChar xmlSecNodeDSAG[]                  = "G";
 const xmlChar xmlSecNodeDSAJ[]                  = "J";
+/* DSA X node is proprietary extension by XMLSec library and uses xmlSecNs namespace.
+ * DEPRECATED and will be removed in the future. */
 const xmlChar xmlSecNodeDSAX[]                  = "X";
 const xmlChar xmlSecNodeDSAY[]                  = "Y";
 const xmlChar xmlSecNodeDSASeed[]               = "Seed";
@@ -333,7 +335,6 @@ const xmlChar xmlSecHrefDsaSha1[]               = "http://www.w3.org/2000/09/xml
 
 const xmlChar xmlSecNameDsaSha256[]             = "dsa-sha256";
 const xmlChar xmlSecHrefDsaSha256[]             = "http://www.w3.org/2009/xmldsig11#dsa-sha256";
-
 
 /******************************************************************************
  *
@@ -377,13 +378,11 @@ const xmlChar xmlSecHrefX448[]                  = "http://www.w3.org/2021/04/xml
  *
   *****************************************************************************/
 const xmlChar xmlSecNameXDHKeyValue[]           = "xdh";
-const xmlChar xmlSecHrefXDHKeyValue[]           = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "xdh";
+const xmlChar xmlSecHrefXDHKeyValue[]           = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "xdh";
 
 /******************************************************************************
  *
- * ECDSA sigantures strings
- *
- * https://www.ietf.org/rfc/rfc9231.html@p name-ecdsa-sha-ecdsa-ripemd160-e
+ * ECDSA signatures strings
  *
   *****************************************************************************/
 const xmlChar xmlSecNameEcdsaRipemd160[]        = "ecdsa-ripemd160";
@@ -422,25 +421,24 @@ const xmlChar xmlSecHrefEcdsaSha3_512[]         = "http://www.w3.org/2021/04/xml
  *
   *****************************************************************************/
 const xmlChar xmlSecNameMLDSAKeyValue[]       = "ml-dsa";
-const xmlChar xmlSecHrefMLDSAKeyValue[]       = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "ml-dsa";
+const xmlChar xmlSecHrefMLDSAKeyValue[]       = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "ml-dsa";
 
 /******************************************************************************
  *
- * ML-DSA signature trasnsform strings
+ * ML-DSA signature transform strings
  *
   *****************************************************************************/
-const xmlChar xmlSecMLDSANs[]                 = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12;
+const xmlChar xmlSecMLDSANs[]                 = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12;
 const xmlChar xmlSecNodeMLDSAContextString[]  = "MLDSAContextString";
 
 const xmlChar xmlSecNameMLDSA44[]             = "ml-dsa-44";
-const xmlChar xmlSecHrefMLDSA44[]             = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "ml-dsa-44";
+const xmlChar xmlSecHrefMLDSA44[]             = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "ml-dsa-44";
 
 const xmlChar xmlSecNameMLDSA65[]             = "ml-dsa-65";
-const xmlChar xmlSecHrefMLDSA65[]             = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "ml-dsa-65";
+const xmlChar xmlSecHrefMLDSA65[]             = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "ml-dsa-65";
 
 const xmlChar xmlSecNameMLDSA87[]             = "ml-dsa-87";
-const xmlChar xmlSecHrefMLDSA87[]             = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "ml-dsa-87";
-
+const xmlChar xmlSecHrefMLDSA87[]             = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "ml-dsa-87";
 
 /******************************************************************************
  *
@@ -448,7 +446,7 @@ const xmlChar xmlSecHrefMLDSA87[]             = XMLSEC_ALKESEY_EXPERIMENTAL_2025
  *
   *****************************************************************************/
 const xmlChar xmlSecNameMLKEMKeyValue[]       = "ml-kem";
-const xmlChar xmlSecHrefMLKEMKeyValue[]       = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "ml-kem";
+const xmlChar xmlSecHrefMLKEMKeyValue[]       = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "ml-kem";
 
 /******************************************************************************
  *
@@ -456,14 +454,13 @@ const xmlChar xmlSecHrefMLKEMKeyValue[]       = XMLSEC_ALKESEY_EXPERIMENTAL_2025
  *
   *****************************************************************************/
 const xmlChar xmlSecNameMLKEM512[]            = "ml-kem-512";
-const xmlChar xmlSecHrefMLKEM512[]            = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "ml-kem-512";
+const xmlChar xmlSecHrefMLKEM512[]            = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "ml-kem-512";
 
 const xmlChar xmlSecNameMLKEM768[]            = "ml-kem-768";
-const xmlChar xmlSecHrefMLKEM768[]            = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "ml-kem-768";
+const xmlChar xmlSecHrefMLKEM768[]            = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "ml-kem-768";
 
 const xmlChar xmlSecNameMLKEM1024[]           = "ml-kem-1024";
-const xmlChar xmlSecHrefMLKEM1024[]           = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "ml-kem-1024";
-
+const xmlChar xmlSecHrefMLKEM1024[]           = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "ml-kem-1024";
 
 /******************************************************************************
  *
@@ -471,34 +468,33 @@ const xmlChar xmlSecHrefMLKEM1024[]           = XMLSEC_ALKESEY_EXPERIMENTAL_2025
  *
   *****************************************************************************/
 const xmlChar xmlSecNameSLHDSAKeyValue[]      = "slh-dsa";
-const xmlChar xmlSecHrefSLHDSAKeyValue[]      = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "slh-dsa";
+const xmlChar xmlSecHrefSLHDSAKeyValue[]      = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "slh-dsa";
 
 /******************************************************************************
  *
- * SLH-DSA signature trasnsform strings
+ * SLH-DSA signature transform strings
  *
   *****************************************************************************/
-const xmlChar xmlSecSLHDSANs[]                = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12;
+const xmlChar xmlSecSLHDSANs[]                = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12;
 const xmlChar xmlSecNodeSLHDSAContextString[] = "SLHDSAContextString";
 
 const xmlChar xmlSecNameSLHDSA_SHA2_128f[]    = "slh-dsa-sha2-128f";
-const xmlChar xmlSecHrefSLHDSA_SHA2_128f[]    = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-128f";
+const xmlChar xmlSecHrefSLHDSA_SHA2_128f[]    = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-128f";
 
 const xmlChar xmlSecNameSLHDSA_SHA2_128s[]    = "slh-dsa-sha2-128s";
-const xmlChar xmlSecHrefSLHDSA_SHA2_128s[]    = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-128s";
+const xmlChar xmlSecHrefSLHDSA_SHA2_128s[]    = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-128s";
 
 const xmlChar xmlSecNameSLHDSA_SHA2_192f[]    = "slh-dsa-sha2-192f";
-const xmlChar xmlSecHrefSLHDSA_SHA2_192f[]    = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-192f";
+const xmlChar xmlSecHrefSLHDSA_SHA2_192f[]    = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-192f";
 
 const xmlChar xmlSecNameSLHDSA_SHA2_192s[]    = "slh-dsa-sha2-192s";
-const xmlChar xmlSecHrefSLHDSA_SHA2_192s[]    = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-192s";
+const xmlChar xmlSecHrefSLHDSA_SHA2_192s[]    = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-192s";
 
 const xmlChar xmlSecNameSLHDSA_SHA2_256f[]    = "slh-dsa-sha2-256f";
-const xmlChar xmlSecHrefSLHDSA_SHA2_256f[]    = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-256f";
+const xmlChar xmlSecHrefSLHDSA_SHA2_256f[]    = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-256f";
 
 const xmlChar xmlSecNameSLHDSA_SHA2_256s[]    = "slh-dsa-sha2-256s";
-const xmlChar xmlSecHrefSLHDSA_SHA2_256s[]    = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-256s";
-
+const xmlChar xmlSecHrefSLHDSA_SHA2_256s[]    = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "slh-dsa-sha2-256s";
 
 /******************************************************************************
  *
@@ -506,14 +502,14 @@ const xmlChar xmlSecHrefSLHDSA_SHA2_256s[]    = XMLSEC_ALKESEY_EXPERIMENTAL_2025
  *
   *****************************************************************************/
 const xmlChar xmlSecNameEdDSAKeyValue[]       = "eddsa";
-const xmlChar xmlSecHrefEdDSAKeyValue[]       = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "eddsa";
+const xmlChar xmlSecHrefEdDSAKeyValue[]       = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "eddsa";
 
 /******************************************************************************
  *
  * EdDSA signature transform strings
  *
   *****************************************************************************/
-const xmlChar xmlSecEdDSANs[]                 = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12;
+const xmlChar xmlSecEdDSANs[]                 = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12;
 const xmlChar xmlSecNodeEdDSAContextString[]  = "EdDSAContextString";
 
 const xmlChar xmlSecNameEdDSAEd25519[]        = "eddsa-ed25519";
@@ -530,7 +526,6 @@ const xmlChar xmlSecHrefEdDSAEd448[]          = "http://www.w3.org/2021/04/xmlds
 
 const xmlChar xmlSecNameEdDSAEd448ph[]        = "eddsa-ed448ph";
 const xmlChar xmlSecHrefEdDSAEd448ph[]        = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed448ph";
-
 
 /******************************************************************************
  *
@@ -566,16 +561,17 @@ const xmlChar xmlSecHrefAgreementMethod[]       = "http://www.w3.org/2000/09/xml
 const xmlChar xmlSecNodeOriginatorKeyInfo[]     = "OriginatorKeyInfo";
 const xmlChar xmlSecNodeRecipientKeyInfo[]      = "RecipientKeyInfo";
 
+const xmlChar xmlSecNodeKANonce[]               = "KA-Nonce";
+
 /******************************************************************************
  *
  * EncapsulationMechanism
  *
   *****************************************************************************/
-const xmlChar xmlSecExperimental202512Ns[]          = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "";
+const xmlChar xmlSecExperimental202512Ns[]          = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12;
 const xmlChar xmlSecNameEncapsulationMechanism[]    = "encapsulation-mechanism";
 const xmlChar xmlSecNodeEncapsulationMechanism[]    = "EncapsulationMechanism";
-const xmlChar xmlSecHrefEncapsulationMechanism[]    = XMLSEC_ALKESEY_EXPERIMENTAL_2025_12 "EncapsulationMechanism";
-
+const xmlChar xmlSecHrefEncapsulationMechanism[]    = XMLSEC_ALEKSEY_EXPERIMENTAL_2025_12 "EncapsulationMechanism";
 
 /******************************************************************************
  *
@@ -617,7 +613,6 @@ const xmlChar xmlSecHrefHmacSha384[]            = "http://www.w3.org/2001/04/xml
 const xmlChar xmlSecNameHmacSha512[]            = "hmac-sha512";
 const xmlChar xmlSecHrefHmacSha512[]            = "http://www.w3.org/2001/04/xmldsig-more#hmac-sha512";
 
-
 /******************************************************************************
  *
  * KeyInfoReference
@@ -625,7 +620,6 @@ const xmlChar xmlSecHrefHmacSha512[]            = "http://www.w3.org/2001/04/xml
   *****************************************************************************/
 const xmlChar xmlSecNameKeyInfoReference[]      = "key-info-reference";
 const xmlChar xmlSecNodeKeyInfoReference[]      = "KeyInfoReference";
-
 
 /******************************************************************************
  *
@@ -664,7 +658,6 @@ const xmlChar xmlSecHrefMd5[]                   = "http://www.w3.org/2001/04/xml
  *
   *****************************************************************************/
 const xmlChar xmlSecNamePbkdf2Key[]             = "pbkdf2";
-const xmlChar xmlSecNodePbkdf2KeyValue[]        = "PBKDF2KeyValue";
 
 const xmlChar xmlSecNamePbkdf2[]                = "pbkdf2";
 const xmlChar xmlSecHrefPbkdf2[]                = "http://www.w3.org/2009/xmlenc11#pbkdf2";
@@ -682,7 +675,6 @@ const xmlChar xmlSecNodePbkdf2PRF[]             = "PRF";
  *
   *****************************************************************************/
 const xmlChar xmlSecNameHkdfKey[]               = "hkdf";
-const xmlChar xmlSecNodeHkdfKeyValue[]          = "HKDFKeyValue";
 
 const xmlChar xmlSecNameHkdf[]                  = "hkdf";
 const xmlChar xmlSecHrefHkdf[]                  = "http://www.w3.org/2021/04/xmldsig-more#hkdf";
@@ -719,6 +711,8 @@ const xmlChar xmlSecNodeRSAKeyValue[]           = "RSAKeyValue";
 const xmlChar xmlSecHrefRSAKeyValue[]           = "http://www.w3.org/2000/09/xmldsig#RSAKeyValue";
 const xmlChar xmlSecNodeRSAModulus[]            = "Modulus";
 const xmlChar xmlSecNodeRSAExponent[]           = "Exponent";
+/* PrivateExponent node is proprietary extension by XMLSec library and uses xmlSecNs namespace.
+ * DEPRECATED and will be removed in the future. */
 const xmlChar xmlSecNodeRSAPrivateExponent[]    = "PrivateExponent";
 
 const xmlChar xmlSecNameRsaMd5[]                = "rsa-md5";
@@ -761,7 +755,7 @@ const xmlChar xmlSecHrefMgf1Sha256[]            = "http://www.w3.org/2009/xmlenc
 const xmlChar xmlSecHrefMgf1Sha384[]            = "http://www.w3.org/2009/xmlenc11#mgf1sha384";
 const xmlChar xmlSecHrefMgf1Sha512[]            = "http://www.w3.org/2009/xmlenc11#mgf1sha512";
 
-/* RSS PSS https://www.rfc-editor.org/rfc/rfc9231.txt */
+/* RSA PSS https://www.rfc-editor.org/rfc/rfc9231.txt */
 const xmlChar xmlSecNameRsaPssSha1[]            = "rsa-pss-sha1";
 const xmlChar xmlSecHrefRsaPssSha1[]            = "http://www.w3.org/2007/05/xmldsig-more#sha1-rsa-MGF1";
 
@@ -809,7 +803,6 @@ const xmlChar xmlSecHrefGostR3411_2012_256[]                  = "urn:ietf:params
 
 const xmlChar xmlSecNameGostR3411_2012_512[]                  = "gostr34112012-512";
 const xmlChar xmlSecHrefGostR3411_2012_512[]                  = "urn:ietf:params:xml:ns:cpxmlsec:algorithms:gostr34112012-512";
-
 
 /******************************************************************************
  *
@@ -940,4 +933,5 @@ const xmlChar xmlSecHrefXslt[]                  = "http://www.w3.org/TR/1999/REC
  *
   *****************************************************************************/
 const xmlChar xmlSecStringEmpty[]               = "";
-const xmlChar xmlSecStringCR[]                  = "\n";
+const xmlChar xmlSecStringCR[]                  = "\n"; /* this is backward compatible with previous definition */
+const xmlChar xmlSecStringLF[]                  = "\n";

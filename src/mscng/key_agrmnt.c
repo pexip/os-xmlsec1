@@ -12,12 +12,9 @@
 #include "globals.h"
 
 #include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/base64.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/membuf.h>
@@ -37,7 +34,7 @@
 
 /******************************************************************************
  *
- * ECDH KeyAgreement context.
+ * KeyAgreement context.
  * - XMLEnc spec: https://www.w3.org/TR/xmlenc-core1/#sec-ECDH-ES
  *
   *****************************************************************************/
@@ -45,12 +42,12 @@
 typedef struct _xmlSecMSCngKeyAgreementCtx    xmlSecMSCngKeyAgreementCtx, *xmlSecMSCngKeyAgreementCtxPtr;
 struct _xmlSecMSCngKeyAgreementCtx {
     xmlSecTransformKAM params;
-    xmlSecKeyDataId keyDataId;          /* Key data type (EC or DH) */
+    xmlSecKeyDataId keyDataId;          /* Key data type (EC, DH, or XDH) */
 };
 
 /******************************************************************************
  *
- * ECDH KeyAgreement transforms
+ * KeyAgreement transforms
  *
   *****************************************************************************/
 XMLSEC_TRANSFORM_DECLARE(MSCngKeyAgreement, xmlSecMSCngKeyAgreementCtx)
@@ -90,7 +87,7 @@ static xmlSecTransformKlass xmlSecMSCng ## name ## Klass = {                    
     xmlSecMSCngKeyAgreementNodeWrite,           /* xmlSecTransformNodeWriteMethod writeNode; */                \
     xmlSecMSCngKeyAgreementSetKeyReq,           /* xmlSecTransformSetKeyReqMethod setKeyReq; */                \
     xmlSecMSCngKeyAgreementSetKey,              /* xmlSecTransformSetKeyMethod setKey; */                      \
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */                  \
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */                      \
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */            \
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */                    \
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */                      \
@@ -141,7 +138,7 @@ xmlSecMSCngKeyAgreementInitialize(xmlSecTransformPtr transform) {
 
     ret = xmlSecTransformKAMInitialize(&(ctx->params));
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformKAMInitialize", NULL);
+        xmlSecInternalError("xmlSecTransformKAMInitialize", xmlSecTransformGetName(transform));
         xmlSecMSCngKeyAgreementFinalize(transform);
         return(-1);
     }
@@ -188,7 +185,7 @@ xmlSecMSCngKeyAgreementSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngKeyAgreementSize), -1);
     xmlSecAssert2(key != NULL, -1);
 
-    /* key agreement uses two keys from ctxTransform->extraKeyData (KAM key data) */
+    /* key agreement uses two keys from transformCtx->extraKeyData (KAM key data) */
     return(0);
 }
 
@@ -199,7 +196,7 @@ xmlSecMSCngKeyAgreementNodeRead(xmlSecTransformPtr transform, xmlNodePtr node, x
 
     xmlSecAssert2(xmlSecTransformIsValid(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngKeyAgreementSize), -1);
-    xmlSecAssert2(node!= NULL, -1);
+    xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
 
     ctx = xmlSecMSCngKeyAgreementGetCtx(transform);
@@ -207,7 +204,7 @@ xmlSecMSCngKeyAgreementNodeRead(xmlSecTransformPtr transform, xmlNodePtr node, x
 
     ret = xmlSecTransformKAMRead(&(ctx->params), node, transform, transformCtx);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformKAMRead", NULL);
+        xmlSecInternalError("xmlSecTransformKAMRead", xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -222,7 +219,7 @@ xmlSecMSCngKeyAgreementNodeWrite(xmlSecTransformPtr transform, xmlNodePtr node, 
 
     xmlSecAssert2(xmlSecTransformIsValid(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngKeyAgreementSize), -1);
-    xmlSecAssert2(node!= NULL, -1);
+    xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
 
     ctx = xmlSecMSCngKeyAgreementGetCtx(transform);
@@ -230,7 +227,7 @@ xmlSecMSCngKeyAgreementNodeWrite(xmlSecTransformPtr transform, xmlNodePtr node, 
 
     ret = xmlSecTransformKAMWrite(&(ctx->params), node, transform, transformCtx);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformKAMWrite", NULL);
+        xmlSecInternalError("xmlSecTransformKAMWrite", xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -238,7 +235,7 @@ xmlSecMSCngKeyAgreementNodeWrite(xmlSecTransformPtr transform, xmlNodePtr node, 
 }
 
 static NCRYPT_KEY_HANDLE
-xmlSecMSCngKeyAgreementGetPublicKey(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecKeyDataPtr keyValue, NCRYPT_KEY_HANDLE hPrivKey) {
+xmlSecMSCngKeyAgreementGetPublicKey(xmlSecKeyDataPtr keyValue, NCRYPT_KEY_HANDLE hPrivKey) {
     BCRYPT_KEY_HANDLE hBCryptKey = 0;
     NCRYPT_PROV_HANDLE hProvider = 0;
     NCRYPT_KEY_HANDLE hNCryptKey = 0;
@@ -249,14 +246,13 @@ xmlSecMSCngKeyAgreementGetPublicKey(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecKey
     DWORD size = 0;
     NTSTATUS status;
 
-    xmlSecAssert2(ctx != NULL, 0);
     xmlSecAssert2(keyValue != NULL, 0);
     xmlSecAssert2(hPrivKey != 0, 0);
 
     /* export bcrypt key */
-    hBCryptKey = xmlSecMSCngKeyDataGetPubKey(keyValue);
+    hBCryptKey = xmlSecMSCngKeyDataGetPubkey(keyValue);
     if (hBCryptKey == 0) {
-        xmlSecInternalError("keyValue", NULL);
+        xmlSecInternalError("xmlSecMSCngKeyDataGetPubkey", NULL);
         goto done;
     }
     status = BCryptExportKey(hBCryptKey,
@@ -287,7 +283,21 @@ xmlSecMSCngKeyAgreementGetPublicKey(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecKey
         goto done;
     }
 
-    /* support EC and DH keys */
+    /* support EC, XDH and DH keys.
+     *
+     * The exported public-key blob may carry an ECDSA magic
+     * (BCRYPT_ECDSA_PUBLIC_*_MAGIC) even though it is used for ECDH key
+     * agreement. NCryptImportKey() with BCRYPT_ECCPUBLIC_BLOB requires an
+     * ECDH magic, so each ECDSA case re-tags the blob to the corresponding
+     * ECDH magic. The ECDSA and ECDH magics are distinct values (e.g. P256:
+     * 0x31534345 'ECS1' vs 0x314B4345 'ECK1'), so this is a required
+     * conversion, not a no-op. */
+    /* the blob must hold at least the key-blob header before Magic is read */
+    if (cbBlob < sizeof(BCRYPT_KEY_BLOB)) {
+        xmlSecInvalidSizeLessThanError("BCryptExportKey blob size",
+            (xmlSecSize)cbBlob, (xmlSecSize)sizeof(BCRYPT_KEY_BLOB), NULL);
+        goto done;
+    }
     pKeyBlob = (BCRYPT_KEY_BLOB*)pbBlob;
     switch (pKeyBlob->Magic) {
 #ifndef XMLSEC_NO_EC
@@ -314,7 +324,6 @@ xmlSecMSCngKeyAgreementGetPublicKey(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecKey
 #if !defined(XMLSEC_NO_EC) || !defined(XMLSEC_NO_XDH)
     case BCRYPT_ECDH_PUBLIC_GENERIC_MAGIC:
         pszBlobId = BCRYPT_ECCPUBLIC_BLOB;
-        ((BCRYPT_KEY_BLOB*)pbBlob)->Magic = BCRYPT_ECDH_PUBLIC_GENERIC_MAGIC;
         break;
 #endif /* !defined(XMLSEC_NO_EC) || !defined(XMLSEC_NO_XDH) */
 #ifndef XMLSEC_NO_DH
@@ -377,7 +386,6 @@ xmlSecMSCngKeyAgreementGenerateSecret(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecT
     DWORD dwSecretLen = 0;
     xmlSecByte * secretData;
     xmlSecSize secretSize;
-    xmlSecByte* start, * end;
     NTSTATUS status;
     int ret;
     int res = -1;
@@ -439,9 +447,9 @@ xmlSecMSCngKeyAgreementGenerateSecret(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecT
             BCRYPT_SECRET_HANDLE hBCryptSecret = NULL;
             DWORD dwBCryptSecretLen = 0;
 
-            hOtherBCryptPubKey = xmlSecMSCngKeyDataGetPubKey(otherKeyValue);
+            hOtherBCryptPubKey = xmlSecMSCngKeyDataGetPubkey(otherKeyValue);
             if(hOtherBCryptPubKey == 0) {
-                xmlSecInternalError("xmlSecMSCngKeyDataGetPubKey(BCrypt DH)", NULL);
+                xmlSecInternalError("xmlSecMSCngKeyDataGetPubkey(BCrypt)", NULL);
                 goto done;
             }
 
@@ -462,13 +470,17 @@ xmlSecMSCngKeyAgreementGenerateSecret(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecT
             XMLSEC_SAFE_CAST_UINT_TO_SIZE(dwBCryptSecretLen, secretSize, { BCryptDestroySecret(hBCryptSecret); goto done; }, NULL);
             ret = xmlSecBufferSetSize(secret, secretSize);
             if(ret < 0) {
-                xmlSecInternalError2("xmlSecBufferSetSize(BCrypt DH)", NULL,
+                xmlSecInternalError2("xmlSecBufferSetSize(BCrypt)", NULL,
                     "size=" XMLSEC_SIZE_FMT, secretSize);
                 BCryptDestroySecret(hBCryptSecret);
                 goto done;
             }
             secretData = xmlSecBufferGetData(secret);
-            xmlSecAssert2(secretData != NULL, -1);
+            if(secretData == NULL) {
+                xmlSecInternalError("xmlSecBufferGetData", NULL);
+                BCryptDestroySecret(hBCryptSecret);
+                goto done;
+            }
 
             /* get key agreement secret */
             status = BCryptDeriveKey(hBCryptSecret, BCRYPT_KDF_RAW_SECRET, NULL,
@@ -483,24 +495,27 @@ xmlSecMSCngKeyAgreementGenerateSecret(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecT
             XMLSEC_SAFE_CAST_UINT_TO_SIZE(dwBCryptSecretLen, secretSize, goto done, NULL);
             ret = xmlSecBufferSetSize(secret, secretSize);
             if(ret < 0) {
-                xmlSecInternalError2("xmlSecBufferSetSize2(BCrypt DH)", NULL,
+                xmlSecInternalError2("xmlSecBufferSetSize(BCrypt)", NULL,
                     "size=" XMLSEC_SIZE_FMT, secretSize);
                 goto done;
             }
-
-            /* BCrypt BCRYPT_KDF_RAW_SECRET returns the DH shared secret in little-endian
-             * (host) byte order. Reverse to get big-endian Z for ConcatKDF. */
-            {
-                xmlSecByte* pStart = secretData;
-                xmlSecByte* pEnd = secretData + secretSize - 1;
-                while(pStart < pEnd) {
-                    xmlSecByte tmp = *pStart;
-                    *pStart = *pEnd;
-                    *pEnd = tmp;
-                    pStart++;
-                    pEnd--;
-                }
+            /* re-fetch: xmlSecBufferSetSize above may have reallocated the buffer,
+             * so the old secretData pointer would be dangling (use-after-free) */
+            secretData = xmlSecBufferGetData(secret);
+            if(secretData == NULL) {
+                xmlSecInternalError("xmlSecBufferGetData", NULL);
+                goto done;
             }
+
+            /* CNG returns the raw shared secret as the byte reversal of the standard
+             * wire format, so reverse it to produce Z in the standard representation
+             * that ConcatKDF / other backends expect. This applies to all key-agreement
+             * types (DH/ECDH/X25519): the X25519 wire format per RFC 7748/8410 is
+             * little-endian, so CNG returns it big-endian (byte-reversed) and we reverse
+             * it to the standard little-endian wire format; for DH it returns
+             * little-endian (the byte reversal of the big-endian wire format). Verified
+             * with known-answer tests against the Python cryptography library. */
+            xmlSecMSCngReverseBytes(secretData, dwBCryptSecretLen);
 
             res = 0;
             goto done;
@@ -508,16 +523,16 @@ xmlSecMSCngKeyAgreementGenerateSecret(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecT
     }
 #endif /* !defined(XMLSEC_NO_DH) || !defined(XMLSEC_NO_XDH) */
 
-    hMyPrivKey = xmlSecMSCngKeyDataGetPrivKey(myKeyValue);
+    hMyPrivKey = xmlSecMSCngKeyDataGetPrivkey(myKeyValue);
     if (hMyPrivKey == 0) {
-        xmlSecInternalError("xmlSecMSCngKeyDataGetPrivKey", NULL);
-        return(-1);
+        xmlSecInternalError("xmlSecMSCngKeyDataGetPrivkey", NULL);
+        goto done;
     }
     /* pubkey is BCRYPT handle, we need to convert it to NCRYPT handle */
-    hOtherPubKey = xmlSecMSCngKeyAgreementGetPublicKey(ctx, otherKeyValue, hMyPrivKey);
+    hOtherPubKey = xmlSecMSCngKeyAgreementGetPublicKey(otherKeyValue, hMyPrivKey);
     if (hOtherPubKey == 0) {
         xmlSecInternalError("xmlSecMSCngKeyAgreementGetPublicKey", NULL);
-        return(-1);
+        goto done;
     }
 
     status = NCryptSecretAgreement(hMyPrivKey, hOtherPubKey, &hSecret, NCRYPT_SILENT_FLAG);
@@ -526,7 +541,7 @@ xmlSecMSCngKeyAgreementGenerateSecret(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecT
         goto done;
     }
 
-     /* get size and allocte buffer */
+    /* get size and allocate buffer */
     status = NCryptDeriveKey(
         hSecret,
         BCRYPT_KDF_RAW_SECRET,
@@ -547,7 +562,10 @@ xmlSecMSCngKeyAgreementGenerateSecret(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecT
         goto done;
     }
     secretData = xmlSecBufferGetData(secret);
-    xmlSecAssert2(secretData != NULL, -1);
+    if (secretData == NULL) {
+        xmlSecInternalError("xmlSecBufferGetData", NULL);
+        goto done;
+    }
 
     /* get key */
     status = NCryptDeriveKey(
@@ -571,18 +589,23 @@ xmlSecMSCngKeyAgreementGenerateSecret(xmlSecMSCngKeyAgreementCtxPtr ctx, xmlSecT
             "size=" XMLSEC_SIZE_FMT, secretSize);
         goto done;
     }
-
-    /* the raw secret is returned to us in host byte order, so we need to swap it to big
-     * endian order. */
-    start = secretData;
-    end = secretData + dwSecretLen - 1;
-    while (start < end) {
-        xmlSecByte tmp = *end;
-        *end = *start;
-        *start = tmp;
-        start++;
-        end--;
+    /* re-fetch: xmlSecBufferSetSize above may have reallocated the buffer,
+     * so the old secretData pointer would be dangling (use-after-free) */
+    secretData = xmlSecBufferGetData(secret);
+    if (secretData == NULL) {
+        xmlSecInternalError("xmlSecBufferGetData", NULL);
+        goto done;
     }
+
+    /* the raw secret comes back as the byte reversal of the standard wire format
+     * (CNG's native byte order); swap it to the standard representation ConcatKDF /
+     * other backends expect. This is required for all key types: the X25519 wire
+     * format per RFC 7748/8410 is little-endian, so CNG returns it big-endian
+     * (byte-reversed) and we reverse it to the standard little-endian wire format,
+     * and for DH it returns little-endian (the byte reversal of the big-endian wire
+     * format). Verified with known-answer tests against the Python cryptography
+     * library. */
+    xmlSecMSCngReverseBytes(secretData, dwSecretLen);
 
     /* success */
     res = 0;
@@ -630,8 +653,9 @@ xmlSecMSCngKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTra
             xmlSecInternalError("xmlSecBufferInitialize", xmlSecTransformGetName(transform));
             return(-1);
         }
+        xmlSecBufferMakeSecure(&secret);
 
-        /* step 1: generate secret with ecdh */
+        /* step 1: generate secret with key agreement */
         kamKeyData = xmlSecTransformCtxExtraKeyDataGet(transformCtx, xmlSecKeyDataKAMId);
         if(kamKeyData == NULL) {
             xmlSecInternalError("xmlSecTransformCtxExtraKeyDataGet", xmlSecTransformGetName(transform));
@@ -663,7 +687,7 @@ xmlSecMSCngKeyAgreementExecute(xmlSecTransformPtr transform, int last, xmlSecTra
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -723,5 +747,10 @@ xmlSecMSCngTransformX25519GetKlass(void) {
     return(&xmlSecMSCngX25519Klass);
 }
 #endif /* XMLSEC_NO_XDH */
+
+#else /* !defined(XMLSEC_NO_EC) || !defined(XMLSEC_NO_DH) || !defined(XMLSEC_NO_XDH) */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* !defined(XMLSEC_NO_EC) || !defined(XMLSEC_NO_DH) || !defined(XMLSEC_NO_XDH) */

@@ -86,11 +86,11 @@ xmlSecNssKeyTransportCheckId(xmlSecTransformPtr transform) {
 
 #ifndef XMLSEC_NO_RSA_OAEP
     if(xmlSecTransformCheckId(transform, xmlSecNssTransformRsaOaepId)) {
-        return (1);
+        return(1);
     }
 
     if(xmlSecTransformCheckId(transform, xmlSecNssTransformRsaOaepEnc11Id)) {
-        return (1);
+        return(1);
     }
 #endif /* XMLSEC_NO_RSA_OAEP */
 #endif /* XMLSEC_NO_RSA */
@@ -125,12 +125,28 @@ xmlSecNssKeyTransportInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_RSA_PKCS15 */
 
 #ifndef XMLSEC_NO_RSA_OAEP
+    /* The RSA-OAEP transforms default to the SHA-1 digest and MGF1
+     * prescribed by the XML Encryption spec; xmlSecNssRsaOaepNodeRead
+     * overrides these when an explicit digest is provided. With
+     * XMLSEC_NO_SHA1 the defaults are left at 0 and the klass remains
+     * registered as available; the failure is then reported at runtime by
+     * xmlSecNssKeyTransportSetOaepParams as a DISABLED error (un-registering
+     * the klass in such a build would require reworking the availability
+     * reporting) */
     if(transform->id == xmlSecNssTransformRsaOaepId) {
         context->cipher = CKM_RSA_PKCS_OAEP;
         context->keyId = xmlSecNssKeyDataRsaId;
+#ifndef XMLSEC_NO_SHA1
+        context->oaepHashAlg = CKM_SHA_1;
+        context->oaepMgf = CKG_MGF1_SHA1;
+#endif /* XMLSEC_NO_SHA1 */
     } else if(transform->id == xmlSecNssTransformRsaOaepEnc11Id) {
         context->cipher = CKM_RSA_PKCS_OAEP;
         context->keyId = xmlSecNssKeyDataRsaId;
+#ifndef XMLSEC_NO_SHA1
+        context->oaepHashAlg = CKM_SHA_1;
+        context->oaepMgf = CKG_MGF1_SHA1;
+#endif /* XMLSEC_NO_SHA1 */
     } else
 #endif /* XMLSEC_NO_RSA_OAEP */
 
@@ -138,7 +154,7 @@ xmlSecNssKeyTransportInitialize(xmlSecTransformPtr transform) {
 
     /* not found */
     {
-        xmlSecInvalidTransfromError(transform);
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -175,6 +191,7 @@ xmlSecNssKeyTransportFinalize(xmlSecTransformPtr transform) {
     }
 
     if(context->material != NULL) {
+        /* automaticaly cleansed by xmlSecBufferDestroy */
         xmlSecBufferDestroy(context->material);
         context->material = NULL;
     }
@@ -221,8 +238,8 @@ xmlSecNssKeyTransportSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     xmlSecAssert2(key != NULL, -1);
 
     context = xmlSecNssKeyTransportGetCtx(transform);
-    if((context == NULL) || (context->keyId == NULL) || (context->pubkey != NULL)) {
-        xmlSecInternalError("xmlSecNssKeyTransportGetCtx", xmlSecTransformGetName(transform));
+    if((context == NULL) || (context->keyId == NULL) || ((context->pubkey != NULL) || (context->prikey != NULL))) {
+        xmlSecInternalError("xmlSecNssKeyTransportSetKey", xmlSecTransformGetName(transform));
         return(-1);
     }
     xmlSecAssert2(xmlSecKeyCheckId(key, context->keyId), -1);
@@ -253,27 +270,17 @@ xmlSecNssKeyTransportSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     return(0);
 }
 
+/* Computes the size of the encoded key blob (the RSA modulus size in bytes)
+ * for the key held by @p ctx. Returns 0 on success or a negative value on
+ * error; on success @p blockSize is set. */
 static int
-xmlSecNssKeyTransportCtxInit(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out,
-                             int encrypt, xmlSecTransformCtxPtr transformCtx) {
-    xmlSecSize blockSize;
-
+xmlSecNssKeyTransportGetBlockSize(xmlSecNssKeyTransportCtxPtr ctx, xmlSecSize* blockSize) {
     xmlSecAssert2(ctx != NULL, -1);
-    xmlSecAssert2(ctx->cipher != CKM_INVALID_MECHANISM, -1);
-    xmlSecAssert2((ctx->pubkey != NULL && encrypt) || (ctx->prikey != NULL && !encrypt), -1);
-    xmlSecAssert2(ctx->keyId != NULL, -1);
-    xmlSecAssert2(in != NULL, -1);
-    xmlSecAssert2(out != NULL, -1);
-    xmlSecAssert2(transformCtx != NULL, -1);
-
-    if(ctx->material != NULL) {
-        xmlSecBufferDestroy(ctx->material);
-        ctx->material = NULL;
-    }
+    xmlSecAssert2(blockSize != NULL, -1);
 
     if(ctx->pubkey != NULL) {
-        blockSize = SECKEY_PublicKeyStrength(ctx->pubkey);
-        if(blockSize <= 0) {
+        (*blockSize) = SECKEY_PublicKeyStrength(ctx->pubkey);
+        if((*blockSize) == 0) {
             xmlSecNssError("SECKEY_PublicKeyStrength", NULL);
             return(-1);
         }
@@ -285,19 +292,166 @@ xmlSecNssKeyTransportCtxInit(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr in
             xmlSecNssError("PK11_SignatureLen", NULL);
             return(-1);
         }
-        XMLSEC_SAFE_CAST_INT_TO_SIZE(blockLen, blockSize, return(-1), NULL);
+        XMLSEC_SAFE_CAST_INT_TO_SIZE(blockLen, (*blockSize), return(-1), NULL);
     } else {
         xmlSecOtherError(XMLSEC_ERRORS_R_KEY_NOT_FOUND, NULL,
-            "neither public or private keys are set");
+            "neither public nor private keys are set");
+        return(-1);
+    }
+
+    /* done */
+    return(0);
+}
+
+/* Returns the digest length in bytes for the given PKCS#11 digest
+ * mechanism used as the RSA-OAEP hash algorithm and 0 if the mechanism
+ * is not supported. NSS does not provide a public API to convert a
+ * mechanism to the digest length it produces. */
+#ifndef XMLSEC_NO_RSA_OAEP
+static xmlSecSize
+xmlSecNssKeyTransportOaepHashLen(CK_MECHANISM_TYPE hashAlg) {
+    switch(hashAlg) {
+#ifndef XMLSEC_NO_SHA1
+        case CKM_SHA_1:
+            return(SHA1_LENGTH);
+#endif /* XMLSEC_NO_SHA1 */
+#ifndef XMLSEC_NO_SHA224
+        case CKM_SHA224:
+            return(SHA224_LENGTH);
+#endif /* XMLSEC_NO_SHA224 */
+#ifndef XMLSEC_NO_SHA256
+        case CKM_SHA256:
+            return(SHA256_LENGTH);
+#endif /* XMLSEC_NO_SHA256 */
+#ifndef XMLSEC_NO_SHA384
+        case CKM_SHA384:
+            return(SHA384_LENGTH);
+#endif /* XMLSEC_NO_SHA384 */
+#ifndef XMLSEC_NO_SHA512
+        case CKM_SHA512:
+            return(SHA512_LENGTH);
+#endif /* XMLSEC_NO_SHA512 */
+#ifndef XMLSEC_NO_SHA3
+        case CKM_SHA3_224:
+            return(SHA3_224_LENGTH);
+        case CKM_SHA3_256:
+            return(SHA3_256_LENGTH);
+        case CKM_SHA3_384:
+            return(SHA3_384_LENGTH);
+        case CKM_SHA3_512:
+            return(SHA3_512_LENGTH);
+#endif /* XMLSEC_NO_SHA3 */
+        default:
+            /* unsupported mechanism */
+            return(0);
+    }
+}
+#endif /* XMLSEC_NO_RSA_OAEP */
+
+/* Returns the maximum size of the raw key material that can be wrapped
+ * with the cipher configured in @p ctx (PKCS#1 v1.5: blockSize - 11,
+ * RSA-OAEP: blockSize - 2 - 2*hashLen, where hashLen is the length of the
+ * OAEP digest) and stores it in @p maxMaterialSize. Returns 0 on success
+ * or a negative value on error. If the RSA-OAEP digest algorithm has not
+ * been set yet (for example when the SHA-1 digest is disabled and no
+ * explicit digest was specified), the limit is set to the modulus size,
+ * which the caller already enforces, so that the specific error is
+ * reported by xmlSecNssKeyTransportSetOaepParams. */
+static int
+xmlSecNssKeyTransportGetMaxMaterialSize(xmlSecNssKeyTransportCtxPtr ctx, xmlSecSize* maxMaterialSize) {
+    xmlSecSize blockSize;
+    xmlSecSize overhead;
+    int ret;
+
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(maxMaterialSize != NULL, -1);
+
+    ret = xmlSecNssKeyTransportGetBlockSize(ctx, &blockSize);
+    if(ret < 0) {
+        return(ret);
+    }
+
+    if(ctx->cipher == CKM_RSA_PKCS) {
+        /* PKCS#1 v1.5 (EMSA-PKCS1-v1_5): 0x00 || 0x02 || PS (>= 8 bytes) || 0x00 */
+        overhead = 11;
+    } else
+#ifndef XMLSEC_NO_RSA_OAEP
+    if(ctx->cipher == CKM_RSA_PKCS_OAEP) {
+        xmlSecSize hashLen;
+
+        if(ctx->oaepHashAlg == 0) {
+            /* the digest algorithm has not been set; fall back to the
+             * modulus size so that xmlSecNssKeyTransportSetOaepParams
+             * reports the specific error */
+            (*maxMaterialSize) = blockSize;
+            return(0);
+        }
+
+        hashLen = xmlSecNssKeyTransportOaepHashLen(ctx->oaepHashAlg);
+        if(hashLen == 0) {
+            xmlSecInternalError2("xmlSecNssKeyTransportOaepHashLen", NULL,
+                "hashAlg=0x%08x", (unsigned int)ctx->oaepHashAlg);
+            return(-1);
+        }
+        /* EME-OAEP: 0x00 || lHash (hashLen) || seed (hashLen) || ... || 0x01 */
+        overhead = 2 + 2*hashLen;
+    } else
+#endif /* XMLSEC_NO_RSA_OAEP */
+    {
+        xmlSecInternalError2("unsupported keywrap cipher", NULL,
+            "cipher=0x%08x", (unsigned int)ctx->cipher);
+        return(-1);
+    }
+
+    if(blockSize <= overhead) {
+        xmlSecInternalError3("key too small for the keywrap cipher", NULL,
+            "blockSize=" XMLSEC_SIZE_FMT ", overhead=" XMLSEC_SIZE_FMT,
+            blockSize, overhead);
+        return(-1);
+    }
+
+    (*maxMaterialSize) = blockSize - overhead;
+
+    /* done */
+    return(0);
+}
+
+static int
+xmlSecNssKeyTransportCtxInit(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out,
+                             int encrypt, xmlSecTransformCtxPtr transformCtx) {
+    xmlSecSize blockSize;
+    int ret;
+
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->cipher != CKM_INVALID_MECHANISM, -1);
+    xmlSecAssert2((ctx->pubkey != NULL && encrypt) || (ctx->prikey != NULL && !encrypt), -1);
+    xmlSecAssert2(ctx->keyId != NULL, -1);
+    xmlSecAssert2(ctx->material == NULL, -1);
+    xmlSecAssert2(in != NULL, -1);
+    xmlSecAssert2(out != NULL, -1);
+    xmlSecAssert2(transformCtx != NULL, -1);
+
+    ret = xmlSecNssKeyTransportGetBlockSize(ctx, &blockSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssKeyTransportGetBlockSize", NULL);
+        return(-1);
+    }
+
+    /* the encoded key blob is exactly the modulus size: reject the input
+     * that cannot possibly fit before buffering it (matches the OpenSSL
+     * backend behavior, see src/openssl/kt_rsa.c) */
+    if(xmlSecBufferGetSize(in) > blockSize) {
+        xmlSecInvalidSizeMoreThanError("Input data", xmlSecBufferGetSize(in), blockSize, NULL);
         return(-1);
     }
 
     ctx->material = xmlSecBufferCreate(blockSize);
     if(ctx->material == NULL) {
-        xmlSecInternalError2("xmlSecBufferSetData", NULL,
+        xmlSecInternalError2("xmlSecBufferCreate", NULL,
             "size=" XMLSEC_SIZE_FMT, blockSize);
         return(-1);
     }
+    xmlSecBufferMakeSecure(ctx->material);
 
     /* read raw key material into context */
     if(xmlSecBufferSetData(ctx->material, xmlSecBufferGetData(in), xmlSecBufferGetSize(in)) < 0) {
@@ -318,6 +472,9 @@ xmlSecNssKeyTransportCtxInit(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr in
 static int
 xmlSecNssKeyTransportCtxUpdate(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr  in, xmlSecBufferPtr out,
                                int encrypt, xmlSecTransformCtxPtr transformCtx) {
+    xmlSecSize blockSize;
+    int ret;
+
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->cipher != CKM_INVALID_MECHANISM, -1);
     xmlSecAssert2((ctx->pubkey != NULL && encrypt) || (ctx->prikey != NULL && !encrypt), -1);
@@ -326,6 +483,19 @@ xmlSecNssKeyTransportCtxUpdate(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr 
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
+
+    /* the encoded key blob is exactly the modulus size: never let the
+     * accumulated material grow past it (see xmlSecNssKeyTransportCtxInit) */
+    ret = xmlSecNssKeyTransportGetBlockSize(ctx, &blockSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssKeyTransportGetBlockSize", NULL);
+        return(-1);
+    }
+    if((xmlSecBufferGetSize(ctx->material) + xmlSecBufferGetSize(in)) > blockSize) {
+        xmlSecInvalidSizeMoreThanError("Input data",
+            (xmlSecBufferGetSize(ctx->material) + xmlSecBufferGetSize(in)), blockSize, NULL);
+        return(-1);
+    }
 
     /* read raw key material and append into context */
     if(xmlSecBufferAppend(ctx->material, xmlSecBufferGetData(in), xmlSecBufferGetSize(in)) < 0) {
@@ -350,23 +520,47 @@ xmlSecNssKeyTransportSetOaepParams(xmlSecNssKeyTransportCtxPtr ctx, CK_RSA_PKCS_
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(oaepParams != NULL, -1);
 
+    /* the digest algorithm must have been set either by
+     * xmlSecNssRsaOaepNodeRead or by the defaults in
+     * xmlSecNssKeyTransportInitialize; a zero value means the default SHA-1
+     * digest is disabled and no explicit digest was specified */
+    if(ctx->oaepHashAlg == 0) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL,
+            "OAEP digest algorithm is not set and the default SHA1 digest is disabled");
+        return(-1);
+    }
+
+    /* the same applies to the MGF1 digest algorithm; the two fields are set
+     * together today, but a zeroed MGF must not be passed to NSS */
+    if(ctx->oaepMgf == 0) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_DISABLED, NULL,
+            "OAEP mgf1 digest algorithm is not set and the default SHA1 digest is disabled");
+        return(-1);
+    }
+
     oaepParams->hashAlg = ctx->oaepHashAlg;
     oaepParams->mgf     = ctx->oaepMgf ;
     oaepParams->source  = CKZ_DATA_SPECIFIED;
-    oaepParams->pSourceData      = xmlSecBufferGetData(&(ctx->oaepParams));
 
+    /* NSS (softoken) rejects a zero-length label passed with a non-NULL
+     * pSourceData, and xmlSecBufferGetData() returns the allocated
+     * pointer of a buffer that was ever grown, so normalize the empty
+     * label to pSourceData == NULL */
     size = xmlSecBufferGetSize(&(ctx->oaepParams));
+    oaepParams->pSourceData = (size > 0 )? xmlSecBufferGetData(&(ctx->oaepParams)) : NULL;
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(size, oaepParams->ulSourceDataLen, return(-1), NULL);
-
     return(0);
 }
 #endif /* XMLSEC_NO_RSA_OAEP */
 
 static PK11SymKey*
-xmlSecNssKeyTransportLoadSymKeyUsingPublicKeySlot(xmlSecNssKeyTransportCtxPtr ctx, SECItem* oriskv) {
+xmlSecNssKeyTransportLoadSymKeyUsingPublicKeySlot(
+    xmlSecNssKeyTransportCtxPtr ctx,
+    SECItem* oriskv,
+    PK11SlotInfo** outSlot
+) {
     PK11SlotInfo* slot = NULL;
     PK11SymKey* symKey = NULL;
-    CK_OBJECT_HANDLE id;
 
     xmlSecAssert2(ctx != NULL, NULL);
     xmlSecAssert2(ctx->pubkey != NULL, NULL);
@@ -376,13 +570,6 @@ xmlSecNssKeyTransportLoadSymKeyUsingPublicKeySlot(xmlSecNssKeyTransportCtxPtr ct
         slot = PK11_GetBestSlot(ctx->cipher, NULL);
         if(slot == NULL) {
             xmlSecNssError("PK11_GetBestSlot", NULL);
-            return(NULL);
-        }
-
-        id = PK11_ImportPublicKey(slot, ctx->pubkey, PR_FALSE);
-        if(id == CK_INVALID_HANDLE) {
-            xmlSecNssError("PK11_ImportPublicKey", NULL);
-            PK11_FreeSlot(slot);
             return(NULL);
         }
     }
@@ -397,11 +584,17 @@ xmlSecNssKeyTransportLoadSymKeyUsingPublicKeySlot(xmlSecNssKeyTransportCtxPtr ct
         NULL);
     if(symKey == NULL) {
         xmlSecNssError("PK11_ImportSymKey", NULL);
-        PK11_FreeSlot(slot);
+        if(slot != NULL) {
+            PK11_FreeSlot(slot);
+        }
         return(NULL);
     }
 
-    PK11_FreeSlot(slot);
+    /* success: the caller takes ownership of the slot the symmetric key was
+     * created in. There is no need to import the public key into this slot:
+     * PK11_PubWrapSymKey/PK11_PubWrapSymKeyWithMechanism take the public key
+     * directly and re-import it into the wrap slot internally. */
+    (*outSlot) = slot;
     return(symKey);
 }
 
@@ -409,11 +602,13 @@ static int
 xmlSecNssKeyTransportCtxFinal(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out,
                               int encrypt, xmlSecTransformCtxPtr transformCtx) {
     PK11SymKey* symKey = NULL;
+    PK11SlotInfo* slot = NULL;
     SECItem oriskv = { siBuffer, NULL, 0 };
     xmlSecSize blockSize, materialSize, resultSize;
     unsigned int resultLen;
-    xmlSecBufferPtr result;
+    xmlSecBufferPtr result = NULL;
     SECStatus rv;
+    int ret;
     int res = -1;
 
     xmlSecAssert2(ctx != NULL, -1);
@@ -424,6 +619,19 @@ xmlSecNssKeyTransportCtxFinal(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr i
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
+
+    /* the encoded key blob is exactly the modulus size: never let the
+     * accumulated material grow past it (see xmlSecNssKeyTransportCtxInit) */
+    ret = xmlSecNssKeyTransportGetBlockSize(ctx, &blockSize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssKeyTransportGetBlockSize", NULL);
+        return(-1);
+    }
+    if((xmlSecBufferGetSize(ctx->material) + xmlSecBufferGetSize(in)) > blockSize) {
+        xmlSecInvalidSizeMoreThanError("Input data",
+            (xmlSecBufferGetSize(ctx->material) + xmlSecBufferGetSize(in)), blockSize, NULL);
+        return(-1);
+    }
 
     /* read raw key material and append into context */
     if(xmlSecBufferAppend(ctx->material, xmlSecBufferGetData(in), xmlSecBufferGetSize(in)) < 0) {
@@ -441,32 +649,44 @@ xmlSecNssKeyTransportCtxFinal(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr i
 
     /* Now we get all of the key material */
     /* from now on we will wrap or unwrap the key */
-    if(ctx->pubkey != NULL) {
-        blockSize = SECKEY_PublicKeyStrength(ctx->pubkey);
-        if(blockSize <= 0) {
-            xmlSecNssError("SECKEY_PublicKeyStrength", NULL);
+    if(encrypt == 0) {
+        /* a valid ciphertext is exactly the modulus size; empty and short
+         * encodings are rejected through the unified decrypt error channel
+         * (NSS would zero-pad short inputs and unwrap them as the same RSA
+         * integer, making the ciphertext malleable; the OpenSSL backend
+         * enforces the exact size too, see src/openssl/kt_rsa.c) */
+        if(materialSize != blockSize) {
+            xmlSecInvalidSizeError("Encrypted input data", materialSize, blockSize, NULL);
             return(-1);
         }
-    } else if(ctx->prikey != NULL) {
-        int blockLen;
-
-        blockLen = PK11_SignatureLen(ctx->prikey);
-        if(blockLen <= 0) {
-            xmlSecNssError("PK11_SignatureLen", NULL);
-            return(-1);
-        }
-        XMLSEC_SAFE_CAST_INT_TO_SIZE(blockLen, blockSize, return(-1), NULL);
-    } else {
-        xmlSecOtherError(XMLSEC_ERRORS_R_KEY_NOT_FOUND, NULL,
-                         "neither public or private keys are set");
+    } else if(materialSize == 0) {
+        /* an empty key material is never a valid key to wrap */
+        xmlSecInvalidZeroKeyDataSizeError(NULL);
         return(-1);
+    } else {
+        /* the encoded key blob is at most the modulus size minus the cipher
+         * padding overhead, so reject the material that cannot possibly fit
+         * before the wrap is attempted (matches the OpenSSL backend
+         * behavior, see src/openssl/kt_rsa.c) */
+        xmlSecSize maxMaterialSize;
+
+        ret = xmlSecNssKeyTransportGetMaxMaterialSize(ctx, &maxMaterialSize);
+        if(ret < 0) {
+            return(-1);
+        }
+        if(materialSize > maxMaterialSize) {
+            xmlSecInvalidSizeMoreThanError("Input data", materialSize, maxMaterialSize, NULL);
+            return(-1);
+        }
     }
 
-    result = xmlSecBufferCreate(blockSize * 2);
+    result = xmlSecBufferCreate(blockSize);
     if(result == NULL) {
         xmlSecInternalError("xmlSecBufferCreate", NULL);
         return(-1);
     }
+    xmlSecBufferMakeSecure(result);
+
     resultSize = xmlSecBufferGetMaxSize(result);
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(resultSize, resultLen, goto done, NULL);
 
@@ -478,9 +698,9 @@ xmlSecNssKeyTransportCtxFinal(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr i
         SECItem wrpskv = { siBuffer, NULL, 0 };
 
         /* Create template symmetric key from material if needed */
-        symKey = xmlSecNssKeyTransportLoadSymKeyUsingPublicKeySlot(ctx, &oriskv);
+        symKey = xmlSecNssKeyTransportLoadSymKeyUsingPublicKeySlot(ctx, &oriskv, &slot);
         if (symKey == NULL) {
-            xmlSecInternalError("xmlSecNssKeyTransportLoadSymKeyFromPublicKey", NULL);
+            xmlSecInternalError("xmlSecNssKeyTransportLoadSymKeyUsingPublicKeySlot", NULL);
             goto done;
         }
 
@@ -500,7 +720,6 @@ xmlSecNssKeyTransportCtxFinal(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr i
         if(ctx->cipher == CKM_RSA_PKCS_OAEP) {
             CK_RSA_PKCS_OAEP_PARAMS oaep_params;
             SECItem param = {siBuffer, (unsigned char*)&oaep_params, sizeof(oaep_params)};
-            int ret;
 
             ret = xmlSecNssKeyTransportSetOaepParams(ctx, &oaep_params);
             if (ret < 0) {
@@ -529,7 +748,9 @@ xmlSecNssKeyTransportCtxFinal(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr i
 
         /* pay attention to mechanism */
         if(ctx->cipher == CKM_RSA_PKCS) {
-            symKey = PK11_PubUnwrapSymKey(ctx->prikey, &oriskv, CKM_RSA_PKCS, CKA_UNWRAP, 0);
+            /* target is the mechanism of the unwrapped symmetric key, which is
+             * unknown here, so pass CKM_GENERIC_SECRET_KEY_GEN */
+            symKey = PK11_PubUnwrapSymKey(ctx->prikey, &oriskv, CKM_GENERIC_SECRET_KEY_GEN, CKA_UNWRAP, 0);
             if(symKey == NULL) {
                 xmlSecNssError("PK11_PubUnwrapSymKey", NULL);
                 goto done;
@@ -540,7 +761,6 @@ xmlSecNssKeyTransportCtxFinal(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr i
         if(ctx->cipher == CKM_RSA_PKCS_OAEP) {
             CK_RSA_PKCS_OAEP_PARAMS oaep_params;
             SECItem param = {siBuffer, (unsigned char*)&oaep_params, sizeof(oaep_params)};
-            int ret;
 
             ret = xmlSecNssKeyTransportSetOaepParams(ctx, &oaep_params);
             if (ret < 0) {
@@ -548,7 +768,9 @@ xmlSecNssKeyTransportCtxFinal(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr i
                 goto done;
             }
 
-            symKey = PK11_PubUnwrapSymKeyWithMechanism(ctx->prikey, CKM_RSA_PKCS_OAEP, &param, &oriskv, 0, CKA_UNWRAP, 0);
+            /* target is the mechanism of the unwrapped symmetric key, which is
+             * unknown here, so pass CKM_GENERIC_SECRET_KEY_GEN */
+            symKey = PK11_PubUnwrapSymKeyWithMechanism(ctx->prikey, CKM_RSA_PKCS_OAEP, &param, &oriskv, CKM_GENERIC_SECRET_KEY_GEN, CKA_UNWRAP, 0);
             if(symKey == NULL) {
                 xmlSecNssError("PK11_PubUnwrapSymKeyWithMechanism", NULL);
                 goto done;
@@ -590,8 +812,13 @@ xmlSecNssKeyTransportCtxFinal(xmlSecNssKeyTransportCtxPtr ctx, xmlSecBufferPtr i
     res = 0;
 
 done:
-    /* cleanup*/
-    xmlSecBufferDestroy(result);
+    /* cleanup */
+    if(slot != NULL) {
+        PK11_FreeSlot(slot);
+    }
+    if(result != NULL) {
+        xmlSecBufferDestroy(result);
+    }
     if(symKey != NULL) {
         PK11_FreeSymKey(symKey);
     }
@@ -634,20 +861,13 @@ xmlSecNssKeyTransportExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
                 return(-1);
             }
         }
+        xmlSecAssert2(context->material != NULL, -1);
 
-        if((context->material == NULL) && (last != 0)) {
-            xmlSecInvalidTransfromStatusError2(transform,
-                    "No enough data to initialize transform");
+        rtv = xmlSecNssKeyTransportCtxUpdate(context, inBuf, outBuf, operation, transformCtx);
+        if(rtv < 0) {
+            xmlSecInternalError("xmlSecNssKeyTransportCtxUpdate",
+                    xmlSecTransformGetName(transform));
             return(-1);
-        }
-
-        if(context->material != NULL) {
-            rtv = xmlSecNssKeyTransportCtxUpdate(context, inBuf, outBuf, operation, transformCtx);
-            if(rtv < 0) {
-                xmlSecInternalError("xmlSecNssKeyTransportCtxUpdate",
-                        xmlSecTransformGetName(transform));
-                return(-1);
-            }
         }
 
         if(last) {
@@ -661,12 +881,12 @@ xmlSecNssKeyTransportExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
         }
     } else if(transform->status == xmlSecTransformStatusFinished) {
         if(xmlSecBufferGetSize(inBuf) != 0) {
-            xmlSecInvalidTransfromStatusError2(transform,
+            xmlSecInvalidTransformStatusError2(transform,
                     "More data available in the input buffer");
             return(-1);
         }
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -731,7 +951,7 @@ static xmlSecTransformKlass xmlSecNssRsaOaepKlass = {
 
     xmlSecNssKeyTransportInitialize,            /* xmlSecTransformInitializeMethod initialize; */
     xmlSecNssKeyTransportFinalize,              /* xmlSecTransformFinalizeMethod finalize; */
-    xmlSecNssRsaOaepNodeRead,                 /* xmlSecTransformNodeReadMethod readNode; */
+    xmlSecNssRsaOaepNodeRead,                   /* xmlSecTransformNodeReadMethod readNode; */
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecNssKeyTransportSetKeyReq,             /* xmlSecTransformSetKeyMethod setKeyReq; */
     xmlSecNssKeyTransportSetKey,                /* xmlSecTransformSetKeyMethod setKey; */
@@ -748,9 +968,9 @@ static xmlSecTransformKlass xmlSecNssRsaOaepKlass = {
 };
 
 /**
- * @brief RSA-PKCS1 key transport klass for XMLEnc 1.0.
- * @details The RSA-PKCS1 key transport transform klass (XMLEnc 1.0).
- * @return RSA-PKCS1 key transport transform klass.
+ * @brief RSA-OAEP key transport klass for XMLEnc 1.0.
+ * @details The RSA-OAEP key transport transform klass (XMLEnc 1.0).
+ * @return RSA-OAEP key transport transform klass.
  */
 xmlSecTransformId
 xmlSecNssTransformRsaOaepGetKlass(void) {
@@ -785,9 +1005,9 @@ static xmlSecTransformKlass xmlSecNssRsaOaepEnc11Klass = {
 };
 
 /**
- * @brief RSA-PKCS1 key transport klass for XMLEnc 1.1.
- * @details The RSA-PKCS1 key transport transform klass (XMLEnc 1.1).
- * @return RSA-PKCS1 key transport transform klass.
+ * @brief RSA-OAEP key transport klass for XMLEnc 1.1.
+ * @details The RSA-OAEP key transport transform klass (XMLEnc 1.1).
+ * @return RSA-OAEP key transport transform klass.
  */
 xmlSecTransformId
 xmlSecNssTransformRsaOaepEnc11GetKlass(void) {
@@ -804,7 +1024,7 @@ xmlSecNssRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecNssKeyTransportCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssKeyTransportSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecNssKeyTransportGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -824,7 +1044,10 @@ xmlSecNssRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
         return(-1);
     }
 
-    /* digest algorithm */
+    /* digest algorithm. Note: xmlenc#sha128 (MD5) and xmlenc#sha160
+     * (RIPEMD160) are intentionally not mapped: the NSS softoken only
+     * accepts the SHA-1/224/256/384/512 digests for OAEP, so any other
+     * mapping would be rejected at runtime anyway */
     if (oaepParams.digestAlgorithm == NULL) {
 #ifndef XMLSEC_NO_SHA1
         ctx->oaepHashAlg = CKM_SHA_1;
@@ -845,7 +1068,7 @@ xmlSecNssRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     if (xmlStrcmp(oaepParams.digestAlgorithm, xmlSecHrefSha224) == 0) {
         ctx->oaepHashAlg = CKM_SHA224;
     } else
-#endif /* XMLSEC_NO_SHA256 */
+#endif /* XMLSEC_NO_SHA224 */
 
 #ifndef XMLSEC_NO_SHA256
     if (xmlStrcmp(oaepParams.digestAlgorithm, xmlSecHrefSha256) == 0) {
@@ -880,7 +1103,7 @@ xmlSecNssRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #endif /* XMLSEC_NO_SHA3 */
     {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.digestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);
@@ -907,7 +1130,7 @@ xmlSecNssRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     if (xmlStrcmp(oaepParams.mgf1DigestAlgorithm, xmlSecHrefMgf1Sha224) == 0) {
         ctx->oaepMgf = CKG_MGF1_SHA224;
     } else
-#endif /* XMLSEC_NO_SHA256 */
+#endif /* XMLSEC_NO_SHA224 */
 
 #ifndef XMLSEC_NO_SHA256
     if (xmlStrcmp(oaepParams.mgf1DigestAlgorithm, xmlSecHrefMgf1Sha256) == 0) {
@@ -927,7 +1150,7 @@ xmlSecNssRsaOaepNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     } else
 #endif /* XMLSEC_NO_SHA512 */
     {
-        xmlSecInvalidTransfromError2(transform,
+        xmlSecInvalidTransformError2(transform,
             "mgf1 digest algorithm=\"%s\" is not supported for rsa/oaep",
             xmlSecErrorsSafeString(oaepParams.mgf1DigestAlgorithm));
         xmlSecTransformRsaOaepParamsFinalize(&oaepParams);

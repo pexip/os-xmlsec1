@@ -11,7 +11,7 @@
  * an X509 certificate. The signature has one reference using the "ID" attribute
  * of the node to be signed. The key certificate is written in the <dsig:X509Data/> node.
  *
- * This example was developed and tested with OpenSSL crypto library. The
+ * This example was developed and tested with the OpenSSL crypto library. The
  * certificates management policies for another crypto library may break it.
  *
  * Usage:
@@ -26,10 +26,10 @@
  *      ./sign4 sign4-doc.xml "data" rsakey.pem rsacert.pem > sign4-res.xml
  * \endcode
  *
- * The resulting signature can be validated using the verify3 example:
+ * The resulting signature can be validated using the verify4 example:
  *
  * \code{.sh}
- *      ./verify3 sign4-res.xml ca2cert.pem cacert.pem
+ *      ./verify4 sign4-res.xml "data" ca2cert.pem cacert.pem
  * \endcode
  */
 #include <stdlib.h>
@@ -50,14 +50,17 @@
 #include <xmlsec/xmldsig.h>
 #include <xmlsec/templates.h>
 #include <xmlsec/crypto.h>
+#include <xmlsec/dl.h>
 
 int sign_file(const char* xml_file, const char* id_attr, const char* key_file, const char* cert_file);
 
 int
 main(int argc, char **argv) {
+    int xmlsec_initialized = 0;
 #ifndef XMLSEC_NO_XSLT
     xsltSecurityPrefsPtr xsltSecPrefs = NULL;
 #endif /* XMLSEC_NO_XSLT */
+    int res = -1;
 
     assert(argv);
 
@@ -75,6 +78,10 @@ main(int argc, char **argv) {
 #ifndef XMLSEC_NO_XSLT
     /* disable all XSLT file and network access */
     xsltSecPrefs = xsltNewSecurityPrefs();
+    if(xsltSecPrefs == NULL) {
+        fprintf(stderr, "Error: failed to create the xslt security prefs\n");
+        goto done;
+    }
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_CREATE_DIRECTORY, xsltSecurityForbid);
@@ -86,13 +93,13 @@ main(int argc, char **argv) {
     /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Check loaded library version */
     if(xmlSecCheckVersion() != 1) {
         fprintf(stderr, "Error: loaded xmlsec library version is not compatible.\n");
-        return(-1);
+        goto done;
     }
 
     /* Load default crypto engine if we are supporting dynamic
@@ -105,49 +112,53 @@ main(int argc, char **argv) {
         fprintf(stderr, "Error: unable to load default xmlsec-crypto library. Make sure\n"
                         "that you have it installed and check shared libraries path\n"
                         "(LD_LIBRARY_PATH and/or LTDL_LIBRARY_PATH) environment variables.\n");
-        return(-1);
+        goto done;
     }
 #endif /* XMLSEC_CRYPTO_DYNAMIC_LOADING */
 
     /* Init crypto library */
     if(xmlSecCryptoAppInit(NULL) < 0) {
         fprintf(stderr, "Error: crypto initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Init xmlsec-crypto library */
     if(xmlSecCryptoInit() < 0) {
         fprintf(stderr, "Error: xmlsec-crypto initialization failed.\n");
-        return(-1);
+        goto done;
     }
+    xmlsec_initialized = 1;
 
+    /* sign file */
     if(sign_file(argv[1], argv[2], argv[3], argv[4]) < 0) {
-        return(-1);
+        goto done;
     }
 
-    /* Shutdown xmlsec-crypto library */
-    xmlSecCryptoShutdown();
+    /* success! */
+    res = 0;
 
-    /* Shutdown crypto library */
-    xmlSecCryptoAppShutdown();
+done:
+    /* shutdown xmlsec-crypto library and xmlsec itself */
+    if (xmlsec_initialized != 0) {
+        xmlSecCryptoShutdown();
+        xmlSecCryptoAppShutdown();
+        xmlSecShutdown();
+    }
 
-    /* Shutdown XMLSec */
-    xmlSecShutdown();
-
-    /* Shutdown LibXSLT / LibXML2*/
+    /* shutdown LibXSLT / LibXML2 */
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
 #endif /* XMLSEC_NO_XSLT */
     xmlCleanupParser();
 
-    return(0);
+    return(res);
 }
 
 /**
  * @brief Signs an XML file using a private key, X.509 certificate, and ID-based reference.
  * @details Signs #xml_file using the private key from #key_file and a
- * dynamically created enveloped signature template. The certificate from #cert_file
+ * dynamically created signature template. The certificate from #cert_file
  * is placed in the <dsig:X509Data/> node.
  * @param xml_file the XML file name.
  * @param id_attr the ID attribute of the node to sign.
@@ -173,8 +184,12 @@ sign_file(const char* xml_file, const char* id_attr, const char* key_file, const
     assert(cert_file);
 
     /* load doc file */
+#if LIBXML_VERSION >= 21300
+    doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT | XML_PARSE_NO_XXE);
+#else /* LIBXML_VERSION >= 21300 */
     doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
-    if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
+#endif /* LIBXML_VERSION >= 21300 */
+    if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)) {
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", xml_file);
         goto done;
     }
@@ -187,7 +202,11 @@ sign_file(const char* xml_file, const char* id_attr, const char* key_file, const
     }
 
     /* add <dsig:Signature/> node to the doc */
-    xmlAddChild(xmlDocGetRootElement(doc), signNode);
+    if(xmlAddChild(xmlDocGetRootElement(doc), signNode) == NULL) {
+        fprintf(stderr, "Error: failed to add signature node to the document\n");
+        xmlFreeNode(signNode);
+        goto done;
+    }
 
     /* add reference */
     if (strlen(id_attr) + 2 > sizeof(uri)) {
@@ -267,7 +286,10 @@ sign_file(const char* xml_file, const char* id_attr, const char* key_file, const
     }
 
     /* print signed document to stdout */
-    xmlDocDump(stdout, doc);
+    if(xmlDocDump(stdout, doc) < 0) {
+        fprintf(stderr, "Error: failed to write the signed document to stdout\n");
+        goto done;
+    }
 
     /* success */
     res = 0;

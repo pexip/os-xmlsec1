@@ -25,16 +25,16 @@
 #include "../cast_helpers.h"
 #include "private.h"
 
- /******************************************************************************
-  *
-  * DSA EVP
-  *
-  * https://www.w3.org/TR/xmldsig-core1/#sec-DSA
-  * The output of the DSA algorithm consists of a pair of integers usually referred by the pair (r, s).
-  * DSA-SHA1: Integer to octet-stream conversion must be done according to the I2OSP operation defined
-  *           in the RFC 3447 [PKCS1] specification with a l parameter equal to 20
-  * DSA-SHA256: The pairs (2048, 256) and (3072, 256) correspond to the algorithm DSAwithSHA256
-   *****************************************************************************/
+/******************************************************************************
+ *
+ * DSA
+ *
+ * https://www.w3.org/TR/xmldsig-core1/#sec-DSA
+ * The output of the DSA algorithm consists of a pair of integers usually referred to as the pair (r, s).
+ * DSA-SHA1: Integer to octet-stream conversion must be done according to the I2OSP operation defined
+ *           in the RFC 3447 [PKCS1] specification with a l parameter equal to 20
+ * DSA-SHA256: The pairs (2048, 256) and (3072, 256) correspond to the algorithm DSAwithSHA256
+  *****************************************************************************/
 #define XMLSEC_MSCNG_SIGNATURE_DSA_SHA1_HALF_LEN              20
 #define XMLSEC_MSCNG_SIGNATURE_DSA_SHA256_HALF_LEN            (256 / 8)
 
@@ -426,7 +426,7 @@ static int xmlSecMSCngSignatureInitialize(xmlSecTransformPtr transform) {
 
     /* not found */
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -435,6 +435,7 @@ static int xmlSecMSCngSignatureInitialize(xmlSecTransformPtr transform) {
 
 static void xmlSecMSCngSignatureFinalize(xmlSecTransformPtr transform) {
     xmlSecMSCngSignatureCtxPtr ctx;
+    NTSTATUS status;
 
     xmlSecAssert(xmlSecMSCngSignatureCheckId(transform));
     xmlSecAssert(xmlSecTransformCheckSize(transform, xmlSecMSCngSignatureSize));
@@ -442,24 +443,23 @@ static void xmlSecMSCngSignatureFinalize(xmlSecTransformPtr transform) {
     ctx = xmlSecMSCngSignatureGetCtx(transform);
     xmlSecAssert(ctx != NULL);
 
-    if(ctx->data != NULL)  {
+    if(ctx->data != NULL) {
         xmlSecKeyDataDestroy(ctx->data);
     }
 
-    // MSDN documents at
-    // https://msdn.microsoft.com/en-us/library/windows/desktop/aa376217(v=vs.85).aspx
-    // that the order of cleanup should be:
-    // - algo handle
-    // - hash handle
-    // - hash object pointer
-    // - hash pointer
-
-    if(ctx->hHashAlg != 0) {
-        BCryptCloseAlgorithmProvider(ctx->hHashAlg, 0);
+    /* Destroy the hash, close the algorithm provider, then free the hash object and buffer. */
+    if(ctx->hHash != 0) {
+        status = BCryptDestroyHash(ctx->hHash);
+        if(status != STATUS_SUCCESS) {
+            xmlSecMSCngNtError("BCryptDestroyHash", NULL, status);
+        }
     }
 
-    if(ctx->hHash != 0) {
-        BCryptDestroyHash(ctx->hHash);
+    if(ctx->hHashAlg != 0) {
+        status = BCryptCloseAlgorithmProvider(ctx->hHashAlg, 0);
+        if(status != STATUS_SUCCESS) {
+            xmlSecMSCngNtError("BCryptCloseAlgorithmProvider", NULL, status);
+        }
     }
 
     if(ctx->pbHashObject != NULL) {
@@ -491,10 +491,15 @@ static int xmlSecMSCngSignatureSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr
     value = xmlSecKeyGetValue(key);
     xmlSecAssert2(value != NULL, -1);
 
+    /* free previous value (if any) */
+    if(ctx->data != NULL) {
+        xmlSecKeyDataDestroy(ctx->data);
+        ctx->data = NULL;
+    }
+
     ctx->data = xmlSecKeyDataDuplicate(value);
     if(ctx->data == NULL) {
-        xmlSecInternalError("xmlSecKeyDataDuplicate",
-                            xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecKeyDataDuplicate", xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -525,16 +530,16 @@ static int xmlSecMSCngSignatureSetKeyReq(xmlSecTransformPtr transform,  xmlSecKe
 }
 
 /*
-* https://www.w3.org/TR/xmldsig-core1/#sec-ECDSA
-*
-* The output of the ECDSA algorithm consists of a pair of integers usually
-* referred by the pair(r, s).The signature value consists of the base64
-* encoding of the concatenation of two octet - streams that respectively result
-* from the octet - encoding of the values r and s in that order.Integer to
-* octet - stream conversion must be done according to the I2OSP operation defined
-* in the RFC 3447[PKCS1] specification with the l parameter equal to the size of
-* the base point order of the curve in bytes(e.g. 32 for the P - 256 curve and 66
-* for the P - 521 curve).
+ * https://www.w3.org/TR/xmldsig-core1/#sec-ECDSA
+ *
+ * The output of the ECDSA algorithm consists of a pair of integers usually
+ * referred to as the pair (r, s). The signature value consists of the base64
+ * encoding of the concatenation of two octet-streams that respectively result
+ * from the octet-encoding of the values r and s in that order. Integer to
+ * octet-stream conversion must be done according to the I2OSP operation defined
+ * in the RFC 3447 [PKCS1] specification with the l parameter equal to the size of
+ * the base point order of the curve in bytes (e.g. 32 for the P-256 curve and 66
+ * for the P-521 curve).
 */
 static int
 xmlSecMSCngSignatureFixBrokenJava(xmlSecMSCngSignatureCtxPtr ctx,
@@ -555,12 +560,12 @@ xmlSecMSCngSignatureFixBrokenJava(xmlSecMSCngSignatureCtxPtr ctx,
     if (ctx->keyId == xmlSecMSCngKeyDataDsaId) {
         halfSize = ctx->signatureHalfSize;
     } else if (ctx->keyId == xmlSecMSCngKeyDataEcId) {
-        keySize = xmlSecMSCngCertKeyDataGetSize(ctx->data);
+        keySize = xmlSecMSCngCertKeyDataGetSizeInBits(ctx->data);
         if (keySize <= 0) {
-            xmlSecInternalError("xmlSecMSCngCertKeyDataGetSize", NULL);
+            xmlSecInternalError("xmlSecMSCngCertKeyDataGetSizeInBits", NULL);
             return(-1);
         }
-        halfSize = (keySize + 7) / 8;
+        halfSize = XMLSEC_BITS_TO_BYTES(keySize);
     } else {
         /* nothing to do: this only applies to DSA and ECDSA signatures */
         return(0);
@@ -584,7 +589,7 @@ xmlSecMSCngSignatureFixBrokenJava(xmlSecMSCngSignatureCtxPtr ctx,
         }
         memset(res, 0, 2 * halfSize);
 
-        /* add zeros at the beggining of both r and s */
+        /* add zeros at the beginning of both r and s */
         offset = (2 * halfSize - dataSize) / 2;
         memcpy(res + offset, data, dataSize / 2);
         memcpy(res + halfSize + offset, data + dataSize / 2, dataSize / 2);
@@ -604,7 +609,7 @@ xmlSecMSCngSignatureFixBrokenJava(xmlSecMSCngSignatureCtxPtr ctx,
         }
         memset(res, 0, 2 * halfSize);
 
-        /* remove zeros at the beggining of both r and s (note: we don't check if those
+        /* remove zeros at the beginning of both r and s (note: we don't check if those
          * are actually zeros, just hope for the best) */
         offset = (dataSize - 2 * halfSize) / 2;
         memcpy(res, data + offset, halfSize);
@@ -623,25 +628,6 @@ xmlSecMSCngSignatureFixBrokenJava(xmlSecMSCngSignatureCtxPtr ctx,
     return(0);
 }
 
-static void
-ConvertEndianInPlace(xmlSecByte* buf, xmlSecSize size) {
-    xmlSecByte* start;
-    xmlSecByte* end;
-
-    xmlSecAssert(buf != NULL);
-    xmlSecAssert(size > 0);
-
-    start = buf;
-    end = buf + size - 1;
-    while (start < end) {
-        xmlSecByte tmp = *end;
-        *end = *start;
-        *start = tmp;
-        start++;
-        end--;
-    }
-}
-
 static int
 xmlSecMSCngSignatureFixBrokenASN1(xmlSecMSCngSignatureCtxPtr ctx,
     const xmlSecByte* data, xmlSecSize dataSize,
@@ -649,8 +635,10 @@ xmlSecMSCngSignatureFixBrokenASN1(xmlSecMSCngSignatureCtxPtr ctx,
 ) {
     xmlSecSize keySize;
     xmlSecSize halfSize;
+    DWORD dwHalfSize;
     PCERT_ECC_SIGNATURE eccSignature = NULL;
     DWORD eccSignatureLen = 0;
+    DWORD encodedLen = 0;
     DWORD dataLen;
     BOOL status;
     xmlSecByte* res;
@@ -668,14 +656,17 @@ xmlSecMSCngSignatureFixBrokenASN1(xmlSecMSCngSignatureCtxPtr ctx,
     }
 
     /* get half signature size */
-    keySize = xmlSecMSCngCertKeyDataGetSize(ctx->data);
+    keySize = xmlSecMSCngCertKeyDataGetSizeInBits(ctx->data);
     if (keySize <= 0) {
         xmlSecInternalError("xmlSecMSCngCertKeyDataGetSize", NULL);
         return(-1);
     }
-    halfSize = (keySize + 7) / 8;
 
-    /* parse asn1 structure */
+    halfSize = XMLSEC_BITS_TO_BYTES(keySize);
+    xmlSecAssert2(halfSize > 0, -1);
+    XMLSEC_SAFE_CAST_SIZE_TO_ULONG(halfSize, dwHalfSize, return(-1), NULL);
+
+    /* parse asn1 structure, see https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_ecc_signature */
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(dataSize, dataLen, return(-1), NULL);
     status = CryptDecodeObjectEx(
         X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
@@ -688,7 +679,10 @@ xmlSecMSCngSignatureFixBrokenASN1(xmlSecMSCngSignatureCtxPtr ctx,
         &eccSignatureLen
     );
     if ((status != TRUE) || (eccSignature == NULL) || (eccSignatureLen <= 0)) {
-        xmlSecMSCngNtError("CryptDecodeObjectEx", NULL, STATUS_SUCCESS);
+        xmlSecMSCngLastError("CryptDecodeObjectEx(X509_ECC_SIGNATURE)", NULL);
+        if(eccSignature != NULL) {
+            LocalFree(eccSignature);
+        }
         return(-1);
     }
 
@@ -706,7 +700,32 @@ xmlSecMSCngSignatureFixBrokenASN1(xmlSecMSCngSignatureCtxPtr ctx,
         return(-1);
     }
 
-    /* copy r and s other */
+    /* CryptDecodeObjectEx() tolerates trailing bytes after the DER structure, so
+     * re-encode the parsed r/s and require the size to match the input exactly;
+     * otherwise a SignatureValue with garbage appended after a valid
+     * ECDSA-Sig-Value would be accepted. */
+    status = CryptEncodeObjectEx(
+        X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+        X509_ECC_SIGNATURE,
+        eccSignature,
+        0,
+        NULL,
+        NULL,
+        &encodedLen
+    );
+    if (status != TRUE) {
+        xmlSecMSCngLastError("CryptEncodeObjectEx(X509_ECC_SIGNATURE)", NULL);
+        LocalFree(eccSignature);
+        return(-1);
+    }
+    if (encodedLen != dataLen) {
+        xmlSecInternalError3("xmlSecMSCngSignatureFixBrokenASN1", NULL,
+            "expectedSignLen=" XMLSEC_SIZE_FMT "; actualSignLen=" XMLSEC_SIZE_FMT, (xmlSecSize)encodedLen, (xmlSecSize)dataLen);
+        LocalFree(eccSignature);
+        return(-1);
+    }
+
+    /* copy r and s over */
     res = (xmlSecByte*)xmlMalloc(2 * halfSize);
     if (res == NULL) {
         xmlSecMallocError(2 * halfSize, NULL);
@@ -717,10 +736,10 @@ xmlSecMSCngSignatureFixBrokenASN1(xmlSecMSCngSignatureCtxPtr ctx,
 
     /* r and s are in little-endian order */
     memcpy(res, eccSignature->r.pbData, eccSignature->r.cbData);
-    ConvertEndianInPlace(res, halfSize);
+    xmlSecMSCngReverseBytes(res, dwHalfSize);
 
     memcpy(res + halfSize, eccSignature->s.pbData, eccSignature->s.cbData);
-    ConvertEndianInPlace(res + halfSize, halfSize);
+    xmlSecMSCngReverseBytes(res + halfSize, dwHalfSize);
 
     /* success */
     (*out) = res;
@@ -738,7 +757,7 @@ xmlSecMSCngSignatureVerify(xmlSecTransformPtr transform,
     BCRYPT_KEY_HANDLE pubkey;
     NTSTATUS status;
     BCRYPT_PKCS1_PADDING_INFO pkcs1PaddingInfo;
-    BCRYPT_PSS_PADDING_INFO pssPadingInfo;
+    BCRYPT_PSS_PADDING_INFO pssPaddingInfo;
     VOID* pPaddingInfo = NULL;
     xmlSecByte* fixedData = NULL;
     xmlSecSize fixedDataSize = 0;
@@ -757,9 +776,9 @@ xmlSecMSCngSignatureVerify(xmlSecTransformPtr transform,
     ctx = xmlSecMSCngSignatureGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
 
-    pubkey = xmlSecMSCngKeyDataGetPubKey(ctx->data);
+    pubkey = xmlSecMSCngKeyDataGetPubkey(ctx->data);
     if(pubkey == 0) {
-        xmlSecInternalError("xmlSecMSCngKeyDataGetPubKey", xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecMSCngKeyDataGetPubkey", xmlSecTransformGetName(transform));
         goto done;
     }
 
@@ -769,10 +788,11 @@ xmlSecMSCngSignatureVerify(xmlSecTransformPtr transform,
         pkcs1PaddingInfo.pszAlgId = ctx->pszHashAlgId;
         pPaddingInfo = &pkcs1PaddingInfo;
     } else if (ctx->dwInfoFlags == BCRYPT_PAD_PSS) {
-        pssPadingInfo.pszAlgId = ctx->pszHashAlgId;
-        pssPadingInfo.cbSalt = ctx->dwRsaPssSaltSize;
-        pPaddingInfo = &pssPadingInfo;
-    } else if ((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_SUPPORT_ASN1_SIGNATURE_VALUES) != 0) {
+        pssPaddingInfo.pszAlgId = ctx->pszHashAlgId;
+        pssPaddingInfo.cbSalt = ctx->dwRsaPssSaltSize;
+        pPaddingInfo = &pssPaddingInfo;
+    } else if ((ctx->keyId == xmlSecMSCngKeyDataEcId) &&
+            ((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_SUPPORT_ASN1_SIGNATURE_VALUES) != 0)) {
         /* however some implementations (e.g. Java) just put ASN1 structure in the signature
          * https://github.com/lsh123/xmlsec/issues/995 */
         ret = xmlSecMSCngSignatureFixBrokenASN1(ctx, data, dataSize, (const xmlSecByte**)&fixedData, &fixedDataSize);
@@ -804,7 +824,7 @@ xmlSecMSCngSignatureVerify(xmlSecTransformPtr transform,
         pPaddingInfo,
         ctx->pbHash,
         ctx->cbHash,
-        (PBYTE)((fixedData != NULL) ? fixedData : data),
+        (PBYTE)data,
         dwDataSize,
         ctx->dwInfoFlags);
     if(status != STATUS_SUCCESS) {
@@ -839,6 +859,7 @@ xmlSecMSCngSignatureConvertToASN1(xmlSecMSCngSignatureCtxPtr ctx, xmlSecBufferPt
     xmlSecSize dataSize, halfSize;
     CERT_ECC_SIGNATURE eccSignature;
     xmlSecByte* encodedData = NULL;
+    DWORD dwHalfSize;
     DWORD encodedDataSize = 0;
     BOOL status;
     int ret;
@@ -852,7 +873,7 @@ xmlSecMSCngSignatureConvertToASN1(xmlSecMSCngSignatureCtxPtr ctx, xmlSecBufferPt
         return(-1);
     }
 
-    /* MSCng expect little-endian */
+    /* CERT_ECC_SIGNATURE carries little-endian integers */
     data = xmlSecBufferGetData(buf);
     dataSize = xmlSecBufferGetSize(buf);
     halfSize = dataSize / 2;
@@ -860,13 +881,15 @@ xmlSecMSCngSignatureConvertToASN1(xmlSecMSCngSignatureCtxPtr ctx, xmlSecBufferPt
     xmlSecAssert2(dataSize > 0, -1);
     xmlSecAssert2((dataSize % 2) == 0, -1);
 
-    ConvertEndianInPlace(data, halfSize);
-    ConvertEndianInPlace(data + halfSize, halfSize);
+    XMLSEC_SAFE_CAST_SIZE_TO_ULONG(halfSize, dwHalfSize, return(-1), NULL);
+    xmlSecMSCngReverseBytes(data, dwHalfSize);
+    xmlSecMSCngReverseBytes(data + halfSize, dwHalfSize);
 
     /* encode */
-    eccSignature.r.cbData = (DWORD)halfSize;
+    memset(&eccSignature, 0, sizeof(eccSignature));
+    eccSignature.r.cbData = dwHalfSize;
     eccSignature.r.pbData = data;
-    eccSignature.s.cbData = (DWORD)halfSize;
+    eccSignature.s.cbData = dwHalfSize;
     eccSignature.s.pbData = data + halfSize;
 
     status = CryptEncodeObjectEx(
@@ -879,7 +902,10 @@ xmlSecMSCngSignatureConvertToASN1(xmlSecMSCngSignatureCtxPtr ctx, xmlSecBufferPt
         &encodedDataSize
     );
     if ((status != TRUE) || (encodedData == NULL) || (encodedDataSize <= 0)) {
-        xmlSecMSCngNtError("CryptEncodeObjectEx", NULL, STATUS_SUCCESS);
+        xmlSecMSCngLastError("CryptEncodeObjectEx(X509_ECC_SIGNATURE)", NULL);
+        if (encodedData != NULL) {
+            LocalFree(encodedData); /* CRYPT_ENCODE_ALLOC_FLAG may allocate even when the call fails */
+        }
         return(-1);
     }
 
@@ -903,7 +929,7 @@ xmlSecMSCngSignatureSign(
 ) {
     NCRYPT_KEY_HANDLE privkey;
     BCRYPT_PKCS1_PADDING_INFO pkcs1PaddingInfo;
-    BCRYPT_PSS_PADDING_INFO pssPadingInfo;
+    BCRYPT_PSS_PADDING_INFO pssPaddingInfo;
     VOID* pPaddingInfo = NULL;
     DWORD cbSignature;
     NTSTATUS status;
@@ -918,13 +944,17 @@ xmlSecMSCngSignatureSign(
     xmlSecAssert2(outSize == 0, -1);
 
 
-    privkey = xmlSecMSCngKeyDataGetPrivKey(ctx->data);
+    privkey = xmlSecMSCngKeyDataGetPrivkey(ctx->data);
     if (privkey == 0) {
-        xmlSecInternalError("xmlSecMSCngKeyDataGetPrivKey", xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecMSCngKeyDataGetPrivkey", xmlSecTransformGetName(transform));
         return(-1);
     }
 
-    /* calculate the length of the signature */
+    /* calculate the length of the signature; this size probe passes
+     * pPaddingInfo=NULL and dwFlags=0 on purpose - NCryptSignHash only needs
+     * the hash to report the signature size, and the real call below supplies
+     * the explicit padding (RSA requires explicit padding, otherwise
+     * STATUS_INVALID_PARAMETER is returned) */
     status = NCryptSignHash(
         privkey,
         NULL,
@@ -955,9 +985,9 @@ xmlSecMSCngSignatureSign(
         pPaddingInfo = &pkcs1PaddingInfo;
     }
     else if (ctx->dwInfoFlags == BCRYPT_PAD_PSS) {
-        pssPadingInfo.pszAlgId = ctx->pszHashAlgId;
-        pssPadingInfo.cbSalt = ctx->dwRsaPssSaltSize;
-        pPaddingInfo = &pssPadingInfo;
+        pssPaddingInfo.pszAlgId = ctx->pszHashAlgId;
+        pssPaddingInfo.cbSalt = ctx->dwRsaPssSaltSize;
+        pPaddingInfo = &pssPaddingInfo;
     }
 
     /* sign the hash */
@@ -975,8 +1005,28 @@ xmlSecMSCngSignatureSign(
         return(-1);
     }
 
-    if ((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_SUPPORT_ASN1_SIGNATURE_VALUES) != 0) {
-        /* however some implementations (e.g. Java) just put ASN1 structure in the signature
+    /* the real call rewrites cbSignature; re-validate it against the capacity
+     * sized from the probe and trim the out buffer if the provider reported
+     * a shorter signature */
+    if ((xmlSecSize)cbSignature > outSize) {
+        xmlSecInvalidSizeMoreThanError("Signature", (xmlSecSize)cbSignature, outSize,
+            xmlSecTransformGetName(transform));
+        return(-1);
+    }
+    if ((xmlSecSize)cbSignature < outSize) {
+        ret = xmlSecBufferSetSize(&(transform->outBuf), (xmlSecSize)cbSignature);
+        if (ret < 0) {
+            xmlSecInternalError2("xmlSecBufferSetSize", xmlSecTransformGetName(transform),
+                "size=" XMLSEC_SIZE_FMT, (xmlSecSize)cbSignature);
+            return(-1);
+        }
+    }
+
+    if ((ctx->keyId == xmlSecMSCngKeyDataEcId) &&
+            ((transformCtx->flags & XMLSEC_TRANSFORMCTX_FLAGS_SUPPORT_ASN1_SIGNATURE_VALUES) != 0)
+    ) {
+        /* some implementations (e.g. Java) expect the signature value to be
+         * an ASN1 structure, so convert the raw r||s output to ASN1 DER
          * https://github.com/lsh123/xmlsec/issues/995 */
         ret = xmlSecMSCngSignatureConvertToASN1(ctx, &(transform->outBuf));
         if (ret < 0) {
@@ -1002,6 +1052,12 @@ xmlSecMSCngSignatureStartHash(
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->pszHashAlgId != NULL, -1);
 
+    /* Note: the error paths below may leave hHashAlg/pbHashObject/pbHash
+     * partially acquired on purpose; xmlSecTransformDestroy() invokes this
+     * klass's finalize() unconditionally when the transform is destroyed,
+     * and it releases any of these resources. */
+    xmlSecAssert2(ctx->hHashAlg == 0, -1);
+
     /* open an algorithm handle */
     status = BCryptOpenAlgorithmProvider(
         &ctx->hHashAlg,
@@ -1011,6 +1067,9 @@ xmlSecMSCngSignatureStartHash(
     if (status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptOpenAlgorithmProvider",
             xmlSecTransformGetName(transform), status);
+        /* the out-handle is not guaranteed to be zeroed on failure; reset it so
+         * the cleanup below does not attempt to close an indeterminate handle */
+        ctx->hHashAlg = 0;
         return(-1);
     }
 
@@ -1027,8 +1086,16 @@ xmlSecMSCngSignatureStartHash(
             xmlSecTransformGetName(transform), status);
         return(-1);
     }
+    xmlSecAssert2(cbData == sizeof(DWORD), -1);
+    if (cbHashObject <= 0) {
+        xmlSecInternalError2("BCryptGetProperty",
+            xmlSecTransformGetName(transform),
+            "unexpected hash object size=" XMLSEC_SIZE_FMT, (xmlSecSize)cbHashObject);
+        return(-1);
+    }
 
     /* allocate the hash object on the heap */
+    xmlSecAssert2(ctx->pbHashObject == NULL, -1);
     ctx->pbHashObject = (PBYTE)xmlMalloc(cbHashObject);
     if (ctx->pbHashObject == NULL) {
         xmlSecMallocError(cbHashObject, NULL);
@@ -1047,8 +1114,15 @@ xmlSecMSCngSignatureStartHash(
         xmlSecMSCngNtError("BCryptGetProperty", xmlSecTransformGetName(transform), status);
         return(-1);
     }
+    xmlSecAssert2(cbData == sizeof(DWORD), -1);
+    if (ctx->cbHash <= 0) {
+        xmlSecInternalError2("BCryptGetProperty", xmlSecTransformGetName(transform),
+            "unexpected hash length=" XMLSEC_SIZE_FMT, (xmlSecSize)ctx->cbHash);
+        return(-1);
+    }
 
     /* allocate the hash buffer on the heap */
+    xmlSecAssert2(ctx->pbHash == NULL, -1);
     ctx->pbHash = (PBYTE)xmlMalloc(ctx->cbHash);
     if (ctx->pbHash == NULL) {
         xmlSecMallocError(ctx->cbHash, NULL);
@@ -1056,6 +1130,7 @@ xmlSecMSCngSignatureStartHash(
     }
 
     /* create the hash */
+    xmlSecAssert2(ctx->hHash == 0, -1);
     status = BCryptCreateHash(
         ctx->hHashAlg,
         &ctx->hHash,
@@ -1066,6 +1141,9 @@ xmlSecMSCngSignatureStartHash(
         0);
     if (status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptCreateHash", xmlSecTransformGetName(transform), status);
+        /* the out-handle is not guaranteed to be zeroed on failure; reset it so
+         * the cleanup below does not attempt to destroy an indeterminate handle */
+        ctx->hHash = 0;
         return(-1);
     }
 
@@ -1201,7 +1279,7 @@ xmlSecMSCngSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTransf
     if((transform->status == xmlSecTransformStatusWorking) || (transform->status == xmlSecTransformStatusFinished)) {
         xmlSecAssert2(xmlSecBufferGetSize(&transform->inBuf) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 

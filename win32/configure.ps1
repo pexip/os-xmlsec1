@@ -1,6 +1,6 @@
-<#
+﻿<#
 .SYNOPSIS
-    Configure script for xmlsec, specific for Windows with PowerShell.
+    Configure script for xmlsec, specific to Windows with PowerShell.
 
     powershell -ExecutionPolicy Bypass -File configure.ps1 <options>
 
@@ -17,6 +17,8 @@
         Converted to PowerShell
 #>
 
+# The directory where this script resides.
+$scriptRoot = Split-Path -Parent $PSCommandPath
 # The source directory, relative to the one where this file resides.
 $baseDir = ".."
 $srcDir = "$baseDir\src"
@@ -28,15 +30,15 @@ $baseName = "libxmlsec"
 
 # Configure file which contains the version and the output file where
 # we can store our build configuration.
-$configFile = "$baseDir\configure.ac"
-$versionFile = ".\configure.txt"
+$configFile = Join-Path $scriptRoot "..\configure.ac"
+$versionFile = Join-Path $scriptRoot "configure.txt"
 
 # This one will generate config.h for version / package info
-$optsFile = "$baseDir\config.h"
+$optsFile = Join-Path $scriptRoot "..\config.h"
 
 # Input and output files regarding the xmlsec version.
-$versionHeaderIn = "$baseDir\include\xmlsec\version.h.in"
-$versionHeader = "$baseDir\include\xmlsec\version.h"
+$versionHeaderIn = Join-Path $scriptRoot "..\include\xmlsec\version.h.in"
+$versionHeader = Join-Path $scriptRoot "..\include\xmlsec\version.h"
 
 # Version strings for the binary distribution. Will be filled later in the code.
 $script:verMajorXmlSec = ""
@@ -56,6 +58,8 @@ $script:withIconv = 0
 $script:withFTP = 0
 $script:withHTTP = 0
 $script:withGost = 0
+# RSA PKCS#1.5 key transport is enabled by default to match the autotools
+# build (configure.ac: --enable-rsa-pkcs15 is enabled by default).
 $script:withRsaPkcs15 = 1
 $script:withLegacyFeatures = 0
 
@@ -64,9 +68,11 @@ $script:buildUnicode = 1
 $script:buildDebug = 0
 $script:buildWithMemcheck = "no"
 $script:buildPedantic = 1
+$script:buildHardening = 1
 $script:buildCc = "cl.exe"
 $script:buildCflags = ""
 $script:buildStatic = 1
+$script:buildApps = 1
 $script:buildPrefix = "install.dir"
 $script:buildBinPrefix = '$(PREFIX)\bin'
 $script:buildIncPrefix = '$(PREFIX)\include'
@@ -92,11 +98,22 @@ function BoolToStr($opt) {
 }
 
 # Helper function, transforms the argument string into the boolean value.
-function StrToBool($opt) {
+function StrToBool($opt, $name) {
     if ($opt -eq "0" -or $opt -eq "no") { return 0 }
     if ($opt -eq "1" -or $opt -eq "yes") { return 1 }
+    Write-Host "ERROR: Invalid value '$opt' for option '$name', expected 'yes'/'no' (or 1/0)."
     $script:errorFlag = 1
     return 0
+}
+
+# Helper function, checks that a free-form option value is not empty.
+function ValidateNonEmptyValue($opt, $name) {
+    if ([string]::IsNullOrWhiteSpace($opt)) {
+        Write-Host "ERROR: Option '$name' requires a non-empty value."
+        $script:errorFlag = 1
+        return $false
+    }
+    return $true
 }
 
 # Displays the details about how to use this script.
@@ -105,31 +122,35 @@ function Show-Usage {
     Write-Host "Usage:"
     Write-Host "  powershell -ExecutionPolicy Bypass -File $scriptName <options>"
     Write-Host "  powershell -ExecutionPolicy Bypass -File $scriptName help"
-    Write-Host ""        
+    Write-Host ""
     Write-Host "Options can be specified in the form <option>=<value>."
-    Write-Host ""        
+    Write-Host ""
     Write-Host "Win32 build options:"
     Write-Host "  unicode:                  Build Unicode version (default: '$(if ($script:buildUnicode) { 'yes' } else { 'no' })')"
     Write-Host "  debug:                    Build unoptimised debug executables (default: '$(if ($script:buildDebug) { 'yes' } else { 'no' })')"
     Write-Host "  memcheck:                 Build unoptimised debug executables with memcheck reporting (default: '$($script:buildWithMemcheck)')"
-    Write-Host "                            with possible options: 'yes' or 'leaks', 'asan', and 'no'."
+    Write-Host "                            with possible options: 'yes'/'leaks', 'asan', or 'no'."
     Write-Host "  pedantic:                 Build with more warnings enabled (default: '$(if ($script:buildPedantic) { 'yes' } else { 'no' })')"
+    Write-Host "  hardening:                Build with security hardening flags: /guard:cf, /DYNAMICBASE, and /NXCOMPAT (default: '$(if ($script:buildHardening) { 'yes' } else { 'no' })')"
     Write-Host "  cc:                       Build with the specified compiler (default: '$($script:buildCc)')"
     Write-Host "  cflags:                   Build with the specified compiler flags (default: '$($script:buildCflags)')"
+    Write-Host "  cruntime:                 Compiler runtime library to link (default: '$($script:cruntime)')"
     Write-Host "  static:                   Build static xmlsec libraries (default: '$(if ($script:buildStatic) { 'yes' } else { 'no' })')"
+    Write-Host "  apps:                     Build binaries from the 'apps/' folder (default: '$(if ($script:buildApps) { 'yes' } else { 'no' })')"
     Write-Host "  prefix:                   Base directory for the installation (default: '$($script:buildPrefix)')"
     Write-Host "  bindir:                   Directory where xmlsec and friends should be installed (default: '$($script:buildBinPrefix)')"
     Write-Host "  incdir:                   Directory where headers should be installed (default: '$($script:buildIncPrefix)')"
     Write-Host "  libdir:                   Directory where static and import libraries should be installed (default: '$($script:buildLibPrefix)')"
     Write-Host "  sodir:                    Directory where shared libraries should be installed (default: '$($script:buildSoPrefix)')"
-    Write-Host "  include:                  Additional search path for the compiler, particularily where LibXML2 and other"
+    Write-Host "  include:                  Additional search path for the compiler, particularly where LibXML2 and other"
     Write-Host "                            dependencies headers can be found (default: '$($script:buildInclude)')"
-    Write-Host "  lib:                      Additional search path for the linker, particularily where LibXML2 and other"
-    Write-Host "                            dependencies libraroes can be found (default: '$($script:buildLib)')"
+    Write-Host "  lib:                      Additional search path for the linker, particularly where LibXML2 and other"
+    Write-Host "                            dependencies libraries can be found (default: '$($script:buildLib)')"
     Write-Host ""
     Write-Host "XML Security Library options:"
     Write-Host "  crypto:                   Crypto engines list, first is default crypto engine (default: '$($script:withCrypto)')"
     Write-Host "                            with possible options: 'mscng', 'openssl', 'nss', and 'mscrypto' (deprecated)"
+    Write-Host "                            OpenSSL versions can be selected with: 'openssl=300', 'openssl-300', 'openssl=111', or 'openssl-111'"
     Write-Host "  xslt:                     LibXSLT is used (default: '$(if ($script:withLibXSLT) { 'yes' } else { 'no' })')"
     Write-Host "  iconv:                    Use the iconv library (default: '$(if ($script:withIconv) { 'yes' } else { 'no' })')"
     Write-Host "  ftp:                      Enable FTP support (default: '$(if ($script:withFTP) { 'yes' } else { 'no' })')"
@@ -137,16 +158,17 @@ function Show-Usage {
     Write-Host "  rsa-pkcs15:               Enable RSA PKCS#1.5 key transport (default: '$(if ($script:withRsaPkcs15) { 'yes' } else { 'no' })')"
     Write-Host "  gost:                     Enable GOST algorithms (default: '$(if ($script:withGost) { 'yes' } else { 'no' })')"
     Write-Host "  legacy-features:          Enable legacy features and crypto algorithms (default: '$(if ($script:withLegacyFeatures) { 'yes' } else { 'no' })')"
-    Write-Host ""        
+    Write-Host ""
     Write-Host "Crypto options:"
     Write-Host "  with-openssl3-engines:    Enable ENGINE interface support for OpenSSL (default: '$(if ($script:withOpenSSL3Engines) { 'yes' } else { 'no' })')"
     Write-Host ""
 }
 
 # Parses AC_INIT([name],[version],[url]) and extracts version components.
+# Allows optional whitespace around the arguments and an optional URL part.
 # Returns an array @(major, minor, subminor) or $null.
 function ParseAcInit($str) {
-    if ($str -match 'AC_INIT\(\[([^\]]*)\],\[(\d+)\.(\d+)\.(\d+)\],\[([^\]]*)\]\)') {
+    if ($str -match 'AC_INIT\s*\(\s*\[([^\]]*)\]\s*,\s*\[(\d+)\.(\d+)\.(\d+)\]\s*(?:,\s*\[([^\]]*)\])?\s*\)') {
         return @($Matches[2], $Matches[3], $Matches[4])
     }
     return $null
@@ -167,9 +189,16 @@ function ParseConfigureAc {
 # configuration file. Despite its name, this also writes the configuration
 # file included by our makefile.
 function DiscoverVersion {
+    if (-not (Test-Path $configFile)) {
+        Write-Host "ERROR: Cannot find '$configFile'."
+        $script:errorFlag = 1
+        return
+    }
     # Get version from configure.ac AC_INIT
     $ver = ParseConfigureAc
     if ($null -eq $ver) {
+        Write-Host "ERROR: Could not discover the package version from '$configFile'."
+        Write-Host "Expected an AC_INIT line of the form: AC_INIT([package],[major.minor.subminor],[url])."
         $script:errorFlag = 1
         return
     }
@@ -208,9 +237,11 @@ function DiscoverVersion {
     $lines += "DEBUG=$(if ($script:buildDebug) { '1' } else { '0' })"
     $lines += "MEMCHECK=$($script:buildWithMemcheck)"
     $lines += "PEDANTIC=$(if ($script:buildPedantic) { '1' } else { '0' })"
+    $lines += "HARDENING=$(if ($script:buildHardening) { '1' } else { '0' })"
     $lines += "CC=$($script:buildCc)"
     $lines += "CFLAGS=$($script:buildCflags)"
     $lines += "STATIC=$(if ($script:buildStatic) { '1' } else { '0' })"
+    $lines += "WITH_APPS=$(if ($script:buildApps) { '1' } else { '0' })"
     $lines += "PREFIX=$($script:buildPrefix)"
     $lines += "BINPREFIX=$($script:buildBinPrefix)"
     $lines += "INCPREFIX=$($script:buildIncPrefix)"
@@ -219,7 +250,7 @@ function DiscoverVersion {
     $lines += 'INCLUDE=$(INCLUDE);' + $script:buildInclude
     $lines += 'LIB=$(LIB);' + $script:buildLib
     $lines += "CRUNTIME=$($script:cruntime)"
-    $lines | Set-Content $versionFile -Encoding UTF8
+    $lines | Set-Content $versionFile -Encoding ASCII
 }
 
 # Configures xmlsec. This one will generate config.h for version / package info.
@@ -233,20 +264,22 @@ function ConfigureXmlSec {
     $lines += "#define PACKAGE_VERSION `"$fullVersion`""
     $lines += "#define PACKAGE_STRING  `"$packageName $fullVersion`""
     $lines += "#define VERSION `"$fullVersion`""
-    $lines | Set-Content $optsFile -Encoding UTF8
+    $lines | Set-Content $optsFile -Encoding ASCII
 }
 
 # This one will generate version.h from version.h.in.
 function ConfigureXmlSecVersion {
-    if (Test-Path $versionHeader) {
-        # version.h is already generated, nothing to do.
+    if (-not (Test-Path $versionHeaderIn)) {
+        Write-Host "ERROR: Cannot find '$versionHeaderIn'."
+        $script:errorFlag = 1
         return
     }
 
     $content = Get-Content $versionHeaderIn
     $output = @()
     $fullVersion = "$($script:verMajorXmlSec).$($script:verMinorXmlSec).$($script:verMicroXmlSec)"
-    $versionInfo = "$([int]$script:verMajorXmlSec + [int]$script:verMinorXmlSec):$($script:verMicroXmlSec):$($script:verMinorXmlSec)"
+    # Keep the same formula as configure.ac (libtool current:revision:age).
+    $versionInfo = "$([int]$script:verMajorXmlSec * 10000 + [int]$script:verMinorXmlSec * 100 + [int]$script:verMicroXmlSec):0:0"
 
     foreach ($ln in $content) {
         if ($ln -match '@XMLSEC_VERSION_MAJOR@') {
@@ -263,7 +296,7 @@ function ConfigureXmlSecVersion {
             $output += $ln
         }
     }
-    $output | Set-Content $versionHeader -Encoding UTF8
+    $output | Set-Content $versionHeader -Encoding ASCII
 }
 
 function ValidateMemcheckOption($opt) {
@@ -283,58 +316,88 @@ $cruntimeSet = 0
 for ($i = 0; ($i -lt $args.Count) -and ($script:errorFlag -eq 0); $i++) {
     $arg = $args[$i]
     $eqIdx = $arg.IndexOf("=")
-    $colIdx = $arg.IndexOf(":")
     $opt = ""
     $sepIdx = -1
 
     if ($eqIdx -ge 0) {
         $opt = $arg.Substring(0, $eqIdx)
         $sepIdx = $eqIdx
-    } elseif ($colIdx -ge 0) {
-        $opt = $arg.Substring(0, $colIdx)
-        $sepIdx = $colIdx
     }
 
     if ($opt.Length -gt 0) {
         $val = $arg.Substring($sepIdx + 1)
         switch ($opt) {
             "crypto"              { $script:withCrypto = $val }
-            "xslt"                { $script:withLibXSLT = StrToBool $val }
-            "iconv"               { $script:withIconv = StrToBool $val }
-            "ftp"                 { $script:withFTP = StrToBool $val }
-            "http"                { $script:withHTTP = StrToBool $val }
-            "rsa-pkcs15"          { $script:withRsaPkcs15 = StrToBool $val }
-            "gost"                { $script:withGost = StrToBool $val }
-            "legacy-features"     { $script:withLegacyFeatures = StrToBool $val }
-            "legacy-crypto"       { $script:withLegacyFeatures = StrToBool $val }
-            "unicode"             { $script:buildUnicode = StrToBool $val }
-            "debug"               { $script:buildDebug = StrToBool $val }
+            "xslt"                { $script:withLibXSLT = StrToBool $val "xslt" }
+            "iconv"               { $script:withIconv = StrToBool $val "iconv" }
+            "ftp"                 { $script:withFTP = StrToBool $val "ftp" }
+            "http"                { $script:withHTTP = StrToBool $val "http" }
+            "rsa-pkcs15"          { $script:withRsaPkcs15 = StrToBool $val "rsa-pkcs15" }
+            "gost"                { $script:withGost = StrToBool $val "gost" }
+            "legacy-features"     { $script:withLegacyFeatures = StrToBool $val "legacy-features" }
+            "legacy-crypto"       { $script:withLegacyFeatures = StrToBool $val "legacy-crypto" }
+            "unicode"             { $script:buildUnicode = StrToBool $val "unicode" }
+            "debug" {
+                $dbg = StrToBool $val "debug"
+                if ($dbg -eq 0 -and $script:buildWithMemcheck -ne "no") {
+                    Write-Host "Note: Option 'debug=no' is ignored because memcheck '$($script:buildWithMemcheck)' requires a debug build."
+                    $script:buildDebug = 1
+                } else {
+                    $script:buildDebug = $dbg
+                }
+            }
             "memcheck" {
                 $script:buildWithMemcheck = ValidateMemcheckOption $val
                 if ($script:buildWithMemcheck -eq "") {
-                    Write-Host "ERROR: Invalid value for 'memcheck' parameter, supported options are 'yes' or 'leaks', 'asan', and 'no'."
+                    Write-Host "ERROR: Invalid value '$val' for option 'memcheck', supported options are 'yes'/'leaks', 'asan', or 'no'."
                     $script:errorFlag = 1
                 } elseif ($script:buildWithMemcheck -ne "no") {
                     Write-Host "Note: Memcheck option '$($script:buildWithMemcheck)' is selected, enabling debug symbols."
                     $script:buildDebug = 1
                 }
             }
-            "pedantic"            { $script:buildPedantic = StrToBool $val }
-            "cc"                  { $script:buildCc = $val }
+            "pedantic"            { $script:buildPedantic = StrToBool $val "pedantic" }
+            "hardening"           { $script:buildHardening = StrToBool $val "hardening" }
+            "cc" {
+                if (ValidateNonEmptyValue $val "cc") {
+                    $script:buildCc = $val
+                }
+            }
             "cflags"              { $script:buildCflags = $val }
-            "static"              { $script:buildStatic = StrToBool $val }
-            "prefix"              { $script:buildPrefix = $val }
-            "incdir"              { $script:buildIncPrefix = $val }
-            "bindir"              { $script:buildBinPrefix = $val }
-            "libdir"              { $script:buildLibPrefix = $val }
-            "sodir"               { $script:buildSoPrefix = $val }
+            "static"              { $script:buildStatic = StrToBool $val "static" }
+            "apps"                { $script:buildApps = StrToBool $val "apps" }
+            "prefix" {
+                if (ValidateNonEmptyValue $val "prefix") {
+                    $script:buildPrefix = $val
+                }
+            }
+            "incdir" {
+                if (ValidateNonEmptyValue $val "incdir") {
+                    $script:buildIncPrefix = $val
+                }
+            }
+            "bindir" {
+                if (ValidateNonEmptyValue $val "bindir") {
+                    $script:buildBinPrefix = $val
+                }
+            }
+            "libdir" {
+                if (ValidateNonEmptyValue $val "libdir") {
+                    $script:buildLibPrefix = $val
+                }
+            }
+            "sodir" {
+                if (ValidateNonEmptyValue $val "sodir") {
+                    $script:buildSoPrefix = $val
+                }
+            }
             "include"             { $script:buildInclude = $val }
             "lib"                 { $script:buildLib = $val }
             "cruntime" {
                 $script:cruntime = $val
                 $cruntimeSet = 1
             }
-            "with-openssl3-engines" { $script:withOpenSSL3Engines = StrToBool $val }
+            "with-openssl3-engines" { $script:withOpenSSL3Engines = StrToBool $val "with-openssl3-engines" }
             default {
                 $script:errorFlag = 1
                 Write-Host "ERROR: Unknown option '$opt'"
@@ -345,6 +408,7 @@ for ($i = 0; ($i -lt $args.Count) -and ($script:errorFlag -eq 0); $i++) {
         exit 0
     } else {
         $script:errorFlag = 1
+        Write-Host "ERROR: Invalid argument '$arg'. Options must be in the form <option>=<value> ('help' is only accepted as the first argument)."
     }
 }
 
@@ -358,13 +422,19 @@ if ($script:errorFlag -ne 0) {
     exit $script:errorFlag
 }
 
-# Discover crypto support
+# Discover crypto support. Reset the per-backend flags first so that only
+# the crypto engines requested in the crypto list are enabled (the default
+# list enables MSCng only).
+$script:withOpenSSL = 0
+$script:withNss = 0
+$script:withMSCrypto = 0
+$script:withMSCng = 0
 $crlist = $script:withCrypto.Split(",")
 $script:withCrypto = ""
 $script:withDefaultCrypto = ""
 for ($j = 0; $j -lt $crlist.Count; $j++) {
     $curcrypto = ""
-    switch ($crlist[$j]) {
+    switch ($crlist[$j].Trim()) {
         "openssl" {
             $curcrypto = "openssl"
             $script:withOpenSSL = 1
@@ -393,8 +463,8 @@ for ($j = 0; $j -lt $crlist.Count; $j++) {
             $script:withMSCng = 1
         }
         default {
-            Write-Host "Unknown crypto engine `"$($crlist[$j])`" is found. Aborting."
-            exit $script:errorFlag
+            Write-Host "Unknown crypto engine '$($crlist[$j].Trim())' specified. Aborting."
+            exit 1
         }
     }
     if ($j -eq 0) {
@@ -403,6 +473,13 @@ for ($j = 0; $j -lt $crlist.Count; $j++) {
     } else {
         $script:withCrypto = $script:withCrypto + " " + $curcrypto
     }
+}
+
+# Make MSCNG the default crypto engine if no other engine is specified.
+if ($script:withCrypto -eq "") {
+    $script:withCrypto = "mscng"
+    $script:withDefaultCrypto = "mscng"
+    $script:withMSCng = 1
 }
 
 # Discover the version.
@@ -423,7 +500,17 @@ if ($script:errorFlag -ne 0) {
 }
 
 # Create the Makefile.
-Copy-Item ".\Makefile.msvc" ".\Makefile" -Force
+$makefileMsvc = Join-Path $scriptRoot "Makefile.msvc"
+if (-not (Test-Path $makefileMsvc)) {
+    Write-Host "ERROR: Cannot find '$makefileMsvc'."
+    exit 1
+}
+try {
+    Copy-Item $makefileMsvc (Join-Path $scriptRoot "Makefile") -Force -ErrorAction Stop
+} catch {
+    Write-Host "ERROR: Failed to create 'Makefile' from '$makefileMsvc': $($_.Exception.Message)"
+    exit 1
+}
 Write-Host "Created Makefile."
 
 # Display the final configuration.
@@ -441,13 +528,14 @@ Write-Host "         Use LibXSLT: $(BoolToStr $script:withLibXSLT)"
 Write-Host "           Use iconv: $(BoolToStr $script:withIconv)"
 Write-Host " Enable RSA PKCS#1.5: $(BoolToStr $script:withRsaPkcs15)"
 Write-Host "         Enable GOST: $(BoolToStr $script:withGost)"
-Write-Host "Enable legacy crypto: $(BoolToStr $script:withLegacyFeatures)"
+Write-Host "Enable legacy features: $(BoolToStr $script:withLegacyFeatures)"
 Write-Host "         Support FTP: $(BoolToStr $script:withFTP)"
 Write-Host "        Support HTTP: $(BoolToStr $script:withHTTP)"
 Write-Host ""
 Write-Host "Win32 build configuration"
 Write-Host "-------------------------"
 Write-Host "           Pedantic: $(BoolToStr $script:buildPedantic)"
+Write-Host "          Hardening: $(BoolToStr $script:buildHardening)"
 Write-Host "         C compiler: $($script:buildCc)"
 Write-Host "   C compiler flags: $($script:buildCflags)"
 Write-Host "   C-Runtime option: $($script:cruntime)"
@@ -455,6 +543,7 @@ Write-Host "            Unicode: $(BoolToStr $script:buildUnicode)"
 Write-Host "      Debug symbols: $(BoolToStr $script:buildDebug)"
 Write-Host "           Memcheck: $($script:buildWithMemcheck)"
 Write-Host " Static xmlsec libs: $(BoolToStr $script:buildStatic)"
+Write-Host "         Build apps: $(BoolToStr $script:buildApps)"
 Write-Host "     Install prefix: $($script:buildPrefix)"
 Write-Host "       Put tools in: $($script:buildBinPrefix)"
 Write-Host "     Put headers in: $($script:buildIncPrefix)"

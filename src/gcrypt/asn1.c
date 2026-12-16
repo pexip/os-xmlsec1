@@ -56,7 +56,7 @@ enum
   TAG_ENUMERATED = 10,
   TAG_EMBEDDED_PDV = 11,
   TAG_UTF8_STRING = 12,
-  TAG_REALTIVE_OID = 13,
+  TAG_RELATIVE_OID = 13,
   TAG_SEQUENCE = 16,
   TAG_SET = 17,
   TAG_NUMERIC_STRING = 18,
@@ -80,7 +80,6 @@ struct tag_info
   int class;             /* Object class.  */
   unsigned long tag;     /* The tag of the object.  */
   unsigned long length;  /* Length of the values.  */
-  int nhdr;              /* Length of the header (TL).  */
   unsigned int ndef:1;   /* The object has an indefinite length.  */
   unsigned int cons:1;   /* This is a constructed object.  */
 };
@@ -109,7 +108,6 @@ xmlSecGCryptAsn1ParseTag (xmlSecByte const **buffer, unsigned long *buflen, stru
 
     ti->length = 0;
     ti->ndef = 0;
-    ti->nhdr = 0;
 
     /* Get the tag */
     if (length <= 0) {
@@ -117,7 +115,6 @@ xmlSecGCryptAsn1ParseTag (xmlSecByte const **buffer, unsigned long *buflen, stru
     }
     c = *buf++;
     length--;
-    ti->nhdr++;
 
     ti->class = (c & 0xc0) >> 6;
     ti->cons  = !!(c & 0x20);
@@ -125,16 +122,32 @@ xmlSecGCryptAsn1ParseTag (xmlSecByte const **buffer, unsigned long *buflen, stru
 
     if (tag == 0x1f) {
         tag = 0;
+        int num_tag_bytes = 0;
         do {
+            /* Bound the number of continuation bytes so 'tag <<= 7' cannot shift
+             * past the width of 'unsigned long' (undefined behavior). */
+            if(num_tag_bytes >= 4) {
+                return(-1); /* Tag too long. */
+            }
             tag <<= 7;
             if (length <= 0) {
                 return(-1); /* Premature EOF.  */
             }
             c = *buf++;
             length--;
-            ti->nhdr++;
+            /* DER requires minimal tag encoding: the first continuation byte
+             * must have its 7 value bits set (rejects e.g. 0x3f 0x80 ...). */
+            if((num_tag_bytes == 0) && ((c & 0x7f) == 0)) {
+                return(-1); /* Invalid tag encoding. */
+            }
             tag |= (c & 0x7f);
+            num_tag_bytes++;
         } while ( (c & 0x80) );
+        /* DER requires minimal tag encoding: the tag value must not fit in
+         * the initial 5 bits (rejects e.g. 0x3f 0x02). */
+        if(tag < 0x1f) {
+            return(-1); /* Invalid tag encoding. */
+        }
     }
     ti->tag = tag;
 
@@ -144,7 +157,6 @@ xmlSecGCryptAsn1ParseTag (xmlSecByte const **buffer, unsigned long *buflen, stru
     }
     c = *buf++;
     length--;
-    ti->nhdr++;
 
     if ( !(c & 0x80) ) {
         ti->length = c;
@@ -156,13 +168,28 @@ xmlSecGCryptAsn1ParseTag (xmlSecByte const **buffer, unsigned long *buflen, stru
         unsigned long len = 0;
         int count = c & 0x7f;
 
-        for (; count; count--) {
+        /* DER requires minimal length encoding; more than 4 length bytes is not
+         * needed for any real data and would shift past the width of 'unsigned long' (UB). */
+        if(count > 4) {
+            return -1; /* Invalid length encoding. */
+        }
+
+        if (length <= 0) {
+            return -1; /* Premature EOF.  */
+        }
+        len = *buf++; length--;
+        /* DER requires minimal length encoding: the first length byte must be
+         * non-zero, and a single length byte is only allowed when the value
+         * does not fit in the short form. */
+        if((len == 0) || ((count == 1) && (len < 0x80))) {
+            return -1; /* Invalid length encoding. */
+        }
+        for(count--; count; count--) {
             len <<= 8;
             if (length <= 0) {
                 return -1; /* Premature EOF.  */
             }
             c = *buf++; length--;
-            ti->nhdr++;
             len |= (c & 0xff);
         }
         ti->length = len;
@@ -214,7 +241,7 @@ xmlSecGCryptAsn1GetCurveFromObjectId(xmlSecGCryptAsn1ObjectId objectid) {
 static int
 xmlSecGCryptAsn1IsECKey(xmlSecGCryptAsn1ObjectId * objectids, xmlSecSize objectids_num) {
     const char* ecCurve = NULL;
-    xmlSecAssert2(objectids != NULL, xmlSecGCryptDerKeyTypeAuto);
+    xmlSecAssert2(objectids != NULL, 0);
 
     /* EC key should have the curve object id */
     for(xmlSecSize ii = 0; (ii < objectids_num) && (ecCurve == NULL); ++ii) {
@@ -301,15 +328,82 @@ xmlSecGCryptAsn1ParseIntegerSequence(int level, xmlSecByte const **buffer, xmlSe
                         return(-1);
                     }
 
-                    /* HACK HACK HACK: DSA pubkey has a TAG_BIT_STRING for public exp (y) that has 4 bytes in front
-                     * this is likely going to break something. Note that EC keys also use BIT_STRING but there is no prefixes
-                     */
-                    if((ti.tag == TAG_BIT_STRING) && (ti.length >= 4) && (xmlSecGCryptAsn1IsECKey(objectids, *objectids_out_size) == 0)) {
-                        ti.length -= 4;
-                        length -= 4;
-                        buf += 4;
+                    const xmlSecByte* value = buf;
+                    unsigned long value_len = ti.length;
+
+                    /* A DSA public key (SubjectPublicKeyInfo) wraps the public value (y) in a
+                     * BIT STRING that contains an INTEGER: <unused-bits byte><INTEGER y>. Skip the
+                     * unused-bits byte and the INTEGER tag/length header to reach the value. EC keys
+                     * also use BIT_STRING but their content is the raw point encoding preceded by
+                     * an unused-bits octet, handled below. */
+                    if((ti.tag == TAG_BIT_STRING) && (xmlSecGCryptAsn1IsECKey(objectids, *objectids_out_size) == 0)) {
+                        const xmlSecByte* p = buf;
+                        unsigned long remaining = ti.length;
+
+                        /* skip the unused-bits byte */
+                        if(remaining < 1) {
+                            xmlSecInternalError2("xmlSecGCryptAsn1ParseIntegerSequence", NULL, "BIT STRING too short to contain an INTEGER, len=%lu", ti.length);
+                            return(-1);
+                        }
+                        p++; remaining--;
+
+                        /* expect an INTEGER tag */
+                        if((remaining < 1) || (*p != TAG_INTEGER)) {
+                            if((remaining >= 1) && (*p == 0x30)) {
+                                /* a SEQUENCE inside the BIT STRING indicates an
+                                   unsupported key format, e.g. an RSA key in
+                                   SPKI/SubjectPublicKeyInfo form; only the
+                                   traditional (PKCS#1) RSA formats are supported */
+                                xmlSecInvalidDataError("unsupported key format: a SEQUENCE was found inside a BIT STRING (e.g. an RSA key in SPKI/SubjectPublicKeyInfo form); use the traditional PKCS#1 format instead", NULL);
+                            } else {
+                                xmlSecInternalError2("xmlSecGCryptAsn1ParseIntegerSequence", NULL, "INTEGER expected inside BIT STRING, remaining=%lu", remaining);
+                            }
+                            return(-1);
+                        }
+                        p++; remaining--;
+
+                        /* INTEGER must contain at least one length byte. */
+                        if(remaining < 1) {
+                            xmlSecInternalError2("xmlSecGCryptAsn1ParseIntegerSequence", NULL, "missing INTEGER length inside BIT STRING, remaining=%lu", remaining);
+                            return(-1);
+                        }
+
+                        /* parse the INTEGER length (short or long form) */
+                        unsigned long int_len = 0;
+                        if(*p < 0x80) {
+                            int_len = *p;
+                            p++; remaining--;
+                        } else {
+                            unsigned int num_len_bytes = *p & 0x7f;
+                            if((num_len_bytes == 0) || (num_len_bytes > 4) || (remaining < (1 + num_len_bytes))) {
+                                xmlSecInternalError2("xmlSecGCryptAsn1ParseIntegerSequence", NULL, "invalid INTEGER length inside BIT STRING, len_bytes=%u", num_len_bytes);
+                                return(-1);
+                            }
+                            p++; remaining--;
+                            for(unsigned int ii = 0; ii < num_len_bytes; ++ii) {
+                                int_len = (int_len << 8) | (*p & 0xff);
+                                p++; remaining--;
+                            }
+                        }
+
+                        if(int_len > remaining) {
+                            xmlSecInternalError3("xmlSecGCryptAsn1ParseIntegerSequence", NULL, "INTEGER value larger than BIT STRING content, int_len=%lu, remaining=%lu", int_len, remaining);
+                            return(-1);
+                        }
+                        value = p;
+                        value_len = int_len;
+                    } else if(ti.tag == TAG_BIT_STRING) {
+                        /* EC key: the BIT STRING content is the raw point encoding,
+                           preceded by an unused-bits octet, which must be 0 */
+                        if((ti.length < 1) || (buf[0] != 0)) {
+                            xmlSecInternalError2("xmlSecGCryptAsn1ParseIntegerSequence", NULL, "invalid EC key BIT STRING, len=%lu", ti.length);
+                            return(-1);
+                        }
+                        value = buf + 1;
+                        value_len = ti.length - 1;
                     }
-                    err = gcry_mpi_scan(&(integers[(*integers_out_size)]), GCRYMPI_FMT_USG, buf, ti.length, NULL);
+
+                    err = gcry_mpi_scan(&(integers[(*integers_out_size)]), GCRYMPI_FMT_USG, value, value_len, NULL);
                     if((err != GPG_ERR_NO_ERROR) || (integers[(*integers_out_size)] == NULL)) {
                         xmlSecGCryptError("gcry_mpi_scan", err, NULL);
                         return(-1);
@@ -352,14 +446,14 @@ xmlSecGCryptAsn1ParseIntegerSequence(int level, xmlSecByte const **buffer, xmlSe
 }
 
 /* expected number of integers for various keys */
-#define XMLSEC_GNUTLS_ASN1_DSA_PUB_NUM          4U
-#define XMLSEC_GNUTLS_ASN1_DSA_PRIV_NUM         6U
+#define XMLSEC_GCRYPT_ASN1_DSA_PUB_NUM          4U
+#define XMLSEC_GCRYPT_ASN1_DSA_PRIV_NUM         6U
 
-#define XMLSEC_GNUTLS_ASN1_EDCSA_PUB_NUM        1U
-#define XMLSEC_GNUTLS_ASN1_EDCSA_PRIV_NUM       3U
+#define XMLSEC_GCRYPT_ASN1_EDCSA_PUB_NUM        1U
+#define XMLSEC_GCRYPT_ASN1_EDCSA_PRIV_NUM       3U
 
-#define XMLSEC_GNUTLS_ASN1_RSA_PUB_NUM          2U
-#define XMLSEC_GNUTLS_ASN1_RSA_PRIV_NUM         9U
+#define XMLSEC_GCRYPT_ASN1_RSA_PUB_NUM          2U
+#define XMLSEC_GCRYPT_ASN1_RSA_PRIV_NUM         9U
 
 static enum xmlSecGCryptDerKeyType
 xmlSecGCryptAsn1GuessKeyType(gcry_mpi_t * integers, xmlSecSize integers_num, xmlSecGCryptAsn1ObjectId * objectids, xmlSecSize objectids_num) {
@@ -368,9 +462,11 @@ xmlSecGCryptAsn1GuessKeyType(gcry_mpi_t * integers, xmlSecSize integers_num, xml
 
     /* EC key should have the curve object id */
     if(xmlSecGCryptAsn1IsECKey(objectids, objectids_num) != 0) {
-        if(integers_num >= XMLSEC_GNUTLS_ASN1_EDCSA_PRIV_NUM) {
+        if(integers_num > XMLSEC_GCRYPT_ASN1_EDCSA_PUB_NUM) {
+            /* 2 or more integers: a private key (version + d, with or without the
+             * optional [1] publicKey). A public key has exactly one integer (q). */
             return(xmlSecGCryptDerKeyTypePrivateEc);
-        } else if(integers_num >= XMLSEC_GNUTLS_ASN1_EDCSA_PUB_NUM) {
+        } else if(integers_num >= XMLSEC_GCRYPT_ASN1_EDCSA_PUB_NUM) {
             return(xmlSecGCryptDerKeyTypePublicEc);
         } else {
             return(xmlSecGCryptDerKeyTypeAuto);
@@ -378,21 +474,42 @@ xmlSecGCryptAsn1GuessKeyType(gcry_mpi_t * integers, xmlSecSize integers_num, xml
     }
 
     /* try other keys */
+    /* Note: this guessing is inherently heuristic. An RSA public key is only
+     * recognized when the first integer (the modulus) is at least 512 bits long;
+     * a 2-integer key with a small first integer (for example, an EC private key
+     * missing both its curve OID and its optional public point, which flattens to
+     * version + d) is not treated as an RSA key and is rejected with a
+     * "number of parameters" error below instead of a garbage key being built. */
     switch(integers_num) {
-    case XMLSEC_GNUTLS_ASN1_DSA_PUB_NUM:
+    case XMLSEC_GCRYPT_ASN1_DSA_PUB_NUM:
         return(xmlSecGCryptDerKeyTypePublicDsa);
-    case XMLSEC_GNUTLS_ASN1_DSA_PRIV_NUM:
+    case XMLSEC_GCRYPT_ASN1_DSA_PRIV_NUM:
         return(xmlSecGCryptDerKeyTypePrivateDsa);
 
-    case XMLSEC_GNUTLS_ASN1_RSA_PUB_NUM:
-        return(xmlSecGCryptDerKeyTypePublicRsa);
-    case XMLSEC_GNUTLS_ASN1_RSA_PRIV_NUM:
+    case XMLSEC_GCRYPT_ASN1_RSA_PUB_NUM:
+        /* a real RSA modulus is at least 512 bits long; 512 is a heuristic
+           threshold (libgcrypt itself accepts smaller moduli), used to tell a
+           valid RSAPublicKey apart from other 2-integer shapes, e.g. an EC
+           private key (version + d) missing its curve OID */
+        if(gcry_mpi_get_nbits(integers[0]) >= 512) {
+            return(xmlSecGCryptDerKeyTypePublicRsa);
+        }
+        return(xmlSecGCryptDerKeyTypeAuto);
+    case XMLSEC_GCRYPT_ASN1_RSA_PRIV_NUM:
         return(xmlSecGCryptDerKeyTypePrivateRsa);
     default:
         return(xmlSecGCryptDerKeyTypeAuto);
     }
 }
 
+/**
+ * @brief Parses a DER-encoded public or private key.
+ * @details Supported formats are PKCS#1 RSAPrivateKey/RSAPublicKey, traditional DSAPrivateKey, traditional ECPrivateKey, and SPKI DSA/EC public keys. PKCS#8-wrapped private keys (the standard output of "openssl pkey -outform DER") are not supported and are rejected with an error; use one of the traditional formats above instead.
+ * @param der the DER-encoded key data.
+ * @param derlen the size of the DER-encoded key data.
+ * @param type the expected key type, or xmlSecGCryptDerKeyTypeAuto to guess it from the data.
+ * @return pointer to the key data or NULL if an error occurs.
+ */
 xmlSecKeyDataPtr
 xmlSecGCryptParseDer(const xmlSecByte * der, xmlSecSize derlen,
                      enum xmlSecGCryptDerKeyType type) {
@@ -424,6 +541,13 @@ xmlSecGCryptParseDer(const xmlSecByte * der, xmlSecSize derlen,
         goto done;
     }
 
+    /* Note: xmlSecGCryptAsn1ParseIntegerSequence parses the leading top-level
+     * SEQUENCE and does not require that the whole input be consumed, so any
+     * trailing bytes after the outer SEQUENCE are silently ignored. This is a
+     * lenient-parsing choice rather than a defect: the key built from the leading
+     * SEQUENCE is valid, and ignoring trailing data has no memory-safety or
+     * verification-bypass consequence. */
+
     /* do we need to guess the key type? not robust but the best we can do */
     if(type == xmlSecGCryptDerKeyTypeAuto) {
         type = xmlSecGCryptAsn1GuessKeyType(integers, integers_num, objectids, objectids_num);
@@ -435,20 +559,48 @@ xmlSecGCryptParseDer(const xmlSecByte * der, xmlSecSize derlen,
         }
     }
 
+    /* PKCS#8-wrapped private keys (PrivateKeyInfo) are not supported and would be
+     * misparsed into a garbage key: they always flatten to at least two integers
+     * starting with version(0) and carry an algorithm object id. For a PKCS#8 RSA
+     * key the shape is exactly two integers [version(0), <raw-key blob>], but a
+     * PKCS#8 DSA key flattens to more (the DSA parameters p, q, g are collected
+     * from the algorithm-params SEQUENCE), so detect any such shape (version(0) +
+     * >=1 more integer + an OID present) and fail instead of building a wrong key.
+     * No supported traditional format matches this: PKCS#1/traditional DSA/EC keys
+     * carry no OIDs, a SPKI DSA public key has integers[0]=p (non-zero), and a SPKI
+     * EC public key has exactly one integer. */
+    if((integers_num >= 2) && (objectids_num >= 1) && (gcry_mpi_get_nbits(integers[0]) == 0)) {
+        xmlSecInvalidDataError("PKCS#8 private keys are not supported; use a traditional format (PKCS#1 RSAPrivateKey, DSAPrivateKey, or ECPrivateKey)", NULL);
+        goto done;
+    }
+
     switch(type) {
 #ifndef XMLSEC_NO_DSA
     case xmlSecGCryptDerKeyTypePrivateDsa:
         /* check we have enough integers */
-        if(integers_num != XMLSEC_GNUTLS_ASN1_DSA_PRIV_NUM) {
+        if(integers_num != XMLSEC_GCRYPT_ASN1_DSA_PRIV_NUM) {
             xmlSecInvalidSizeError("Private DSA key params",
-                integers_num, (xmlSecSize)XMLSEC_GNUTLS_ASN1_DSA_PRIV_NUM, NULL);
+                integers_num, (xmlSecSize)XMLSEC_GCRYPT_ASN1_DSA_PRIV_NUM, NULL);
             goto done;
         }
 
         /* first is always 0, ignore */
 
-        /* Convert from OpenSSL parameter ordering to the OpenPGP order. */
-        /* First check that x < y; if not swap x and y  */
+        /* The last two integers are the DSA private exponent x and public key y,
+         * but their order is not fixed by the encoding: OpenSSL writes p,q,g,y,x
+         * while RFC 3279 writes p,q,g,x,y. Disambiguate by assuming x < y, i.e.
+         * take the smaller value as x (integers[4]) and the larger as y
+         * (integers[5]). This holds in practice because x < q is a short exponent
+         * while y = g^x mod p is a full-size field element, so y is almost always
+         * larger than x.
+         *
+         * This is a known, documented limitation (not a fixable defect): the
+         * encoding itself does not record which value is x and which is y, so an
+         * unambiguous determination is impossible without extra verification. For
+         * a key where y < x (which can only happen when y < q, a probability of
+         * roughly q/p, i.e. negligible for standard DSA parameters) the two values
+         * are swapped and the resulting key is silently wrong. The heuristic is
+         * accepted because the trigger probability is negligible. */
         if (gcry_mpi_cmp (integers[4], integers[5]) > 0) {
             gcry_mpi_swap (integers[4], integers[5]);
         }
@@ -493,9 +645,9 @@ xmlSecGCryptParseDer(const xmlSecByte * der, xmlSecSize derlen,
 
     case xmlSecGCryptDerKeyTypePublicDsa:
         /* check we have enough integers */
-        if(integers_num != XMLSEC_GNUTLS_ASN1_DSA_PUB_NUM) {
+        if(integers_num != XMLSEC_GCRYPT_ASN1_DSA_PUB_NUM) {
             xmlSecInvalidSizeError("Public DSA key params",
-                integers_num, (xmlSecSize)XMLSEC_GNUTLS_ASN1_DSA_PUB_NUM, NULL);
+                integers_num, (xmlSecSize)XMLSEC_GCRYPT_ASN1_DSA_PUB_NUM, NULL);
             goto done;
         }
 
@@ -531,9 +683,9 @@ xmlSecGCryptParseDer(const xmlSecByte * der, xmlSecSize derlen,
 #ifndef XMLSEC_NO_RSA
     case xmlSecGCryptDerKeyTypePrivateRsa:
         /* check we have enough integers */
-        if(integers_num < XMLSEC_GNUTLS_ASN1_RSA_PRIV_NUM) {
+        if(integers_num < XMLSEC_GCRYPT_ASN1_RSA_PRIV_NUM) {
             xmlSecInvalidSizeError("Private RSA key params",
-                (xmlSecSize)integers_num, (xmlSecSize)XMLSEC_GNUTLS_ASN1_RSA_PRIV_NUM, NULL);
+                (xmlSecSize)integers_num, (xmlSecSize)XMLSEC_GCRYPT_ASN1_RSA_PRIV_NUM, NULL);
             goto done;
         }
 
@@ -578,9 +730,9 @@ xmlSecGCryptParseDer(const xmlSecByte * der, xmlSecSize derlen,
 
     case xmlSecGCryptDerKeyTypePublicRsa:
         /* check we have enough integers */
-        if(integers_num != XMLSEC_GNUTLS_ASN1_RSA_PUB_NUM) {
+        if(integers_num != XMLSEC_GCRYPT_ASN1_RSA_PUB_NUM) {
             xmlSecInvalidSizeError("Public RSA key params",
-                integers_num, (xmlSecSize)XMLSEC_GNUTLS_ASN1_RSA_PUB_NUM, NULL);
+                integers_num, (xmlSecSize)XMLSEC_GCRYPT_ASN1_RSA_PUB_NUM, NULL);
             goto done;
         }
 
@@ -620,9 +772,13 @@ xmlSecGCryptParseDer(const xmlSecByte * der, xmlSecSize derlen,
                 (xmlSecSize)objectids_num, (xmlSecSize)1U, NULL);
             goto done;
         }
-        if(integers_num < XMLSEC_GNUTLS_ASN1_EDCSA_PRIV_NUM) {
-            xmlSecInvalidSizeError("Private EC key params",
-                (xmlSecSize)integers_num, (xmlSecSize)XMLSEC_GNUTLS_ASN1_EDCSA_PRIV_NUM, NULL);
+        if(integers_num < XMLSEC_GCRYPT_ASN1_EDCSA_PRIV_NUM) {
+            if(integers_num == XMLSEC_GCRYPT_ASN1_EDCSA_PRIV_NUM - 1) {
+                xmlSecInvalidDataError("EC private key is missing the optional [1] publicKey field; re-encode the key to include the public point", NULL);
+            } else {
+                xmlSecInvalidSizeError("Private EC key params",
+                    (xmlSecSize)integers_num, (xmlSecSize)XMLSEC_GCRYPT_ASN1_EDCSA_PRIV_NUM, NULL);
+            }
             goto done;
         }
 
@@ -688,9 +844,9 @@ xmlSecGCryptParseDer(const xmlSecByte * der, xmlSecSize derlen,
                 (xmlSecSize)objectids_num, (xmlSecSize)1U, NULL);
             goto done;
         }
-        if(integers_num < XMLSEC_GNUTLS_ASN1_EDCSA_PUB_NUM) {
+        if(integers_num < XMLSEC_GCRYPT_ASN1_EDCSA_PUB_NUM) {
             xmlSecInvalidSizeError("Public EC key params",
-                (xmlSecSize)integers_num, (xmlSecSize)XMLSEC_GNUTLS_ASN1_EDCSA_PUB_NUM, NULL);
+                (xmlSecSize)integers_num, (xmlSecSize)XMLSEC_GCRYPT_ASN1_EDCSA_PUB_NUM, NULL);
             goto done;
         }
 

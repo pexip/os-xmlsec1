@@ -8,7 +8,7 @@
 /**
  * @brief XML Security Library example: Decrypting an encrypted file using a custom keys manager.
  * @details Decrypts encrypted XML file using a custom files based keys manager.
- * We assume that key's name in <dsig:KeyName/> element is just
+ * We assume that key's name in <xenc:KeyName/> element is just
  * key's file name in the current folder.
  *
  * Usage:
@@ -42,6 +42,7 @@
 #include <xmlsec/xmltree.h>
 #include <xmlsec/xmlenc.h>
 #include <xmlsec/crypto.h>
+#include <xmlsec/dl.h>
 
 xmlSecKeyStoreId  files_keys_store_get_klass(void);
 xmlSecKeysMngrPtr create_files_keys_mngr(void);
@@ -49,7 +50,9 @@ int decrypt_file(xmlSecKeysMngrPtr mngr, const char* enc_file);
 
 int
 main(int argc, char **argv) {
-    xmlSecKeysMngrPtr mngr;
+    int xmlsec_initialized = 0;
+    xmlSecKeysMngrPtr mngr = NULL;
+    int res = -1;
 #ifndef XMLSEC_NO_XSLT
     xsltSecurityPrefsPtr xsltSecPrefs = NULL;
 #endif /* XMLSEC_NO_XSLT */
@@ -81,13 +84,13 @@ main(int argc, char **argv) {
     /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Check loaded library version */
     if(xmlSecCheckVersion() != 1) {
         fprintf(stderr, "Error: loaded xmlsec library version is not compatible.\n");
-        return(-1);
+        goto done;
     }
 
     /* Load default crypto engine if we are supporting dynamic
@@ -100,61 +103,66 @@ main(int argc, char **argv) {
         fprintf(stderr, "Error: unable to load default xmlsec-crypto library. Make sure\n"
                         "that you have it installed and check shared libraries path\n"
                         "(LD_LIBRARY_PATH and/or LTDL_LIBRARY_PATH) environment variables.\n");
-        return(-1);
+        goto done;
     }
 #endif /* XMLSEC_CRYPTO_DYNAMIC_LOADING */
 
     /* Init crypto library */
     if(xmlSecCryptoAppInit(NULL) < 0) {
         fprintf(stderr, "Error: crypto initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Init xmlsec-crypto library */
     if(xmlSecCryptoInit() < 0) {
         fprintf(stderr, "Error: xmlsec-crypto initialization failed.\n");
-        return(-1);
+        goto done;
     }
+    xmlsec_initialized = 1;
 
     /* create keys manager and load keys */
     mngr = create_files_keys_mngr();
     if(mngr == NULL) {
-        return(-1);
+        goto done;
     }
 
+    /* decrypt file */
     if(decrypt_file(mngr, argv[1]) < 0) {
-        xmlSecKeysMngrDestroy(mngr);
-        return(-1);
+        goto done;
     }
 
+    /* success! */
+    res = 0;
+
+done:
     /* destroy keys manager */
-    xmlSecKeysMngrDestroy(mngr);
+    if(mngr != NULL) {
+        xmlSecKeysMngrDestroy(mngr);
+    }
 
-    /* Shutdown xmlsec-crypto library */
-    xmlSecCryptoShutdown();
+    /* shutdown xmlsec-crypto library and xmlsec itself */
+    if (xmlsec_initialized != 0) {
+        xmlSecCryptoShutdown();
+        xmlSecCryptoAppShutdown();
+        xmlSecShutdown();
+    }
 
-    /* Shutdown crypto library */
-    xmlSecCryptoAppShutdown();
-
-    /* Shutdown XMLSec */
-    xmlSecShutdown();
-
-    /* Shutdown LibXSLT / LibXML2*/
+    /* shutdown LibXSLT / LibXML2 */
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
 #endif /* XMLSEC_NO_XSLT */
     xmlCleanupParser();
 
-    return(0);
+    return(res);
 }
 
 /**
- * @brief Decrypts an encrypted XML file using a DES key from keys manager.
- * @details Decrypts the XML file #enc_file using DES key from #key_file and
+ * @brief Decrypts an encrypted XML file using a keys manager.
+ * @details Decrypts the XML file #enc_file using keys from the keys manager and
  * prints results to stdout.
  * @param mngr the pointer to keys manager.
- * @param enc_file the encrypted XML  file name.
+ * @param enc_file the encrypted XML file name.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
@@ -167,8 +175,12 @@ decrypt_file(xmlSecKeysMngrPtr mngr, const char* enc_file) {
     assert(mngr);
     assert(enc_file);
 
-    /* load template */
+    /* load encrypted file */
+#if LIBXML_VERSION >= 21300
+    doc = xmlReadFile(enc_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT | XML_PARSE_NO_XXE);
+#else /* LIBXML_VERSION >= 21300 */
     doc = xmlReadFile(enc_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
+#endif /* LIBXML_VERSION >= 21300 */
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", enc_file);
         goto done;
@@ -197,15 +209,21 @@ decrypt_file(xmlSecKeysMngrPtr mngr, const char* enc_file) {
     /* print decrypted data to stdout */
     if(encCtx->resultReplaced != 0) {
         fprintf(stdout, "Decrypted XML data:\n");
-        xmlDocDump(stdout, doc);
+        if(xmlDocDump(stdout, doc) < 0) {
+            fprintf(stderr, "Error: failed to write the decrypted document to stdout\n");
+            goto done;
+        }
     } else {
         fprintf(stdout, "Decrypted binary data (" XMLSEC_SIZE_FMT " bytes):\n",
             xmlSecBufferGetSize(encCtx->result));
         if(xmlSecBufferGetData(encCtx->result) != NULL) {
-            fwrite(xmlSecBufferGetData(encCtx->result),
-                  1,
-                  xmlSecBufferGetSize(encCtx->result),
-                  stdout);
+            if(fwrite(xmlSecBufferGetData(encCtx->result),
+                      1,
+                      xmlSecBufferGetSize(encCtx->result),
+                      stdout) != xmlSecBufferGetSize(encCtx->result)) {
+                fprintf(stderr, "Error: failed to write the decrypted data to stdout\n");
+                goto done;
+            }
         }
     }
     fprintf(stdout, "\n");
@@ -274,9 +292,9 @@ create_files_keys_mngr(void) {
 /******************************************************************************
  *
  * Files Keys Store: we assume that key's name (content of the
- * <dsig:KeyName/> element is a name of the file with a key (in the
+ * <xenc:KeyName/> element) is a name of the file with a key (in the
  * current folder).
- * Attention: this probably not a good solution for high traffic systems.
+ * Attention: this is probably not a good solution for high traffic systems.
  *
   *****************************************************************************/
 static xmlSecKeyPtr             files_keys_store_find_key       (xmlSecKeyStorePtr store,
@@ -310,7 +328,7 @@ files_keys_store_get_klass(void) {
  * @brief Finds a key in the files-based keys store.
  * @details Looks up a key in #store. The caller is responsible for destroying
  * the returned key with #xmlSecKeyDestroy.
- * @param store the pointer to simple keys store.
+ * @param store the pointer to the files-based keys store.
  * @param name the desired key name.
  * @param keyInfoCtx the pointer to <dsig:KeyInfo/> node processing context.
  * @return pointer to key or NULL if key not found or an error occurs.
@@ -340,14 +358,14 @@ files_keys_store_find_key(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKe
     }
 
     if((keyInfoCtx->keyReq.keyId == xmlSecKeyDataDsaId) || (keyInfoCtx->keyReq.keyId == xmlSecKeyDataRsaId)) {
-        /* load key from a pem file, if key is not found then it's an error (is it?) */
+        /* load key from a pem file, if key is not found then it's an error */
         key = xmlSecCryptoAppKeyLoadEx((const char*)name, xmlSecKeyDataTypePrivate, xmlSecKeyDataFormatPem, NULL, NULL, NULL);
         if(key == NULL) {
-            fprintf(stderr,"Error: failed to load public pem key from \"%s\"\n", name);
+            fprintf(stderr,"Error: failed to load private pem key from \"%s\"\n", name);
             return(NULL);
         }
     } else {
-        /* otherwise it's a binary key, if key is not found then it's an error (is it?) */
+        /* otherwise it's a binary key, if key is not found then it's an error */
         key = xmlSecKeyReadBinaryFile(keyInfoCtx->keyReq.keyId, (const char*)name);
         if(key == NULL) {
             fprintf(stderr,"Error: failed to load key from binary file \"%s\"\n", name);

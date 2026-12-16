@@ -111,7 +111,7 @@ static void             xmlSecNssKeyDataX509DebugDump   (xmlSecKeyDataPtr data,
 static void             xmlSecNssKeyDataX509DebugXmlDump(xmlSecKeyDataPtr data,
                                                          FILE* output);
 
-typedef struct _xmlSecNssKeyDataX509Context {
+typedef struct _xmlSecNssDataX509Context {
     xmlSecSize crtPos;
     xmlSecSize crtSize;
     xmlSecSize crlPos;
@@ -140,7 +140,7 @@ static xmlSecKeyDataKlass xmlSecNssKeyDataX509Klass = {
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    xmlSecNssKeyDataX509Initialize,             /* xmlSecKeyDataInitializeMethod initialize; */
+    xmlSecNssKeyDataX509Initialize,             /* xmlSecKeyDataInitMethod initialize; */
     xmlSecNssKeyDataX509Duplicate,              /* xmlSecKeyDataDuplicateMethod duplicate; */
     xmlSecNssKeyDataX509Finalize,               /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
@@ -219,6 +219,85 @@ xmlSecNssKeyDataX509GetCrls(xmlSecKeyDataPtr data) {
     return(ctx->crlsList);
 }
 
+/* Verifies the CRLs attached to @p data with @p store and copies the verified
+ * ones to a new NULL-terminated array of borrowed CERTSignedCrl* pointers.
+ * The CRLs that fail verification are silently skipped.
+ * Returns 0 on success, -1 on error; *res receives the new array (the caller
+ * must free it with xmlFree()) or NULL if there are no CRLs or none of them was
+ * verified. */
+int
+xmlSecNssX509DataVerifyAndCopyKeyInfoCrls(
+    xmlSecKeyDataStorePtr store,
+    xmlSecKeyDataPtr data,
+    xmlSecKeyInfoCtxPtr keyInfoCtx,
+    const CERTSignedCrl* const** res
+) {
+    xmlSecNssX509CrlNodePtr cur;
+    xmlSecNssX509CrlNodePtr crlsList;
+    const CERTSignedCrl** arr;
+    xmlSecSize numCrls = 0;
+    xmlSecSize numVerified = 0;
+    int ret;
+
+    xmlSecAssert2(store != NULL, -1);
+    xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(keyInfoCtx != NULL, -1);
+    xmlSecAssert2(res != NULL, -1);
+    xmlSecAssert2(*res == NULL, -1);
+
+    *res = NULL;
+
+    crlsList = xmlSecNssKeyDataX509GetCrls(data);
+    if(crlsList == NULL) {
+        return(0);
+    }
+
+    /* count the CRLs */
+    for(cur = crlsList; cur != NULL; cur = cur->next) {
+        if(cur->crl != NULL) {
+            ++numCrls;
+        }
+    }
+    if(numCrls == 0) {
+        return(0);
+    }
+
+    arr = (const CERTSignedCrl**)xmlMalloc((numCrls + 1) * sizeof(CERTSignedCrl*));
+    if(arr == NULL) {
+        xmlSecMallocError((numCrls + 1) * sizeof(CERTSignedCrl*), NULL);
+        return(-1);
+    }
+
+    /* verify each CRL and keep the verified ones */
+    for(cur = crlsList; cur != NULL; cur = cur->next) {
+        if(cur->crl == NULL) {
+            continue;
+        }
+        ret = xmlSecNssX509StoreVerifyCrl(store, cur->crl, keyInfoCtx);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecNssX509StoreVerifyCrl", NULL);
+            xmlFree(arr);
+            return(-1);
+        } else if(ret != 1) {
+            /* skip the CRLs that fail verification */
+            continue;
+        }
+        arr[numVerified] = cur->crl;
+        ++numVerified;
+    }
+    arr[numVerified] = NULL;
+
+    if(numVerified == 0) {
+        /* none of the CRLs was verified, nothing to report */
+        xmlFree(arr);
+    } else {
+        *res = arr;
+    }
+
+    /* success */
+    return(0);
+}
+
 static CERTCertListNode*
 xmlSecNssKeyDataX509FindCertInternal(xmlSecNssX509DataCtxPtr ctx, CERTCertificate* cert) {
     CERTCertListNode* cur;
@@ -281,11 +360,11 @@ xmlSecNssKeyDataX509AddCertInternal(xmlSecNssX509DataCtxPtr ctx, CERTCertificate
 }
 
 /**
- * @brief Adds certificate to the X509 key data and sets the it as the key's
+ * @brief Adds certificate to the X509 key data and sets it as the key's certificate in @p data.
  * @param data the pointer to X509 key data.
  * @param cert the pointer to NSS X509 certificate.
  *
- * certificate in @p data. On success, the @p data owns the cert.
+ * On success, the @p data owns the cert.
  *
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -299,12 +378,6 @@ xmlSecNssKeyDataX509AdoptKeyCert(xmlSecKeyDataPtr data, CERTCertificate* cert) {
 
     ctx = xmlSecNssX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
-
-    /* check if for some reasons same cert is used */
-    if((ctx->keyCert != NULL) && ((ctx->keyCert == cert) || (CERT_CompareCerts(cert, ctx->keyCert) == PR_TRUE))) {
-        CERT_DestroyCertificate(cert);  /* caller expects data to own the cert on success. */
-        return(0);
-    }
     xmlSecAssert2(ctx->keyCert == NULL, -1);
 
     ret = xmlSecNssKeyDataX509AddCertInternal(ctx, cert, 1); /* key cert */
@@ -334,11 +407,12 @@ xmlSecNssKeyDataX509AdoptCert(xmlSecKeyDataPtr data, CERTCertificate* cert) {
     ctx = xmlSecNssX509DataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
 
-   /* pkcs12 files sometime have key cert twice: as the key cert and as the cert in the chain */
+    /* pkcs12 files sometimes have key cert twice: as the key cert and as the cert in the chain */
     if((ctx->keyCert != NULL) && ((ctx->keyCert == cert) || (CERT_CompareCerts(cert, ctx->keyCert) == PR_TRUE))) {
         CERT_DestroyCertificate(cert); /* caller expects data to own the cert on success. */
         return(0);
     }
+
     return(xmlSecNssKeyDataX509AddCertInternal(ctx, cert, 0)); /* not a key cert */
 }
 
@@ -379,7 +453,7 @@ xmlSecNssKeyDataX509GetCert(xmlSecKeyDataPtr data, xmlSecSize pos) {
 /**
  * @brief Gets the number of certificates in @p data.
  * @param data the pointer to X509 key data.
- * @return te number of certificates in @p data.
+ * @return the number of certificates in @p data.
  */
 xmlSecSize
 xmlSecNssKeyDataX509GetCertsSize(xmlSecKeyDataPtr data) {
@@ -453,7 +527,7 @@ xmlSecNssKeyDataX509GetCrl(xmlSecKeyDataPtr data, xmlSecSize pos) {
 /**
  * @brief Gets the number of CRLs in @p data.
  * @param data the pointer to X509 key data.
- * @return te number of CRLs in @p data.
+ * @return the number of CRLs in @p data.
  */
 xmlSecSize
 xmlSecNssKeyDataX509GetCrlsSize(xmlSecKeyDataPtr data) {
@@ -519,7 +593,7 @@ xmlSecNssKeyDataX509Duplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
     xmlSecAssert2(ctxDst->certsList == NULL, -1);
     xmlSecAssert2(ctxDst->crlsList == NULL, -1);
 
-    /* crts */
+    /* certs */
     if(ctxSrc->certsList != NULL) {
         CERTCertListNode* cur;
         CERTCertificate* cert;
@@ -597,6 +671,7 @@ xmlSecNssKeyDataX509XmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
         return(0);
     }
 
+    /* if not, then try to extract the key from certificates */
     ret = xmlSecNssVerifyAndAdoptX509KeyData(key, data, keyInfoCtx);
     if(ret < 0) {
         xmlSecInternalError("xmlSecNssVerifyAndAdoptX509KeyData", xmlSecKeyDataKlassGetName(id));
@@ -607,7 +682,7 @@ xmlSecNssKeyDataX509XmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
         xmlSecKeyDataDestroy(data);
         return(0);
     }
-    data = NULL; /* owned by data now */
+    data = NULL; /* owned by key now */
 
     /* success */
     return(0);
@@ -719,8 +794,13 @@ xmlSecNssKeyDataX509DebugXmlDump(xmlSecKeyDataPtr data, FILE* output) {
 
 /* xmlSecKeyDataX509Read: 0 on success and a negative value otherwise */
 static int
-xmlSecNssKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x509Value,
-                         xmlSecKeysMngrPtr keysMngr, unsigned int flags) {
+xmlSecNssKeyDataX509Read(
+    xmlSecKeyDataPtr data,
+    xmlSecKeyX509DataValuePtr x509Value,
+    xmlSecKeysMngrPtr keysMngr,
+    unsigned int flags
+) {
+    CERTCertDBHandle *certDb;
     CERTCertificate* cert = NULL;
     CERTSignedCrl* crl = NULL;
     int ret;
@@ -731,9 +811,15 @@ xmlSecNssKeyDataX509Read(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x509Va
     xmlSecAssert2(x509Value != NULL, -1);
     xmlSecAssert2(keysMngr != NULL, -1);
 
+    certDb = CERT_GetDefaultCertDB();
+    if(certDb == NULL) {
+        xmlSecNssError("CERT_GetDefaultCertDB", xmlSecKeyDataGetName(data));
+        goto done;
+    }
+
     /* read CRT or CRL */
     if(xmlSecBufferGetSize(&(x509Value->cert)) > 0) {
-        cert = xmlSecNssX509CertDerRead(CERT_GetDefaultCertDB(),
+        cert = xmlSecNssX509CertDerRead(certDb,
             xmlSecBufferGetData(&(x509Value->cert)),
             xmlSecBufferGetSize(&(x509Value->cert))
         );
@@ -877,14 +963,14 @@ xmlSecNssKeyDataX509Write(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x509V
 
             x509Value->issuerName = xmlSecNssX509NameWrite(&(cert->issuer));
             if(x509Value->issuerName == NULL) {
-                xmlSecInternalError2("xmlSecNssX509NameWrite(ssuer)",
+                xmlSecInternalError2("xmlSecNssX509NameWrite(issuer)",
                     xmlSecKeyDataGetName(data),
                     "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
                 return(-1);
             }
             x509Value->issuerSerial = xmlSecX509SerialNumberWrite(cert->serialNumber.data, (xmlSecSize)cert->serialNumber.len);
             if(x509Value->issuerSerial == NULL) {
-                xmlSecInternalError2("xmlSecX509SerialNumberWrite(serialNumber))",
+                xmlSecInternalError2("xmlSecX509SerialNumberWrite(serialNumber)",
                     xmlSecKeyDataGetName(data),
                     "pos=" XMLSEC_SIZE_FMT, ctx->crtPos);
                 return(-1);
@@ -910,7 +996,7 @@ xmlSecNssKeyDataX509Write(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x509V
             return(-1);
         }
 
-        if((content & XMLSEC_X509DATA_CRL_NODE) != 0) {
+        if(XMLSEC_X509DATA_HAS_EMPTY_NODE(content, XMLSEC_X509DATA_CRL_NODE)) {
             ret = xmlSecNssX509SECItemWrite(crl->derCrl, &(x509Value->crl));
             if(ret < 0) {
                 xmlSecInternalError2("xmlSecNssX509SECItemWrite(crl)",
@@ -931,12 +1017,13 @@ xmlSecNssKeyDataX509Write(xmlSecKeyDataPtr data, xmlSecKeyX509DataValuePtr x509V
 
 /* returns 1 if cert was found and verified and also data was adopted, 0 if not, or negative value if an error occurs */
 static int
-xmlSecNssVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data,  xmlSecKeyInfoCtxPtr keyInfoCtx) {
+xmlSecNssVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data, xmlSecKeyInfoCtxPtr keyInfoCtx) {
     xmlSecNssX509DataCtxPtr ctx;
     xmlSecKeyDataStorePtr x509Store;
     xmlSecKeyDataPtr keyValue;
     CERTCertificate* cert;
     CERTCertificate* keyCert;
+    const CERTSignedCrl* const* keyInfoCrls = NULL;
     int ret;
     SECStatus status;
     PRTime notBefore, notAfter;
@@ -961,7 +1048,20 @@ xmlSecNssVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data,  xml
         xmlSecInternalError("xmlSecKeysMngrGetDataStore", xmlSecKeyDataGetName(data));
         return(-1);
     }
-    cert = xmlSecNssX509StoreVerify(x509Store, ctx->certsList, keyInfoCtx);
+
+    /* verify the key-info CRLs and keep the verified ones for the revocation
+     * checks in xmlSecNssX509StoreVerify; the CRLs that fail verification
+     * are skipped */
+    ret = xmlSecNssX509DataVerifyAndCopyKeyInfoCrls(x509Store, data, keyInfoCtx, &keyInfoCrls);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecNssX509DataVerifyAndCopyKeyInfoCrls", xmlSecKeyDataGetName(data));
+        return(-1);
+    }
+
+    cert = xmlSecNssX509StoreVerifyCerts(x509Store, ctx->certsList, keyInfoCrls, keyInfoCtx);
+    if(keyInfoCrls != NULL) {
+        xmlFree((void*)keyInfoCrls);
+    }
     if(cert == NULL) {
         /* check if we want to fail if cert is not found */
         if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_STOP_ON_INVALID_CERT) != 0) {
@@ -981,7 +1081,7 @@ xmlSecNssVerifyAndAdoptX509KeyData(xmlSecKeyPtr key, xmlSecKeyDataPtr data,  xml
     }
     ret = xmlSecNssKeyDataX509AdoptKeyCert(data, keyCert);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecNssX509CertGetKey", xmlSecKeyDataGetName(data));
+        xmlSecInternalError("xmlSecNssKeyDataX509AdoptKeyCert", xmlSecKeyDataGetName(data));
         CERT_DestroyCertificate(keyCert);
         return(-1);
     }
@@ -1065,7 +1165,10 @@ xmlSecNssX509CertGetKey(CERTCertificate* cert) {
         return(NULL);
     }
 
-    /* see if we can find private key too for this cert */
+    /* Look for a matching private key too. A NULL result is acceptable: it means no
+     * private key is associated with this cert (this function primarily extracts the
+     * public key), and xmlSecNssPKIAdoptKey handles a NULL privkey by yielding a
+     * public-key-only key. */
     privkey = PK11_FindKeyByAnyCert(cert, NULL);
 
     data = xmlSecNssPKIAdoptKey(privkey, pubkey);
@@ -1175,8 +1278,12 @@ xmlSecNssX509CertReadCallback(void *arg, SECItem **certs, int numcerts) {
     xmlSecAssert2(result->arena != NULL, SECFailure);
     xmlSecAssert2(numcerts > 0, SECFailure);
     xmlSecAssert2(certs != NULL, SECFailure);
-    xmlSecAssert2((*certs) != NULL, SECFailure);
+    xmlSecAssert2(certs[0] != NULL, SECFailure);
 
+    if(result->cert.data != NULL) {
+        /* we are going to get the first cert and ignore the rest. */
+        return(SECSuccess);
+    }
     return SECITEM_CopyItem(result->arena, &(result->cert), *certs);
 }
 
@@ -1199,6 +1306,8 @@ xmlSecNssX509CertPemRead(CERTCertDBHandle *handle, xmlSecByte* buf, xmlSecSize s
         xmlSecNssError("PORT_NewArena", NULL);
         return(NULL);
     }
+    memset(&(result.cert), 0, sizeof(result.cert));
+    result.cert.type = siBuffer;
 
     rv = CERT_DecodeCertPackage((char*)buf, len, xmlSecNssX509CertReadCallback, (void *)(&result));
     if(rv != SECSuccess) {
@@ -1296,8 +1405,8 @@ xmlSecNssX509CertDebugDump(CERTCertificate* cert, FILE* output) {
     xmlSecAssert(cert != NULL);
     xmlSecAssert(output != NULL);
 
-    fprintf(output, "==== Subject Name: %s\n", cert->subjectName);
-    fprintf(output, "==== Issuer Name: %s\n", cert->issuerName);
+    fprintf(output, "==== Subject Name: %s\n", (cert->subjectName != NULL) ? cert->subjectName : "");
+    fprintf(output, "==== Issuer Name: %s\n", (cert->issuerName != NULL) ? cert->issuerName : "");
     sn = &(cert->serialNumber);
 
     for (i = 0; i < sn->len; i++) {
@@ -1398,9 +1507,18 @@ xmlSecNssX509CrlListAdoptCrl(xmlSecNssX509CrlNodePtr * head, CERTSignedCrl* crl)
     }
 
     memset(crlnode, 0, sizeof(xmlSecNssX509CrlNode));
-    crlnode->next = (*head);
     crlnode->crl = crl;
-    (*head) = crlnode;
+
+    /* append to the tail to preserve the order in which the CRLs are read */
+    if((*head) == NULL) {
+        (*head) = crlnode;
+    } else {
+        xmlSecNssX509CrlNodePtr cur = (*head);
+        while(cur->next != NULL) {
+            cur = cur->next;
+        }
+        cur->next = crlnode;
+    }
     return(0);
 }
 
@@ -1429,7 +1547,7 @@ static xmlSecKeyDataKlass xmlSecNssKeyDataRawX509CertKlass = {
     xmlSecDSigNs,                               /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    NULL,                                       /* xmlSecKeyDataInitializeMethod initialize; */
+    NULL,                                       /* xmlSecKeyDataInitMethod initialize; */
     NULL,                                       /* xmlSecKeyDataDuplicateMethod duplicate; */
     NULL,                                       /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
@@ -1464,9 +1582,13 @@ xmlSecNssKeyDataRawX509CertGetKlass(void) {
 }
 
 static int
-xmlSecNssKeyDataRawX509CertBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
-                                    const xmlSecByte* buf, xmlSecSize bufSize,
-                                    xmlSecKeyInfoCtxPtr keyInfoCtx) {
+xmlSecNssKeyDataRawX509CertBinRead(
+    xmlSecKeyDataId id,
+    xmlSecKeyPtr key,
+    const xmlSecByte* buf, xmlSecSize bufSize,
+    xmlSecKeyInfoCtxPtr keyInfoCtx
+) {
+    CERTCertDBHandle *certDb;
     xmlSecKeyDataPtr data;
     CERTCertificate* cert;
     int ret;
@@ -1477,7 +1599,13 @@ xmlSecNssKeyDataRawX509CertBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
     xmlSecAssert2(bufSize > 0, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
 
-    cert = xmlSecNssX509CertDerRead(CERT_GetDefaultCertDB(), (xmlSecByte*)buf, bufSize);
+    certDb = CERT_GetDefaultCertDB();
+    if(certDb == NULL) {
+        xmlSecNssError("CERT_GetDefaultCertDB", NULL);
+        return(-1);
+    }
+
+    cert = xmlSecNssX509CertDerRead(certDb, (xmlSecByte*)buf, bufSize);
     if(cert == NULL) {
         xmlSecInternalError("xmlSecNssX509CertDerRead", NULL);
         return(-1);
@@ -1509,10 +1637,15 @@ xmlSecNssKeyDataRawX509CertBinRead(xmlSecKeyDataId id, xmlSecKeyPtr key,
         xmlSecKeyDataDestroy(data);
         return(0);
     }
-    data = NULL; /* owned by data now */
+    data = NULL; /* owned by key now */
 
     /* success */
     return(0);
 }
+
+#else /* XMLSEC_NO_X509 */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_X509 */

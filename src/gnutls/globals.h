@@ -8,8 +8,8 @@
 /**
  * @brief Internal global header for GnuTLS used during compilation.
  */
-#ifndef __XMLSEC_GLOBALS_H__
-#define __XMLSEC_GLOBALS_H__
+#ifndef XMLSEC_GNUTLS_GLOBALS_H
+#define XMLSEC_GNUTLS_GLOBALS_H
 
 /**
  * Use autoconf defines if present.
@@ -18,14 +18,26 @@
 #include "config.h"
 #endif /* HAVE_CONFIG_H */
 
+#include <gnutls/gnutls.h>
+
+
+#ifndef IN_XMLSEC_CRYPTO
 #define IN_XMLSEC_CRYPTO
+#endif /* IN_XMLSEC_CRYPTO */
+
+#ifndef XMLSEC_PRIVATE
 #define XMLSEC_PRIVATE
+#endif /* XMLSEC_PRIVATE */
+
 
 /* Include common error helper macros. */
 #include "../errors_helpers.h"
 
 
-/** Max digest size */
+/**
+ * @brief Maximum digest size for the GnuTLS backend.
+ * @details The maximum digest size (in bytes) supported by the GnuTLS backend.
+ */
 #define XMLSEC_GNUTLS_MAX_DIGEST_SIZE 128
 
 /**
@@ -33,41 +45,43 @@
  * @details Macro. The XMLSec library macro for reporting GnuTLS errors.
  * @param errorFunction the failed function name.
  * @param errCode the GnuTLS error code.
- * @param errorObject the error specific error object (e.g. transform, key data, etc).
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
  */
-#define xmlSecGnuTLSError(errorFunction, errCode, errorObject)  \
-    {                                                       \
-        const char* message = gnutls_strerror((errCode));   \
-        xmlSecError(XMLSEC_ERRORS_HERE,                     \
-                    (const char*)(errorObject),             \
-                    (errorFunction),                        \
-                    XMLSEC_ERRORS_R_CRYPTO_FAILED,          \
-                   "gnutls error: %d: %s",             \
-                    (errCode),                              \
-                    xmlSecErrorsSafeString(message)     \
-        );                                                  \
-    }
+#define xmlSecGnuTLSError(errorFunction, errCode, errorObject)             \
+    do {                                                                   \
+        const int _gnutls_errCode = (errCode);                             \
+        const char* _gnutls_message = gnutls_strerror(_gnutls_errCode);    \
+        xmlSecError(XMLSEC_ERRORS_HERE,                                    \
+                    (const char*)(errorObject),                            \
+                    (errorFunction),                                       \
+                    XMLSEC_ERRORS_R_CRYPTO_FAILED,                         \
+                    "gnutls error: %d: %s",                                \
+                    (_gnutls_errCode),                                     \
+                    xmlSecErrorsSafeString(_gnutls_message)                \
+        );                                                                 \
+    } while(0)
 
 /**
  * @brief Macro. Reports GnuTLS crypto errors.
  * @details Macro. The XMLSec library macro for reporting GnuTLS errors.
  * @param errorFunction the failed function name.
  * @param errCode the GnuTLS error code.
- * @param errorObject the error specific error object (e.g. transform, key data, etc).
- * @param msg the extra message.
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
+ * @param msg the extra message (must be a string literal, it is concatenated with the backend error suffix at compile time).
  * @param param the extra message param.
  */
-#define xmlSecGnuTLSError2(errorFunction, errCode, errorObject, msg, param)  \
-    {                                                       \
-        const char* message = gnutls_strerror((errCode));   \
-        xmlSecError(XMLSEC_ERRORS_HERE,                     \
-                    (const char*)(errorObject),             \
-                    (errorFunction),                        \
-                    XMLSEC_ERRORS_R_CRYPTO_FAILED,          \
-                    msg  "; gnutls error: %d: %s",          \
-                    (param),                                \
-                    (errCode),                              \
-                    xmlSecErrorsSafeString(message)         \
-        );                                                  \
-    }
-#endif /* ! __XMLSEC_GLOBALS_H__ */
+#define xmlSecGnuTLSError2(errorFunction, errCode, errorObject, msg, param) \
+    do {                                                                    \
+        const int _gnutls_errCode = (errCode);                              \
+        const char* _gnutls_message = gnutls_strerror(_gnutls_errCode);     \
+        xmlSecError(XMLSEC_ERRORS_HERE,                                     \
+                    (const char*)(errorObject),                             \
+                    (errorFunction),                                        \
+                    XMLSEC_ERRORS_R_CRYPTO_FAILED,                          \
+                    msg "; gnutls error: %d: %s",                           \
+                    (param),                                                \
+                    (_gnutls_errCode),                                      \
+                    xmlSecErrorsSafeString(_gnutls_message)                 \
+        );                                                                  \
+    } while(0)
+#endif /* XMLSEC_GNUTLS_GLOBALS_H */

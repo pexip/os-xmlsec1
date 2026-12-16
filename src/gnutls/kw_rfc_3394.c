@@ -7,7 +7,7 @@
  */
 /**
  * @addtogroup xmlsec_gnutls_crypto
- * @brief AES/Camellia Key Transport (RFC 3394) implementation for GnuTLS.
+ * @brief AES/Camellia Key Wrap (RFC 3394) implementation for GnuTLS.
  */
 #if !defined(XMLSEC_NO_AES) || !defined(XMLSEC_NO_CAMELLIA)
 #include "globals.h"
@@ -93,7 +93,7 @@ static int      xmlSecGnuTLSKWRfc3394Execute                   (xmlSecTransformP
                                                                 int last,
                                                                 xmlSecTransformCtxPtr transformCtx);
 
-/* Helper macros to define the transform klass */
+/* Helper macro to define the transform klass */
 #define XMLSEC_GNUTLS_KW_RFC3394_KLASS(name)                                                            \
 static xmlSecTransformKlass xmlSecGnuTLS ## name ## Klass = {                                           \
     sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */                              \
@@ -121,6 +121,8 @@ static xmlSecTransformKlass xmlSecGnuTLS ## name ## Klass = {                   
 
 static int
 xmlSecGnuTLSKWRfc3394CheckId(xmlSecTransformPtr transform) {
+    xmlSecAssert2(transform != NULL, 0);
+
 #ifndef XMLSEC_NO_AES
     if(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformKWAes128Id) ||
        xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformKWAes192Id) ||
@@ -187,20 +189,20 @@ xmlSecGnuTLSKWRfc3394Initialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_CAMELLIA */
 
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         xmlSecGnuTLSKWRfc3394Finalize(transform);
         return(-1);
     }
 
     /* get and check block / iv sizes */
     ctx->blockSize = gnutls_cipher_get_block_size(ctx->algorithm);
-    if((ctx->blockSize <= 0) || (ctx->blockSize > XMLSEC_KW_RFC3394_BLOCK_SIZE)) {
+    if((ctx->blockSize == 0) || (ctx->blockSize > XMLSEC_KW_RFC3394_BLOCK_SIZE)) {
         xmlSecGnuTLSError2("gnutls_cipher_get_block_size", 0, NULL, "blockSize=" XMLSEC_SIZE_FMT, ctx->blockSize);
         xmlSecGnuTLSKWRfc3394Finalize(transform);
         return(-1);
     }
     ctx->ivSize = gnutls_cipher_get_iv_size(ctx->algorithm);
-    if((ctx->ivSize <= 0) || (ctx->ivSize > XMLSEC_KW_RFC3394_BLOCK_SIZE)) {
+    if((ctx->ivSize == 0) || (ctx->ivSize > XMLSEC_KW_RFC3394_BLOCK_SIZE)) {
         xmlSecGnuTLSError2("gnutls_cipher_get_iv_size", 0, NULL, "ivSize=" XMLSEC_SIZE_FMT, ctx->ivSize);
         xmlSecGnuTLSKWRfc3394Finalize(transform);
         return(-1);
@@ -236,7 +238,7 @@ xmlSecGnuTLSKWRfc3394Finalize(xmlSecTransformPtr transform) {
 }
 
 static int
-xmlSecGnuTLSKWRfc3394SetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecGnuTLSKWRfc3394SetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecGnuTLSKWRfc3394CtxPtr ctx;
     int ret;
 
@@ -246,7 +248,7 @@ xmlSecGnuTLSKWRfc3394SetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr ke
     ctx = xmlSecGnuTLSKWRfc3394GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
 
-    ret = xmlSecTransformKWRfc3394SetKeyReq(transform, &(ctx->parentCtx),keyReq);
+    ret = xmlSecTransformKWRfc3394SetKeyReq(transform, &(ctx->parentCtx), keyReq);
     if(ret < 0) {
         xmlSecInternalError("xmlSecTransformKWRfc3394SetKeyReq", xmlSecTransformGetName(transform));
         return(-1);
@@ -270,6 +272,17 @@ xmlSecGnuTLSKWRfc3394SetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
         xmlSecInternalError("xmlSecTransformKWRfc3394SetKey", xmlSecTransformGetName(transform));
         return(-1);
     }
+
+    /*
+     * The cached cipher was created from the previous key material;
+     * release it so it is re-created with the new key on the next
+     * block operation.
+     */
+    if(ctx->cipher != NULL) {
+        gnutls_cipher_deinit(ctx->cipher);
+        ctx->cipher = NULL;
+    }
+
     return(0);
 }
 
@@ -281,7 +294,7 @@ xmlSecGnuTLSKWRfc3394Execute(xmlSecTransformPtr transform, int last,
 
     xmlSecAssert2(xmlSecGnuTLSKWRfc3394CheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSKWRfc3394Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSKWRfc3394GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -293,7 +306,8 @@ xmlSecGnuTLSKWRfc3394Execute(xmlSecTransformPtr transform, int last,
     }
     return(0);
 }
-static unsigned char g_zero_iv[XMLSEC_KW_RFC3394_BLOCK_SIZE] =
+
+static unsigned char xmlSecGnuTLSKWRfc3394ZeroIv[XMLSEC_KW_RFC3394_BLOCK_SIZE] =
     { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 static int
@@ -346,8 +360,7 @@ xmlSecGnuTLSKWRfc3394BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte
     xmlSecAssert2(ctx->ivSize > 0, -1);
     xmlSecAssert2(ctx->ivSize <= XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
     xmlSecAssert2(ctx->blockSize > 0, -1);
-    xmlSecAssert2(inSize >= ctx->blockSize, -1);
-    xmlSecAssert2((inSize % ctx->blockSize) == 0, -1);
+    xmlSecAssert2(inSize == ctx->blockSize, -1);
 
     if(ctx->cipher == NULL) {
         ret = xmlSecGnuTLSKWRfc3394InitCipher(ctx);
@@ -359,11 +372,11 @@ xmlSecGnuTLSKWRfc3394BlockEncrypt(xmlSecTransformPtr transform, const xmlSecByte
     xmlSecAssert2(ctx->cipher != NULL, -1);
 
     /* always reset to zero IV for each block */
-    gnutls_cipher_set_iv(ctx->cipher, g_zero_iv, ctx->ivSize);
+    gnutls_cipher_set_iv(ctx->cipher, xmlSecGnuTLSKWRfc3394ZeroIv, ctx->ivSize);
 
     err = gnutls_cipher_encrypt2(ctx->cipher, in, inSize, out, outSize);
     if(err != GNUTLS_E_SUCCESS) {
-        xmlSecGnuTLSError("gnutls_cipher_encrypt2", err,  xmlSecTransformGetName(transform));
+        xmlSecGnuTLSError("gnutls_cipher_encrypt2", err, xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -376,7 +389,7 @@ static int
 xmlSecGnuTLSKWRfc3394BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte * in, xmlSecSize inSize,
     xmlSecByte * out, xmlSecSize outSize, xmlSecSize * outWritten)
 {
-   xmlSecGnuTLSKWRfc3394CtxPtr ctx;
+    xmlSecGnuTLSKWRfc3394CtxPtr ctx;
     int err;
     int ret;
 
@@ -392,8 +405,7 @@ xmlSecGnuTLSKWRfc3394BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte
     xmlSecAssert2(ctx->ivSize > 0, -1);
     xmlSecAssert2(ctx->ivSize <= XMLSEC_KW_RFC3394_BLOCK_SIZE, -1);
     xmlSecAssert2(ctx->blockSize > 0, -1);
-    xmlSecAssert2(inSize >= ctx->blockSize, -1);
-    xmlSecAssert2((inSize % ctx->blockSize) == 0, -1);
+    xmlSecAssert2(inSize == ctx->blockSize, -1);
 
     if(ctx->cipher == NULL) {
         ret = xmlSecGnuTLSKWRfc3394InitCipher(ctx);
@@ -405,11 +417,11 @@ xmlSecGnuTLSKWRfc3394BlockDecrypt(xmlSecTransformPtr transform, const xmlSecByte
     xmlSecAssert2(ctx->cipher != NULL, -1);
 
     /* always reset to zero IV for each block */
-    gnutls_cipher_set_iv(ctx->cipher, g_zero_iv, ctx->ivSize);
+    gnutls_cipher_set_iv(ctx->cipher, xmlSecGnuTLSKWRfc3394ZeroIv, ctx->ivSize);
 
     err = gnutls_cipher_decrypt2(ctx->cipher, in, inSize, out, outSize);
     if(err != GNUTLS_E_SUCCESS) {
-        xmlSecGnuTLSError("gnutls_cipher_decrypt2", err,  xmlSecTransformGetName(transform));
+        xmlSecGnuTLSError("gnutls_cipher_decrypt2", err, xmlSecTransformGetName(transform));
         return(-1);
     }
 
@@ -436,7 +448,6 @@ xmlSecGnuTLSTransformKWAes128GetKlass(void) {
 }
 
 XMLSEC_GNUTLS_KW_RFC3394_KLASS(KWAes192)
-
 
 /**
  * @brief The AES-192 key wrapper transform klass.

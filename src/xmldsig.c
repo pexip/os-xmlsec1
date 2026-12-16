@@ -32,6 +32,7 @@
 #include <xmlsec/errors.h>
 
 #include "cast_helpers.h"
+#include "transform_helpers.h"
 
 /******************************************************************************
  *
@@ -136,10 +137,10 @@ xmlSecDSigCtxInitialize(xmlSecDSigCtxPtr dsigCtx, xmlSecKeysMngrPtr keysMngr) {
         return(-1);
     }
     dsigCtx->keyInfoWriteCtx.mode = xmlSecKeyInfoModeWrite;
-    /* it's not wise to write private key :) */
+    /* it's not wise to write a private key :) */
     dsigCtx->keyInfoWriteCtx.keyReq.keyType = xmlSecKeyDataTypePublic;
 
-    /* initializes transforms dsigCtx */
+    /* initialize transforms dsigCtx */
     ret = xmlSecTransformCtxInitialize(&(dsigCtx->transformCtx));
     if(ret < 0) {
         xmlSecInternalError("xmlSecTransformCtxInitialize", NULL);
@@ -160,7 +161,7 @@ xmlSecDSigCtxInitialize(xmlSecDSigCtxPtr dsigCtx, xmlSecKeysMngrPtr keysMngr) {
         return(ret);
     }
 
-    dsigCtx->enabledReferenceUris = xmlSecTransformUriTypeAny;
+    dsigCtx->enabledReferenceUris = xmlSecTransformUriTypeEmpty | xmlSecTransformUriTypeSameDocument;
     return(0);
 }
 
@@ -241,11 +242,11 @@ xmlSecDSigCtxEnableSignatureTransform(xmlSecDSigCtxPtr dsigCtx, xmlSecTransformI
 /**
  * @brief Gets the pre-signature buffer for the SignedInfo element.
  * @details Gets pointer to the buffer with serialized &lt;dsig:SignedInfo/&gt; element
- * just before signature claculation (valid if and only if
- * #XMLSEC_DSIG_FLAGS_STORE_SIGNATURE context flag is set.
+ * just before signature calculation (valid if and only if
+ * #XMLSEC_DSIG_FLAGS_STORE_SIGNATURE context flag is set).
  *
  * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
- * @return 0 on success or a negative value if an error occurs.
+ * @return the pointer to the pre-signature buffer or NULL if an error occurs.
  */
 xmlSecBufferPtr
 xmlSecDSigCtxGetPreSignBuffer(xmlSecDSigCtxPtr dsigCtx) {
@@ -276,6 +277,7 @@ xmlSecDSigCtxSign(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr tmpl) {
     /* add ids for Signature nodes */
     dsigCtx->operation  = xmlSecTransformOperationSign;
     dsigCtx->status     = xmlSecDSigStatusUnknown;
+    dsigCtx->failureReason = xmlSecDSigFailureReasonUnknown;
     dsigCtx->keyInfoReadCtx.operation  = xmlSecTransformOperationSign;
     dsigCtx->keyInfoWriteCtx.operation = xmlSecTransformOperationSign;
     xmlSecAddIDs(tmpl->doc, tmpl, xmlSecDSigIds);
@@ -305,7 +307,15 @@ xmlSecDSigCtxSign(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr tmpl) {
     outBuf = xmlSecBufferGetData(dsigCtx->result);
     outSize = xmlSecBufferGetSize(dsigCtx->result);
     XMLSEC_SAFE_CAST_SIZE_TO_INT(outSize, outLen, return(-1), NULL);
+#if LIBXML_VERSION >= 21300
+    if(xmlNodeSetContentLen(dsigCtx->signValueNode, outBuf, outLen) < 0) {
+        xmlSecXmlError("xmlNodeSetContentLen", dsigCtx->signValueNode);
+        return(-1);
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeSetContentLen() returns void and cannot report errors */
     xmlNodeSetContentLen(dsigCtx->signValueNode, outBuf, outLen);
+#endif /* LIBXML_VERSION >= 21300 */
 
     /* set success status and we are done */
     xmlSecDSigCtxMarkAsSucceeded(dsigCtx);
@@ -320,7 +330,7 @@ xmlSecDSigCtxSign(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr tmpl) {
  * @param dsigCtx the pointer to &lt;dsig:Signature/&gt; processing context.
  * @param node the pointer with &lt;dsig:Signature/&gt; node.
  * @return 0 on success (check @p status member of @p dsigCtx to get
- * signature verification result) or a negative value if an error occurs.
+ * the actual signature verification result) or a negative value if an error occurs.
  */
 int
 xmlSecDSigCtxVerify(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
@@ -333,6 +343,7 @@ xmlSecDSigCtxVerify(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
     /* add ids for Signature nodes */
     dsigCtx->operation  = xmlSecTransformOperationVerify;
     dsigCtx->status     = xmlSecDSigStatusUnknown;
+    dsigCtx->failureReason = xmlSecDSigFailureReasonUnknown;
     dsigCtx->keyInfoReadCtx.operation  = xmlSecTransformOperationVerify;
     dsigCtx->keyInfoWriteCtx.operation = xmlSecTransformOperationVerify;
     xmlSecAddIDs(node->doc, node, xmlSecDSigIds);
@@ -506,13 +517,13 @@ xmlSecDSigCtxProcessSignatureNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
         cur = xmlSecGetNextElementNode(cur->next);
     }
 
-    /* if there is something left than it's an error */
+    /* if there is something left, then it's an error */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
-    /* now validated all the references and prepare transform */
+    /* process SignedInfo node and prepare transform */
     ret = xmlSecDSigCtxProcessSignedInfoNode(dsigCtx, signedInfoNode, &firstReferenceNode);
     if(ret < 0) {
         xmlSecInternalError("xmlSecDSigCtxProcessSignedInfoNode", NULL);
@@ -574,9 +585,12 @@ xmlSecDSigCtxProcessSignatureNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
         ret = xmlSecTransformCtxXmlExecute(&(dsigCtx->transformCtx), nodeset);
         if(ret < 0) {
             xmlSecInternalError("xmlSecTransformCtxXmlExecute", NULL);
+            xmlSecTransformCtxClearNodeRefs(&(dsigCtx->transformCtx), nodeset);
             xmlSecNodeSetDestroy(nodeset);
             return(-1);
         }
+
+        xmlSecTransformCtxClearNodeRefs(&(dsigCtx->transformCtx), nodeset);
         xmlSecNodeSetDestroy(nodeset);
     } else {
         xmlSecNotImplementedError("Binary c14n transforms are not supported");
@@ -642,9 +656,11 @@ xmlSecDSigCtxProcessSignedInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node, xm
                                 "node=%s", xmlSecErrorsSafeString(xmlSecNodeGetName(cur)));
             return(-1);
         }
+        /* the C14N node was consumed; move to the next element */
+        cur = xmlSecGetNextElementNode(cur->next);
     } else if(dsigCtx->defC14NMethodId != xmlSecTransformIdUnknown) {
-        /* the dsig spec does require CanonicalizationMethod node
-         * to be present but in some case it application might decide to
+        /* the dsig spec does require the CanonicalizationMethod node
+         * to be present but in some cases the application might decide to
          * minimize traffic */
         dsigCtx->c14nMethod = xmlSecTransformCtxCreateAndAppend(&(dsigCtx->transformCtx),
                                                               dsigCtx->defC14NMethodId);
@@ -672,8 +688,9 @@ xmlSecDSigCtxProcessSignedInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node, xm
         }
     }
 
-    /* next node is required SignatureMethod. */
-    cur = xmlSecGetNextElementNode( ((cur != NULL) ? cur->next : node->children) );
+    /* next node is required SignatureMethod.
+     * Note: 'cur' already points to the element after the CanonicalizationMethod
+     * (or to the first element child if a default C14N method was used), so no advancement here. */
     if((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeSignatureMethod, xmlSecDSigNs))) {
         dsigCtx->signMethod = xmlSecTransformCtxNodeRead(&(dsigCtx->transformCtx),
                                         cur, xmlSecTransformUsageSignatureMethod);
@@ -684,11 +701,10 @@ xmlSecDSigCtxProcessSignedInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node, xm
         }
         cur = xmlSecGetNextElementNode(cur->next);
     } else if(dsigCtx->defSignMethodId != xmlSecTransformIdUnknown) {
-        /* the dsig spec does require SignatureMethod node
-         * to be present but in some case it application might decide to
+        /* the dsig spec does require the SignatureMethod node
+         * to be present but in some cases the application might decide to
          * minimize traffic */
-        dsigCtx->signMethod = xmlSecTransformCtxCreateAndAppend(&(dsigCtx->transformCtx),
-                                                              dsigCtx->defSignMethodId);
+        dsigCtx->signMethod = xmlSecTransformCtxCreateAndAppend(&(dsigCtx->transformCtx), dsigCtx->defSignMethodId);
         if(dsigCtx->signMethod == NULL) {
             xmlSecInternalError("xmlSecTransformCtxCreateAndAppend", NULL);
             return(-1);
@@ -720,9 +736,9 @@ xmlSecDSigCtxProcessSignedInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node, xm
         return(-1);
     }
 
-    /* if there is something left than it's an error */
+    /* if there is something left, then it's an error */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
@@ -774,7 +790,7 @@ xmlSecDSigCtxProcessReferences(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr firstReferen
             return(-1);
         }
 
-        /* bail out if next Reference processing failed */
+        /* bail out if the current Reference processing failed */
         if(dsigRefCtx->status != xmlSecDSigStatusSucceeded) {
             xmlSecDSigCtxMarkAsFailed(dsigCtx, xmlSecDSigFailureReasonReference);
             return(0);
@@ -800,10 +816,8 @@ xmlSecDSigCtxProcessKeyInfoNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
         return(-1);
     }
 
-    /* ignore <dsig:KeyInfo /> if there is the key is already set */
-    /* todo: throw an error if key is set and node != NULL? */
-    if((dsigCtx->signKey == NULL) && (dsigCtx->keyInfoReadCtx.keysMngr != NULL)
-                        && (dsigCtx->keyInfoReadCtx.keysMngr->getKey != NULL)) {
+    /* ignore <dsig:KeyInfo /> if the key is already set */
+    if((dsigCtx->signKey == NULL) && (dsigCtx->keyInfoReadCtx.keysMngr != NULL) && (dsigCtx->keyInfoReadCtx.keysMngr->getKey != NULL)) {
         dsigCtx->signKey = (dsigCtx->keyInfoReadCtx.keysMngr->getKey)(node, &(dsigCtx->keyInfoReadCtx));
     }
 
@@ -870,7 +884,8 @@ xmlSecDSigCtxProcessObjectNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
     xmlSecAssert2(dsigCtx->status == xmlSecDSigStatusUnknown, -1);
     xmlSecAssert2(node != NULL, -1);
 
-    /* we care about Manifest nodes only; ignore everything else */
+    /* We care about Manifest nodes only; ignore everything else. Per the XMLDSig DTD
+     * the Manifest node is a direct child of Object node, so only direct children are scanned. */
     cur = xmlSecGetNextElementNode(node->children);
     while(cur != NULL) {
         if(xmlSecCheckNodeName(cur, xmlSecNodeManifest, xmlSecDSigNs)) {
@@ -896,8 +911,8 @@ xmlSecDSigCtxProcessObjectNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
  * is pointed to from SignedInfo, the digest over the Manifest itself will be
  * checked by the core result validation behavior. The digests within such
  * a Manifest are checked at the application's discretion. If a Manifest is
- * referenced from another Manifest, even the overall digest of this two level
- * deep Manifest might not be checked.
+ * referenced from another Manifest, even the overall digest of this two-level-deep
+ * Manifest might not be checked.
  *
  * Schema Definition:
  * @code{.xml}
@@ -918,6 +933,7 @@ xmlSecDSigCtxProcessObjectNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
 static int
 xmlSecDSigCtxProcessManifestNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
     xmlSecDSigReferenceCtxPtr dsigRefCtx;
+    xmlSecSize refNodesCount = 0;
     xmlNodePtr cur;
     int ret;
 
@@ -928,7 +944,7 @@ xmlSecDSigCtxProcessManifestNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
     /* calculate references */
     cur = xmlSecGetNextElementNode(node->children);
     while((cur != NULL) && (xmlSecCheckNodeName(cur, xmlSecNodeReference, xmlSecDSigNs))) {
-        /* create reference */
+        /* create reference context */
         dsigRefCtx = xmlSecDSigReferenceCtxCreate(dsigCtx, xmlSecDSigReferenceOriginManifest);
         if(dsigRefCtx == NULL) {
             xmlSecInternalError("xmlSecDSigReferenceCtxCreate", NULL);
@@ -946,19 +962,24 @@ xmlSecDSigCtxProcessManifestNode(xmlSecDSigCtxPtr dsigCtx, xmlNodePtr node) {
         /* process */
         ret = xmlSecDSigReferenceCtxProcessNode(dsigRefCtx, cur);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecDSigReferenceCtxProcessNode",
-                                xmlSecNodeGetName(cur));
+            xmlSecInternalError("xmlSecDSigReferenceCtxProcessNode", NULL);
             return(-1);
         }
 
-        /* we don;t care if Reference processing failed because
-         * it's Manifest node */
+        ++refNodesCount;
+
         cur = xmlSecGetNextElementNode(cur->next);
+    }
+
+    /* check that we have at least one Reference */
+    if(refNodesCount == 0) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_DSIG_NO_REFERENCES, NULL, NULL);
+        return(-1);
     }
 
     /* we should have nothing else here */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
     return(0);
@@ -1214,7 +1235,7 @@ xmlSecDSigReferenceCtxDestroy(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
  * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
  * @param dsigCtx the pointer to parent &lt;dsig:Signature/&gt; node processing context.
  * @param origin the reference origin (&lt;dsig:SignedInfo/&gt; or &lt;dsig:Manifest/&gt; node).
- * @return 0 on succes or aa negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecDSigReferenceCtxInitialize(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlSecDSigCtxPtr dsigCtx,
@@ -1229,7 +1250,7 @@ xmlSecDSigReferenceCtxInitialize(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlSecDSi
     dsigRefCtx->dsigCtx = dsigCtx;
     dsigRefCtx->origin = origin;
 
-    /* initializes transforms dsigRefCtx */
+    /* initialize transforms dsigRefCtx */
     ret = xmlSecTransformCtxInitialize(&(dsigRefCtx->transformCtx));
     if(ret < 0) {
         xmlSecInternalError("xmlSecTransformCtxInitialize", NULL);
@@ -1254,6 +1275,9 @@ xmlSecDSigReferenceCtxInitialize(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlSecDSi
     }
     if((dsigCtx->flags & XMLSEC_DSIG_FLAGS_USE_ASN1_SIGNATURE_VALUES) != 0) {
         dsigRefCtx->transformCtx.flags |= XMLSEC_TRANSFORMCTX_FLAGS_SUPPORT_ASN1_SIGNATURE_VALUES;
+    }
+    if((dsigCtx->flags & XMLSEC_DSIG_FLAGS_RELATIONSHIP_LEGACY) != 0) {
+        dsigRefCtx->transformCtx.flags |= XMLSEC_TRANSFORMCTX_FLAGS_RELATIONSHIP_LEGACY;
     }
     return(0);
 }
@@ -1284,7 +1308,7 @@ xmlSecDSigReferenceCtxFinalize(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
  * @brief Gets the pre-digest buffer for the Reference element.
  * @details Gets the results of &lt;dsig:Reference/&gt; node processing just before digesting
  * (valid only if #XMLSEC_DSIG_FLAGS_STORE_SIGNEDINFO_REFERENCES or
- * #XMLSEC_DSIG_FLAGS_STORE_MANIFEST_REFERENCES flas of signature context
+ * #XMLSEC_DSIG_FLAGS_STORE_MANIFEST_REFERENCES flags of signature context
  * is set).
  *
  * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
@@ -1315,7 +1339,7 @@ xmlSecDSigReferenceCtxGetPreDigestBuffer(xmlSecDSigReferenceCtxPtr dsigRefCtx) {
  *
  * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
  * @param node the pointer to &lt;dsig:Reference/&gt; node.
- * @return 0 on succes or aa negative value otherwise.
+ * @return 0 on success or a negative value otherwise.
  */
 int
 xmlSecDSigReferenceCtxProcessNode(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlNodePtr node) {
@@ -1327,7 +1351,6 @@ xmlSecDSigReferenceCtxProcessNode(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlNodeP
     xmlSecAssert2(dsigRefCtx != NULL, -1);
     xmlSecAssert2(dsigRefCtx->dsigCtx != NULL, -1);
     xmlSecAssert2(dsigRefCtx->digestMethod == NULL, -1);
-    xmlSecAssert2(dsigRefCtx->digestMethod == NULL, -1);
     xmlSecAssert2(dsigRefCtx->preDigestMemBufMethod == NULL, -1);
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(node->doc != NULL, -1);
@@ -1337,7 +1360,7 @@ xmlSecDSigReferenceCtxProcessNode(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlNodeP
     /* read attributes first */
     dsigRefCtx->uri = xmlGetProp(node, xmlSecAttrURI);
     dsigRefCtx->id  = xmlGetProp(node, xmlSecAttrId);
-    dsigRefCtx->type= xmlGetProp(node, xmlSecAttrType);
+    dsigRefCtx->type = xmlGetProp(node, xmlSecAttrType);
 
     /* set start URI (and check that it is enabled!) */
     ret = xmlSecTransformCtxSetUri(transformCtx, dsigRefCtx->uri, node);
@@ -1388,12 +1411,11 @@ xmlSecDSigReferenceCtxProcessNode(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlNodeP
         }
 
         cur = xmlSecGetNextElementNode(cur->next);
-    } else if(dsigRefCtx->dsigCtx->defSignMethodId != xmlSecTransformIdUnknown) {
-        /* the dsig spec does require DigestMethod node
-         * to be present but in some case it application might decide to
+    } else if(dsigRefCtx->dsigCtx->defDigestMethodId != xmlSecTransformIdUnknown) {
+        /* the dsig spec does require the DigestMethod node
+         * to be present but in some cases the application might decide to
          * minimize traffic */
-        dsigRefCtx->digestMethod = xmlSecTransformCtxCreateAndAppend(&(dsigRefCtx->transformCtx),
-                                                              dsigRefCtx->dsigCtx->defSignMethodId);
+        dsigRefCtx->digestMethod = xmlSecTransformCtxCreateAndAppend(&(dsigRefCtx->transformCtx), dsigRefCtx->dsigCtx->defDigestMethodId);
         if(dsigRefCtx->digestMethod == NULL) {
             xmlSecInternalError("xmlSecTransformCtxCreateAndAppend", NULL);
             return(-1);
@@ -1418,7 +1440,7 @@ xmlSecDSigReferenceCtxProcessNode(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlNodeP
 
     /* if we have something else then it's an error */
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
@@ -1457,12 +1479,20 @@ xmlSecDSigReferenceCtxProcessNode(xmlSecDSigReferenceCtxPtr dsigRefCtx, xmlNodeP
         outBuf = xmlSecBufferGetData(dsigRefCtx->result);
         outSize = xmlSecBufferGetSize(dsigRefCtx->result);
         XMLSEC_SAFE_CAST_SIZE_TO_INT(outSize, outLen, return(-1), NULL);
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContentLen(digestValueNode, outBuf, outLen) < 0) {
+            xmlSecXmlError("xmlNodeSetContentLen", digestValueNode);
+            return(-1);
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContentLen() returns void and cannot report errors */
         xmlNodeSetContentLen(digestValueNode, outBuf, outLen);
+#endif /* LIBXML_VERSION >= 21300 */
 
         /* set success status and we are done */
         dsigRefCtx->status = xmlSecDSigStatusSucceeded;
     } else {
-        /* verify SignatureValue node content */
+        /* verify DigestValue node content */
         ret = xmlSecTransformVerifyNodeContent(dsigRefCtx->digestMethod,
                             digestValueNode, transformCtx);
         if(ret < 0) {
@@ -1518,14 +1548,6 @@ xmlSecDSigReferenceCtxDebugDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* outp
         xmlSecTransformDebugDump(dsigRefCtx->digestMethod, output);
     }
 
-    if((xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx) != NULL) &&
-       (xmlSecBufferGetData(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx)) != NULL)) {
-
-        fprintf(output, "== PreDigest data - start buffer:\n");
-        xmlSecBufferDebugHexDump(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx), output);
-        fprintf(output, "\n== PreDigest data - end buffer\n");
-    }
-
     if((dsigRefCtx->result != NULL) &&
        (xmlSecBufferGetData(dsigRefCtx->result) != NULL)) {
 
@@ -1533,11 +1555,19 @@ xmlSecDSigReferenceCtxDebugDump(xmlSecDSigReferenceCtxPtr dsigRefCtx, FILE* outp
         xmlSecBufferDebugHexDump(dsigRefCtx->result, output);
         fprintf(output, "\n== Result - end buffer\n");
     }
+
+    if((xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx) != NULL) &&
+       (xmlSecBufferGetData(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx)) != NULL)) {
+
+        fprintf(output, "== PreDigest data - start buffer:\n");
+        xmlSecBufferDebugHexDump(xmlSecDSigReferenceCtxGetPreDigestBuffer(dsigRefCtx), output);
+        fprintf(output, "\n== PreDigest data - end buffer\n");
+    }
 }
 
 /**
  * @brief Prints debug information about the reference context in XML format.
- * @details Prints debug information about @p dsigRefCtx to @p output in output format.
+ * @details Prints debug information about @p dsigRefCtx to @p output in XML format.
  * @param dsigRefCtx the pointer to &lt;dsig:Reference/&gt; element processing context.
  * @param output the pointer to output FILE.
  */
@@ -1621,5 +1651,10 @@ xmlSecPtrListId
 xmlSecDSigReferenceCtxListGetKlass(void) {
     return(&xmlSecDSigReferenceCtxListKlass);
 }
+
+#else /* XMLSEC_NO_XMLDSIG */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_XMLDSIG */

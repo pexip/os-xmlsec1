@@ -5,17 +5,18 @@
  *
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_STRINGS_H__
-#define __XMLSEC_STRINGS_H__
+#ifndef XMLSEC_STRINGS_H
+#define XMLSEC_STRINGS_H
 
 /**
  * @brief XMLDSig/XMLEnc string constants.
+ * @details XMLDSig/XMLEnc string constants. These are internal XMLSec library constants
+ * and are specifically excluded from the external documentation.
  */
 
 #include <libxml/tree.h>
 
 #include <xmlsec/exports.h>
-#include <xmlsec/xmlsec.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,7 +35,10 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecEnc11Ns[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecXPathNs[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecXPath2Ns[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecXPointerNs[];
-XMLSEC_EXPORT_VAR const xmlChar xmlSecXmldsig2021MoreNs[];
+XMLSEC_EXPORT_VAR const xmlChar xmlSecDSig2021MoreNs[];
+
+/** @brief Deprecated. Use xmlSecDSig2021MoreNs instead. */
+#define xmlSecXmldsig2021MoreNs  xmlSecDSig2021MoreNs
 
 
 /******************************************************************************
@@ -168,6 +172,7 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefKWCamellia256[];
  * ChaCha20 strings
  *
   *****************************************************************************/
+#ifndef XMLSEC_NO_CHACHA20
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNameChaCha20[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefChaCha20[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeChaCha20Nonce[];
@@ -179,6 +184,7 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefChaCha20KeyValue[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNameChaCha20Poly1305[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefChaCha20Poly1305[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeChaCha20Poly1305AAD[];
+#endif /* XMLSEC_NO_CHACHA20 */
 
 /******************************************************************************
  *
@@ -228,11 +234,26 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecNameConcatKdf[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefConcatKdf[];
 
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeConcatKDFParams[];
-XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeConcatKDFAttrAlgorithmID[];
-XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeConcatKDFAttrPartyUInfo[];
-XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeConcatKDFAttrPartyVInfo[];
-XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeConcatKDFAttrSuppPubInfo[];
-XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeConcatKDFAttrSuppPrivInfo[];
+XMLSEC_EXPORT_VAR const xmlChar xmlSecAttrConcatKDFAlgorithmID[];
+XMLSEC_EXPORT_VAR const xmlChar xmlSecAttrConcatKDFPartyUInfo[];
+XMLSEC_EXPORT_VAR const xmlChar xmlSecAttrConcatKDFPartyVInfo[];
+XMLSEC_EXPORT_VAR const xmlChar xmlSecAttrConcatKDFSuppPubInfo[];
+XMLSEC_EXPORT_VAR const xmlChar xmlSecAttrConcatKDFSuppPrivInfo[];
+
+/** @brief Deprecated. Use xmlSecAttrConcatKDFAlgorithmID instead. */
+#define xmlSecNodeConcatKDFAttrAlgorithmID  xmlSecAttrConcatKDFAlgorithmID
+
+/** @brief Deprecated. Use xmlSecAttrConcatKDFPartyUInfo instead. */
+#define xmlSecNodeConcatKDFAttrPartyUInfo   xmlSecAttrConcatKDFPartyUInfo
+
+/** @brief Deprecated. Use xmlSecAttrConcatKDFPartyVInfo instead. */
+#define xmlSecNodeConcatKDFAttrPartyVInfo   xmlSecAttrConcatKDFPartyVInfo
+
+/** @brief Deprecated. Use xmlSecAttrConcatKDFSuppPubInfo instead. */
+#define xmlSecNodeConcatKDFAttrSuppPubInfo  xmlSecAttrConcatKDFSuppPubInfo
+
+/** @brief Deprecated. Use xmlSecAttrConcatKDFSuppPrivInfo instead. */
+#define xmlSecNodeConcatKDFAttrSuppPrivInfo xmlSecAttrConcatKDFSuppPrivInfo
 
 
 /******************************************************************************
@@ -296,6 +317,8 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeDSAP[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeDSAQ[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeDSAG[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeDSAJ[];
+/* DSA X node is proprietary extension by XMLSec library and uses xmlSecNs namespace.
+ * DEPRECATED and will be removed in the future. */
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeDSAX[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeDSAY[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeDSASeed[];
@@ -354,7 +377,7 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefXDHKeyValue[];
 
 /******************************************************************************
  *
- * ECDSA sigantures strings
+ * ECDSA signature strings
  *
   *****************************************************************************/
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNameEcdsaRipemd160[];
@@ -428,7 +451,7 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefMLDSAKeyValue[];
 
 /******************************************************************************
  *
- * ML-DSA signature trasnsform strings
+ * ML-DSA signature transform strings
  *
   *****************************************************************************/
 XMLSEC_EXPORT_VAR const xmlChar xmlSecMLDSANs[];
@@ -475,7 +498,7 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefSLHDSAKeyValue[];
 
 /******************************************************************************
  *
- * SLH-DSA signature trasnsform strings
+ * SLH-DSA signature transform strings
  *
   *****************************************************************************/
 XMLSEC_EXPORT_VAR const xmlChar xmlSecSLHDSANs[];
@@ -565,6 +588,8 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefAgreementMethod[];
 
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeOriginatorKeyInfo[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeRecipientKeyInfo[];
+
+XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeKANonce[];
 
 /******************************************************************************
  *
@@ -719,6 +744,8 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefRSAKeyValue[];
 
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeRSAModulus[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeRSAExponent[];
+/* PrivateExponent node is proprietary extension by XMLSec library and uses xmlSecNs namespace.
+ * DEPRECATED and will be removed in the future. */
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNodeRSAPrivateExponent[];
 
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNameRsaMd5[];
@@ -762,7 +789,7 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefMgf1Sha384[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefMgf1Sha512[];
 
 
-/* RSS PSS https://www.rfc-editor.org/rfc/rfc9231.txt */
+/* RSA PSS https://www.rfc-editor.org/rfc/rfc9231.txt */
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNameRsaPssSha1[];
 XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefRsaPssSha1[];
 
@@ -877,7 +904,7 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecNameX509Store[];
 
 /******************************************************************************
  *
- * DEPRECATD PGP strings
+ * DEPRECATED PGP strings
  *
   *****************************************************************************/
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNamePGPData[];
@@ -927,7 +954,7 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecRelationshipAttrTargetMode[];
 
 /******************************************************************************
  *
- * Xslt strings
+ * XSLT strings
  *
   *****************************************************************************/
 XMLSEC_EXPORT_VAR const xmlChar xmlSecNameXslt[];
@@ -939,10 +966,12 @@ XMLSEC_EXPORT_VAR const xmlChar xmlSecHrefXslt[];
  *
   *****************************************************************************/
 XMLSEC_EXPORT_VAR const xmlChar xmlSecStringEmpty[];
-XMLSEC_EXPORT_VAR const xmlChar xmlSecStringCR[];
+XMLSEC_EXPORT_VAR const xmlChar xmlSecStringCR[]; /* DEPRECATED */
+XMLSEC_EXPORT_VAR const xmlChar xmlSecStringLF[];
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_STRINGS_H__ */
+
+#endif /* XMLSEC_STRINGS_H */

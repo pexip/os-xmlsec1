@@ -31,9 +31,9 @@
 #include "../keysdata_helpers.h"
 #include "../transform_helpers.h"
 
-#define XMLSEC_OPENSSL_EVP_CIPHER_PAD_SIZE    (2 * EVP_MAX_BLOCK_LENGTH)
-#define XMLSEC_OPENSSL_AES_GCM_NONCE_SIZE     12
-#define XMLSEC_OPENSSL_AES_GCM_TAG_SIZE       16
+#define XMLSEC_OPENSSL_EVP_CIPHER_PAD_SIZE  (2 * EVP_MAX_BLOCK_LENGTH)
+#define XMLSEC_OPENSSL_GCM_TAG_SIZE         16
+#define XMLSEC_OPENSSL_AES_GCM_NONCE_SIZE   12
 
 
 /******************************************************************************
@@ -120,7 +120,7 @@ xmlSecOpenSSLEvpBlockCipherCtxInit(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
             /* generate random iv */
             ret = xmlSecOpenSSLGenerateRandomBytes(ctx->iv + ctx->ivRandomOffset, ivSize - ctx->ivRandomOffset);
             if(ret < 0) {
-                xmlSecInternalError("xmlSecOpenSSLGenerateRandom", cipherName);
+                xmlSecInternalError("xmlSecOpenSSLGenerateRandomBytes", cipherName);
                 return(-1);
             }
 
@@ -146,7 +146,7 @@ xmlSecOpenSSLEvpBlockCipherCtxInit(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
                 return(0);
             }
 
-            /* copy iv to our buffer*/
+            /* copy iv to our buffer */
             xmlSecAssert2(xmlSecBufferGetData(in) != NULL, -1);
             memcpy(ctx->iv, xmlSecBufferGetData(in), ivSize);
 
@@ -211,7 +211,6 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
     xmlSecByte* outBuf;
     xmlSecSize outSize, outSize2, blockSize;
     xmlSecOpenSSLUInt blockLen;
-    int inLen;
     int outLen = 0;
     int ret;
 
@@ -220,7 +219,7 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
     xmlSecAssert2(ctx->cipherCtx != NULL, -1);
     xmlSecAssert2(ctx->keyInitialized != 0, -1);
     xmlSecAssert2(ctx->ctxInitialized != 0, -1);
-    xmlSecAssert2(in != NULL, -1);
+    xmlSecAssert2((in != NULL) || (inSize == 0), -1);
     xmlSecAssert2(out != NULL, -1);
 
     if (ctx->cbcMode != 0) {
@@ -238,7 +237,15 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
     xmlSecAssert2(blockLen > 0, -1);
 
     XMLSEC_OPENSSL_SAFE_CAST_UINT_TO_SIZE(blockLen, blockSize, return(-1), NULL);
-    xmlSecAssert2((inSize % blockSize) == 0, -1);
+    if((blockSize > 1) && ((inSize % blockSize) != 0)) {
+        /*
+         * non-block-aligned data is invalid in CBC mode: a malformed
+         * (e.g. truncated) CBC ciphertext ends up here on the final
+         * update with a partial block left over
+         */
+        xmlSecInvalidSizeDataError("ciphertext data size", inSize, "a multiple of the cipher block size", cipherName);
+        return(-1);
+    }
 
     outSize = xmlSecBufferGetSize(out);
     if(ctx->cbcMode != 0) {
@@ -251,26 +258,34 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
             return(-1);
         }
     } else {
+        /* ensure we add at least one block size worth of space */
+        xmlSecSize extraSize = (inSize > blockSize) ? inSize : blockSize;
+
         /* prepare: ensure we have enough space */
-        ret = xmlSecBufferSetMaxSize(out, outSize + inSize);
+        ret = xmlSecBufferSetMaxSize(out, outSize + extraSize);
         if(ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetMaxSize",
                 xmlSecErrorsSafeString(cipherName),
-                "size=" XMLSEC_SIZE_FMT, (outSize + inSize));
+                "size=" XMLSEC_SIZE_FMT, (outSize + extraSize));
             return(-1);
         }
     }
 
     outBuf  = xmlSecBufferGetData(out) + outSize;
+    xmlSecAssert2(outBuf != NULL, -1);
 
     /* encrypt/decrypt */
-    XMLSEC_SAFE_CAST_SIZE_TO_INT(inSize, inLen, return(-1), cipherName);
-    ret = EVP_CipherUpdate(ctx->cipherCtx, outBuf, &outLen, in, inLen);
-    if(ret != 1) {
-        xmlSecOpenSSLError("EVP_CipherUpdate", cipherName);
-        return(-1);
+    if((in != NULL) && (inSize > 0)) {
+        int inLen;
+
+        XMLSEC_SAFE_CAST_SIZE_TO_INT(inSize, inLen, return(-1), cipherName);
+        ret = EVP_CipherUpdate(ctx->cipherCtx, outBuf, &outLen, in, inLen);
+        if(ret != 1) {
+            xmlSecOpenSSLError("EVP_CipherUpdate", cipherName);
+            return(-1);
+        }
+        xmlSecAssert2(outLen == inLen, -1);
     }
-    xmlSecAssert2(outLen == inLen, -1);
 
     /* finalize transform if needed */
     if(final != 0) {
@@ -280,7 +295,7 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
             xmlSecAssert2(tagData != NULL, -1);
             if(!EVP_CIPHER_CTX_encrypting(ctx->cipherCtx)) {
                 ret = EVP_CIPHER_CTX_ctrl(ctx->cipherCtx, EVP_CTRL_GCM_SET_TAG,
-                    XMLSEC_OPENSSL_AES_GCM_TAG_SIZE, tagData);
+                    XMLSEC_OPENSSL_GCM_TAG_SIZE, tagData);
                 if(ret != 1) {
                     xmlSecOpenSSLError("EVP_CIPHER_CTX_ctrl", cipherName);
                     return(-1);
@@ -298,7 +313,7 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
             xmlSecAssert2(tagData != NULL, -1);
             if(EVP_CIPHER_CTX_encrypting(ctx->cipherCtx)) {
                 ret = EVP_CIPHER_CTX_ctrl(ctx->cipherCtx, EVP_CTRL_GCM_GET_TAG,
-                    XMLSEC_OPENSSL_AES_GCM_TAG_SIZE, tagData);
+                    XMLSEC_OPENSSL_GCM_TAG_SIZE, tagData);
                 if(ret != 1) {
                     xmlSecOpenSSLError("EVP_CIPHER_CTX_ctrl", cipherName);
                     return(-1);
@@ -350,6 +365,10 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdate(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
         if(blockSize > 1) {
             /* block cipher: we want to make sure we keep the last chunk in tmp buffer for padding check/removal on decryption */
             inBlocksSize = blockSize * (inSize / blockSize);
+            if(inBlocksSize == 0) {
+                /* wait for more data: we want to make sure we keep the last chunk in tmp buffer for padding check/removal on decryption */
+                return(0);
+            }
             if(inBlocksSize == inSize) {
                 inBlocksSize -= blockSize;
             }
@@ -360,7 +379,7 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdate(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
         }
     } else {
         /* GCM mode: we want to keep the last bytes in input until the Final() call to verify the tag */
-        if(inSize <= XMLSEC_OPENSSL_AES_GCM_TAG_SIZE) {
+        if(inSize <= XMLSEC_OPENSSL_GCM_TAG_SIZE) {
             /* In GCM mode during decryption the last 16 bytes of the buffer are the tag.
              * Make sure there are always at least 16 bytes left over until we know we're
              * processing the last buffer */
@@ -368,7 +387,7 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdate(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
         }
 
         /* ensure we keep the last 16 bytes around until the Final() call */
-        inBlocksSize = blockSize * ((inSize - XMLSEC_OPENSSL_AES_GCM_TAG_SIZE) / blockSize);
+        inBlocksSize = blockSize * ((inSize - XMLSEC_OPENSSL_GCM_TAG_SIZE) / blockSize);
     }
     if(inBlocksSize == 0) {
         return(0);
@@ -392,7 +411,7 @@ xmlSecOpenSSLEvpBlockCipherCtxUpdate(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
 
     /* just a double check */
     inSize = xmlSecBufferGetSize(in);
-    if(ctx->cbcMode != 0    ) {
+    if(ctx->cbcMode != 0) {
         if(blockSize > 1) {
             /* for block ciphers, the last block should remain in input for padding */
             xmlSecAssert2(inSize > 0, -1);
@@ -429,7 +448,7 @@ xmlSecOpenSSLEvpBlockCipherCBCCtxFinal(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
     xmlSecAssert2(ctx->ctxInitialized != 0, -1);
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(out != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     blockLen = EVP_CIPHER_block_size(ctx->cipher);
     xmlSecAssert2(blockLen > 0, -1);
@@ -506,7 +525,7 @@ xmlSecOpenSSLEvpBlockCipherCBCCtxFinal(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
             XMLSEC_OPENSSL_SAFE_CAST_UINT_TO_SIZE(padLen, size, return(-1), NULL);
             ret = xmlSecOpenSSLGenerateRandomBytes(ctx->pad + inLen, size - 1);
             if(ret < 0) {
-                xmlSecInternalError("xmlSecOpenSSLGenerateRandom", cipherName);
+                xmlSecInternalError("xmlSecOpenSSLGenerateRandomBytes", cipherName);
                 return(-1);
             }
         }
@@ -525,7 +544,7 @@ xmlSecOpenSSLEvpBlockCipherCBCCtxFinal(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
     } else {
         xmlSecSize padSize;
 
-        /* update the last one block with padding */
+        /* update the last block with padding */
         ret = xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(ctx, inBuf, inSize, out, cipherName, 1, NULL); /* final */
         if(ret < 0) {
             xmlSecInternalError("xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock", cipherName);
@@ -543,8 +562,8 @@ xmlSecOpenSSLEvpBlockCipherCBCCtxFinal(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
 
         /* get the pad length from the last byte */
         padLen = outBuf[outLen - 1];
-        if(padLen > blockLen) {
-            xmlSecInvalidDataError("padding length is greater than block size for cipher", cipherName);
+        if((padLen == 0) || (padLen > blockLen)) {
+            xmlSecInvalidDataError("invalid padding length for cipher", cipherName);
             return(-1);
         }
         xmlSecAssert2(padLen <= outLen, -1);
@@ -580,11 +599,8 @@ xmlSecOpenSSLEvpBlockCipherGCMCtxFinal(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
     xmlSecSize inSize, outSize;
     xmlSecByte* inBuf;
     xmlSecByte* outBuf;
-    xmlSecByte tag[XMLSEC_OPENSSL_AES_GCM_TAG_SIZE];
+    xmlSecByte tag[XMLSEC_OPENSSL_GCM_TAG_SIZE];
     int ret;
-
-    /* unreferenced parameter */
-    (void)transformCtx;
 
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->cipher != NULL, -1);
@@ -595,12 +611,11 @@ xmlSecOpenSSLEvpBlockCipherGCMCtxFinal(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
 
-    inSize = xmlSecBufferGetSize(in);
     inBuf = xmlSecBufferGetData(in);
+    inSize = xmlSecBufferGetSize(in);
 
     if(EVP_CIPHER_CTX_encrypting(ctx->cipherCtx)) {
-        ret = xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(ctx, inBuf, inSize, out, cipherName,
-            1, tag); /* final */
+        ret = xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(ctx, inBuf, inSize, out, cipherName, 1, tag); /* final */
         if(ret < 0) {
             xmlSecInternalError("xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock", cipherName);
             return(-1);
@@ -608,33 +623,40 @@ xmlSecOpenSSLEvpBlockCipherGCMCtxFinal(xmlSecOpenSSLEvpBlockCipherCtxPtr ctx,
 
         /* get the tag and add to the output */
         outSize = xmlSecBufferGetSize(out);
-        ret = xmlSecBufferSetMaxSize(out, outSize + XMLSEC_OPENSSL_AES_GCM_TAG_SIZE);
+        ret = xmlSecBufferSetMaxSize(out, outSize + XMLSEC_OPENSSL_GCM_TAG_SIZE);
         if(ret < 0) {
             xmlSecInternalError("xmlSecBufferSetMaxSize", cipherName);
             return(-1);
         }
         outBuf = xmlSecBufferGetData(out) + outSize;
-        memcpy(outBuf, tag, XMLSEC_OPENSSL_AES_GCM_TAG_SIZE);
-        ret = xmlSecBufferSetSize(out, outSize + XMLSEC_OPENSSL_AES_GCM_TAG_SIZE);
+        memcpy(outBuf, tag, XMLSEC_OPENSSL_GCM_TAG_SIZE);
+        ret = xmlSecBufferSetSize(out, outSize + XMLSEC_OPENSSL_GCM_TAG_SIZE);
         if(ret < 0) {
             xmlSecInternalError("xmlSecBufferSetSize", cipherName);
             return(-1);
         }
     } else {
         /* There must be at least 16 bytes in the buffer - the tag and anything left over */
-        xmlSecAssert2(inSize >= XMLSEC_OPENSSL_AES_GCM_TAG_SIZE, -1);
+        if(inSize < XMLSEC_OPENSSL_GCM_TAG_SIZE) {
+            /* decryption input is shorter than the tag, this is a malformed document */
+            xmlSecInvalidSizeDataError("decryption data size", inSize,
+                "at least the cipher tag size", cipherName);
+            return(-1);
+        }
 
         /* extract the tag */
-        memcpy(tag, inBuf + inSize - XMLSEC_OPENSSL_AES_GCM_TAG_SIZE,
-            XMLSEC_OPENSSL_AES_GCM_TAG_SIZE);
-        xmlSecBufferRemoveTail(in, XMLSEC_OPENSSL_AES_GCM_TAG_SIZE);
+        memcpy(tag, inBuf + inSize - XMLSEC_OPENSSL_GCM_TAG_SIZE, XMLSEC_OPENSSL_GCM_TAG_SIZE);
+        ret = xmlSecBufferRemoveTail(in, XMLSEC_OPENSSL_GCM_TAG_SIZE);
+        if(ret < 0) {
+            xmlSecInternalError("xmlSecBufferRemoveTail", cipherName);
+            return(-1);
+        }
 
         inBuf = xmlSecBufferGetData(in);
         inSize = xmlSecBufferGetSize(in);
 
         /* Decrypt anything remaining and verify the tag */
-        ret = xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(ctx, inBuf, inSize, out, cipherName,
-            1, tag); /* final */
+        ret = xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock(ctx, inBuf, inSize, out, cipherName, 1, tag); /* final */
         if(ret < 0) {
             xmlSecInternalError("xmlSecOpenSSLEvpBlockCipherCtxUpdateBlock", cipherName);
             return(-1);
@@ -835,13 +857,13 @@ xmlSecOpenSSLEvpBlockCipherInitialize(xmlSecTransformPtr transform) {
         XMLSEC_OPENSSL_SET_CIPHER(ctx, EVP_chacha20_poly1305(), SN_chacha20_poly1305);
         ctx->keyId      = xmlSecOpenSSLKeyDataChaCha20Id;
         ctx->cbcMode    = 0;                            /* AEAD cipher (GCM-like mode: no CBC padding, tag appended) */
-        ctx->ivLen      = XMLSEC_CHACHA20_NONCE_SIZE ;  /* This is the nonce length for rather than an IV */
+        ctx->ivLen      = XMLSEC_CHACHA20_NONCE_SIZE;   /* This is the nonce length for ChaCha20-Poly1305 mode rather than an IV */
         ctx->isIvPrepended = 0; /* IV is in XML transform (nonce) */
     } else
 #endif /* XMLSEC_NO_CHACHA20 */
 
     if(1) {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -894,7 +916,7 @@ xmlSecOpenSSLEvpBlockCipherFinalize(xmlSecTransformPtr transform) {
     }
 #endif /* XMLSEC_OPENSSL_API_300 */
     xmlSecBufferFinalize(&(ctx->aad));
-    memset(ctx, 0, sizeof(xmlSecOpenSSLEvpBlockCipherCtx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLEvpBlockCipherCtx));
 }
 
 static int
@@ -1033,11 +1055,8 @@ xmlSecOpenSSLEvpBlockCipherExecute(xmlSecTransformPtr transform, int last, xmlSe
     } else if(transform->status == xmlSecTransformStatusFinished) {
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
-    } else if(transform->status == xmlSecTransformStatusNone) {
-        /* the only way we can get here is if there is no enough data in the input */
-        xmlSecAssert2(last == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -1239,7 +1258,7 @@ xmlSecOpenSSLChaCha20NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformChaCha20Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLEvpBlockCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLEvpBlockCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -1255,7 +1274,7 @@ xmlSecOpenSSLChaCha20NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
         /* both nonce and counter were present in XML: IV is ready */
         ctx->ivInitialized = 1;
     } else {
-        /* add random nonce agter counter */
+        /* add random nonce after counter */
         ctx->ivRandomOffset = XMLSEC_CHACHA20_COUNTER_SIZE;
     }
 
@@ -1272,7 +1291,7 @@ xmlSecOpenSSLChaCha20NodeWrite(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformChaCha20Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLEvpBlockCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLEvpBlockCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -1317,7 +1336,7 @@ xmlSecOpenSSLChaCha20Poly1305NodeRead(xmlSecTransformPtr transform, xmlNodePtr n
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformChaCha20Poly1305Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLEvpBlockCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLEvpBlockCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -1347,7 +1366,7 @@ xmlSecOpenSSLChaCha20Poly1305NodeWrite(xmlSecTransformPtr transform, xmlNodePtr 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformChaCha20Poly1305Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLEvpBlockCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLEvpBlockCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);

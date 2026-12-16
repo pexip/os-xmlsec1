@@ -35,11 +35,12 @@
 
 #include <openssl/kdf.h>
 #include <openssl/core_names.h>
+#include <openssl/obj_mac.h>
 #include <openssl/param_build.h>
 
 /******************************************************************************
  *
- * Internal KDF CTX FOR OpenSSL 3.0 or newer (https://www.openssl.org/docs/man3.0/man3/EVP_KDF_CTX_new.html)
+ * Internal KDF CTX for OpenSSL 3.0 or newer (https://www.openssl.org/docs/man3.0/man3/EVP_KDF_CTX_new.html)
  *
   *****************************************************************************/
 
@@ -66,6 +67,7 @@ struct _xmlSecOpenSSLKdfCtx {
 
     xmlSecBuffer buffer;
     xmlSecBuffer buffer2;
+    xmlSecBuffer keyBuffer;
     unsigned int param1;
 };
 XMLSEC_TRANSFORM_DECLARE(OpenSSLKdf, xmlSecOpenSSLKdfCtx)
@@ -150,13 +152,13 @@ xmlSecOpenSSLKdfInitialize(xmlSecTransformPtr transform) {
 
     /* not found */
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
     /* create EVP KDF context */
     xmlSecAssert2(ctx->kdfName != NULL, -1);
-    kdf = EVP_KDF_fetch(NULL, ctx->kdfName, NULL);
+    kdf = EVP_KDF_fetch(xmlSecOpenSSLGetLibCtx(), ctx->kdfName, NULL);
     if(kdf == NULL) {
         xmlSecOpenSSLError2("EVP_KDF_fetch", NULL, "kdf=%s", xmlSecErrorsSafeString(ctx->kdfName));
         xmlSecOpenSSLKdfFinalize(transform);
@@ -165,7 +167,7 @@ xmlSecOpenSSLKdfInitialize(xmlSecTransformPtr transform) {
 
     ctx->kctx = EVP_KDF_CTX_new(kdf);
     if(ctx->kctx == NULL) {
-        xmlSecOpenSSLError2("EVP_KDF_CTX_new(SSKDF)", NULL, "kdf=%s", xmlSecErrorsSafeString(ctx->kdfName));
+        xmlSecOpenSSLError2("EVP_KDF_CTX_new", NULL, "kdf=%s", xmlSecErrorsSafeString(ctx->kdfName));
         xmlSecOpenSSLKdfFinalize(transform);
         EVP_KDF_free(kdf);
         return(-1);
@@ -179,6 +181,7 @@ xmlSecOpenSSLKdfInitialize(xmlSecTransformPtr transform) {
         xmlSecOpenSSLKdfFinalize(transform);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(ctx->buffer));
 
     ret = xmlSecBufferInitialize(&(ctx->buffer2), 0);
     if(ret < 0) {
@@ -186,6 +189,15 @@ xmlSecOpenSSLKdfInitialize(xmlSecTransformPtr transform) {
         xmlSecOpenSSLKdfFinalize(transform);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(ctx->buffer2));
+
+    ret = xmlSecBufferInitialize(&(ctx->keyBuffer), 0);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecBufferInitialize(keyBuffer)", NULL);
+        xmlSecOpenSSLKdfFinalize(transform);
+        return(-1);
+    }
+    xmlSecBufferMakeSecure(&(ctx->keyBuffer));
 
     /* done */
     return(0);
@@ -215,8 +227,9 @@ xmlSecOpenSSLKdfFinalize(xmlSecTransformPtr transform) {
 
     xmlSecBufferFinalize(&(ctx->buffer));
     xmlSecBufferFinalize(&(ctx->buffer2));
+    xmlSecBufferFinalize(&(ctx->keyBuffer));
 
-    memset(ctx, 0, sizeof(xmlSecOpenSSLKdfCtx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLKdfCtx));
 }
 
 
@@ -244,6 +257,7 @@ xmlSecOpenSSLKdfSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     xmlSecBufferPtr buffer;
     xmlSecByte * keyData;
     xmlSecSize keySize;
+    int ret;
 
     xmlSecAssert2(xmlSecOpenSSLKdfCheckId(transform), -1);
     xmlSecAssert2(((transform->operation == xmlSecTransformOperationEncrypt) || (transform->operation == xmlSecTransformOperationDecrypt)), -1);
@@ -270,6 +284,16 @@ xmlSecOpenSSLKdfSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
         return(-1);
     }
 
+    /* copy the key into a ctx-owned buffer so the OSSL_PARAM pointer remains
+     * valid until EVP_KDF_derive() is called */
+    ret = xmlSecBufferSetData(&(ctx->keyBuffer), keyData, keySize);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecBufferSetData(key)", xmlSecTransformGetName(transform));
+        return(-1);
+    }
+    keyData = xmlSecBufferGetData(&(ctx->keyBuffer));
+    xmlSecAssert2(keyData != NULL, -1);
+
     /* set key */
     if(ctx->paramsPos >= XMLSEC_OPENSSL_KDF_MAX_PARAMS) {
         xmlSecInvalidSizeDataError("Kdf Params Number", ctx->paramsPos, "too big", xmlSecTransformGetName(transform));
@@ -290,7 +314,11 @@ xmlSecOpenSSLKdfSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 }
 
 static int
-xmlSecOpenSSLKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPtr transformCtx) {
+xmlSecOpenSSLKdfExecute(
+    xmlSecTransformPtr transform,
+    int last,
+    xmlSecTransformCtxPtr transformCtx
+) {
     xmlSecOpenSSLKdfCtxPtr ctx;
     xmlSecBufferPtr in, out;
     int ret;
@@ -300,8 +328,13 @@ xmlSecOpenSSLKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformC
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLKdfCtxSize), -1);
     xmlSecAssert2(transformCtx != NULL, -1);
 
+    /* the KDF derives a key from the keying material only: it never consumes
+     * transform input; data pushed into the transform is a caller error and
+     * must not be silently dropped */
     in = &(transform->inBuf);
     out = &(transform->outBuf);
+    xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
+    xmlSecAssert2(xmlSecBufferIsSecure(out), -1);
 
     ctx = xmlSecOpenSSLKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -349,7 +382,7 @@ xmlSecOpenSSLKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformC
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -381,13 +414,14 @@ static xmlSecTransformKlass xmlSecOpenSSL ## name ## Klass = {                  
     NULL,                                       /* void* reserved1; */                                  \
 };
 
-#ifndef XMLSEC_NO_CONCATKDF
 
 /******************************************************************************
  *
  * ConcatKDF (SSKDF) transform (https://www.openssl.org/docs/man3.0/man7/EVP_KDF-SS.html)
  *
-  *****************************************************************************/
+ *****************************************************************************/
+
+#ifndef XMLSEC_NO_CONCATKDF
 
 
 static int      xmlSecOpenSSLConcatKdfNodeRead           (xmlSecTransformPtr transform,
@@ -463,7 +497,7 @@ xmlSecOpenSSLConcatKdfSetDigestNameFromHref(xmlSecOpenSSLKdfCtxPtr ctx, const xm
         return(-1);
     }
 
-    /* save algorigthm in the context, params just holds a pointer */
+    /* save algorithm in the context, params just holds a pointer */
     xmlSecAssert2(digestName != NULL, -1);
     ctx->digest = xmlStrdup(BAD_CAST digestName);
     if(ctx->digest == NULL) {
@@ -496,7 +530,7 @@ xmlSecOpenSSLConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformConcatKdfId), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLKdfCtxSize), -1);
     xmlSecAssert2(node!= NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -530,7 +564,7 @@ xmlSecOpenSSLConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
         goto done;
     }
 
-    /* set fixedinfo from params and save in the context, params just holds a pointer  */
+    /* set fixedinfo from params and save in the context, params just holds a pointer */
     ret = xmlSecTransformConcatKdfParamsGetFixedInfo(&params, &(ctx->buffer));
     if(ret < 0) {
         xmlSecInternalError("xmlSecTransformConcatKdfParamsGetFixedInfo", xmlSecTransformGetName(transform));
@@ -538,15 +572,16 @@ xmlSecOpenSSLConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     }
     fixedInfoData = xmlSecBufferGetData(&(ctx->buffer));
     fixedInfoSize = xmlSecBufferGetSize(&(ctx->buffer));
-    if((fixedInfoData == NULL) || (fixedInfoSize == 0)) {
-        xmlSecInvalidSizeDataError("fixedInfoSize", fixedInfoSize, "> 0", xmlSecTransformGetName(transform));
-        goto done;
+    /* FixedInfo is optional per NIST SP 800-56A; all components (AlgorithmID, PartyUInfo,
+     * PartyVInfo, SuppPubInfo, SuppPrivInfo) may be absent. Only set OSSL_KDF_PARAM_INFO
+     * when fixedInfo is non-empty. */
+    if((fixedInfoData != NULL) && (fixedInfoSize > 0)) {
+        if(ctx->paramsPos >= XMLSEC_OPENSSL_KDF_MAX_PARAMS) {
+            xmlSecInvalidSizeDataError("Kdf Params Number", ctx->paramsPos, "too big", xmlSecTransformGetName(transform));
+            goto done;
+        }
+        ctx->params[ctx->paramsPos++] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, fixedInfoData, fixedInfoSize);
     }
-    if(ctx->paramsPos >= XMLSEC_OPENSSL_KDF_MAX_PARAMS) {
-        xmlSecInvalidSizeDataError("Kdf Params Number", ctx->paramsPos, "too big", xmlSecTransformGetName(transform));
-        goto done;
-    }
-    ctx->params[ctx->paramsPos++] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, fixedInfoData, fixedInfoSize);
 
     /* set openssl digest name from params */
     ret = xmlSecOpenSSLConcatKdfSetDigestNameFromHref(ctx, params.digestMethod);
@@ -565,11 +600,7 @@ done:
     return(res);
 }
 
-/******************************************************************************
- *
- * ConcatKDF key derivation algorithm
- *
-  *****************************************************************************/
+/* ConcatKDF key derivation algorithm */
 XMLSEC_OPENSSL_KDF_KLASS_EX(ConcatKdf, xmlSecOpenSSLConcatKdfNodeRead)
 
 /**
@@ -585,13 +616,13 @@ xmlSecOpenSSLTransformConcatKdfGetKlass(void) {
 
 
 
-#ifndef XMLSEC_NO_PBKDF2
-
 /******************************************************************************
  *
  * PBKDF2 transform (https://www.openssl.org/docs/man3.0/man7/EVP_KDF-PBKDF2.html)
  *
-  *****************************************************************************/
+ *****************************************************************************/
+
+#ifndef XMLSEC_NO_PBKDF2
 
 
 static int      xmlSecOpenSSLPbkdf2NodeRead               (xmlSecTransformPtr transform,
@@ -655,7 +686,7 @@ xmlSecOpenSSLPbkdf2SetDigestNameFromHref(xmlSecOpenSSLKdfCtxPtr ctx, const xmlCh
         return(-1);
     }
 
-    /* save algorigthm in the context, params just holds a pointer */
+    /* save algorithm in the context, params just holds a pointer */
     xmlSecAssert2(digestName != NULL, -1);
     ctx->digest = xmlStrdup(BAD_CAST digestName);
     if(ctx->digest == NULL) {
@@ -700,14 +731,14 @@ xmlSecOpenSSLPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformPbkdf2Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLKdfCtxSize), -1);
     xmlSecAssert2(node!= NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
 
     ret = xmlSecTransformPbkdf2ParamsInitialize(&params);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformPbkdf2ParamsInitialize", NULL);
+        xmlSecInternalError("xmlSecTransformPbkdf2ParamsInitialize", xmlSecTransformGetName(transform));
         goto done;
     }
     paramsInitialized = 1;
@@ -720,8 +751,8 @@ xmlSecOpenSSLPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     }
     ret = xmlSecTransformPbkdf2ParamsRead(&params, cur);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformPbkdf2ParamsRead", NULL);
-       goto done;
+        xmlSecInternalError("xmlSecTransformPbkdf2ParamsRead", xmlSecTransformGetName(transform));
+        goto done;
     }
 
     /* if we have something else then it's an error */
@@ -750,8 +781,9 @@ xmlSecOpenSSLPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     }
     ctx->params[ctx->paramsPos++] = OSSL_PARAM_construct_uint(OSSL_KDF_PARAM_ITER, &(ctx->param1));
 
-    /* set salt */
+    /* set salt, this also swaps secure flag */
     xmlSecBufferSwap(&(ctx->buffer), &(params.salt));
+
     saltData = xmlSecBufferGetData(&(ctx->buffer));
     saltSize = xmlSecBufferGetSize(&(ctx->buffer));
     if((saltData == NULL) || (saltSize == 0)) {
@@ -781,11 +813,7 @@ done:
     return(res);
 }
 
-/******************************************************************************
- *
- * PBKDF2 key derivation algorithm
- *
-  *****************************************************************************/
+/* PBKDF2 key derivation algorithm */
 XMLSEC_OPENSSL_KDF_KLASS_EX(Pbkdf2, xmlSecOpenSSLPbkdf2NodeRead)
 
 /**
@@ -799,14 +827,12 @@ xmlSecOpenSSLTransformPbkdf2GetKlass(void) {
 
 #endif /* XMLSEC_NO_PBKDF2 */
 
-
-#ifndef XMLSEC_NO_HKDF
-
 /******************************************************************************
  *
  * HKDF transform (https://www.openssl.org/docs/man3.0/man7/EVP_KDF-HKDF.html)
  *
-  *****************************************************************************/
+ *****************************************************************************/
+#ifndef XMLSEC_NO_HKDF
 
 static int      xmlSecOpenSSLHkdfNodeRead               (xmlSecTransformPtr transform,
                                                          xmlNodePtr node,
@@ -902,34 +928,28 @@ xmlSecOpenSSLHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformHkdfId), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLKdfCtxSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->mac == NULL, -1);
 
     ret = xmlSecTransformHkdfParamsInitialize(&params);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformHkdfParamsInitialize", NULL);
+        xmlSecInternalError("xmlSecTransformHkdfParamsInitialize", xmlSecTransformGetName(transform));
         goto done;
     }
     paramsInitialized = 1;
 
     /* first (and only) node is required HKDFParams */
     cur = xmlSecGetNextElementNode(node->children);
-    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfParams, xmlSecXmldsig2021MoreNs))) {
+    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfParams, xmlSecDSig2021MoreNs))) {
         xmlSecInvalidNodeError(cur, xmlSecNodeHkdfParams, NULL);
         goto done;
     }
     ret = xmlSecTransformHkdfParamsRead(&params, cur);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecTransformHkdfParamsRead", NULL);
-        goto done;
-    }
-
-    /* set PRF digest (required) */
-    ret = xmlSecOpenSSLHkdfSetDigestNameFromHref(ctx, params.prfAlgorithmHref);
-    if(ret < 0) {
-        xmlSecInternalError("xmlSecOpenSSLHkdfSetDigestNameFromHref", xmlSecTransformGetName(transform));
+        xmlSecInternalError("xmlSecTransformHkdfParamsRead", xmlSecTransformGetName(transform));
         goto done;
     }
 
@@ -940,7 +960,14 @@ xmlSecOpenSSLHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
         goto done;
     }
 
-    /* set HKDF mode: EXTRACT_AND_EXPAND */
+    /* set PRF digest (required) */
+    ret = xmlSecOpenSSLHkdfSetDigestNameFromHref(ctx, params.prfAlgorithmHref);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecOpenSSLHkdfSetDigestNameFromHref", xmlSecTransformGetName(transform));
+        goto done;
+    }
+
+    /* set HKDF mode: EXTRACT_AND_EXPAND (stored in ctx->mac, which is unused by HKDF; a transform instance is only ever one KDF type) */
     ctx->mac = xmlStrdup(BAD_CAST "EXTRACT_AND_EXPAND");
     if(ctx->mac == NULL) {
         xmlSecStrdupError(BAD_CAST "EXTRACT_AND_EXPAND", NULL);
@@ -961,7 +988,9 @@ xmlSecOpenSSLHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     saltData = xmlSecBufferGetData(&(params.salt));
     saltSize = xmlSecBufferGetSize(&(params.salt));
     if((saltData != NULL) && (saltSize > 0)) {
+        /* this also swaps secure flag */
         xmlSecBufferSwap(&(ctx->buffer), &(params.salt));
+
         saltData = xmlSecBufferGetData(&(ctx->buffer));
         saltSize = xmlSecBufferGetSize(&(ctx->buffer));
         if(ctx->paramsPos >= XMLSEC_OPENSSL_KDF_MAX_PARAMS) {
@@ -975,8 +1004,9 @@ xmlSecOpenSSLHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     infoData = xmlSecBufferGetData(&(params.info));
     infoSize = xmlSecBufferGetSize(&(params.info));
     if((infoData != NULL) && (infoSize > 0)) {
-        /* swap info into ctx->buffer2 so the data remains valid after params finalize */
+        /* swap info into ctx->buffer2 so the data remains valid after params finalize (this also swaps the secure flag) */
         xmlSecBufferSwap(&(ctx->buffer2), &(params.info));
+
         infoData = xmlSecBufferGetData(&(ctx->buffer2));
         infoSize = xmlSecBufferGetSize(&(ctx->buffer2));
         if(ctx->paramsPos >= XMLSEC_OPENSSL_KDF_MAX_PARAMS) {
@@ -996,11 +1026,7 @@ done:
     return(res);
 }
 
-/******************************************************************************
- *
- * HKDF key derivation algorithm
- *
-  *****************************************************************************/
+/* HKDF key derivation algorithm */
 XMLSEC_OPENSSL_KDF_KLASS_EX(Hkdf, xmlSecOpenSSLHkdfNodeRead)
 
 /**

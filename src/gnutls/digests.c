@@ -208,22 +208,28 @@ xmlSecGnuTLSDigestInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_GOST2012 */
 
     if(1) {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
     /* check hash output size */
     ctx->dgstSize = gnutls_hash_get_len(ctx->dgstAlgo);
-    if(ctx->dgstSize <= 0) {
-        xmlSecGnuTLSError("gnutls_hash_get_len", 0, NULL);
+    if((ctx->dgstSize == 0) || (ctx->dgstSize > XMLSEC_GNUTLS_MAX_DIGEST_SIZE)) {
+        xmlSecInternalError("gnutls_hash_get_len", xmlSecTransformGetName(transform));
         return(-1);
     }
-    xmlSecAssert2(ctx->dgstSize < XMLSEC_GNUTLS_MAX_DIGEST_SIZE, -1);
 
     /* create hash */
-    err =  gnutls_hash_init(&(ctx->hash), ctx->dgstAlgo);
+    err = gnutls_hash_init(&(ctx->hash), ctx->dgstAlgo);
     if(err != GNUTLS_E_SUCCESS) {
-        xmlSecGnuTLSError("gnutls_hash_init", err, NULL);
+        xmlSecGnuTLSError("gnutls_hash_init", err, xmlSecTransformGetName(transform));
+        /* Do not call gnutls_hash_deinit() on init failure: GnuTLS leaves the
+         * handle non-NULL with an uninitialized deinit function pointer when
+         * gnutls_hash_init() fails (verified in GnuTLS 3.8: gnutls_hash_init()
+         * does not free or reset *dig on error), so calling deinit on it is
+         * undefined behavior. The small handle allocation is leaked on this
+         * rare error path as a deliberate trade-off. */
+        ctx->hash = NULL;
         return(-1);
     }
 
@@ -341,11 +347,14 @@ xmlSecGnuTLSDigestExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
         /* get hash */
         gnutls_hash_output(ctx->hash, ctx->dgst);
 
-        ret = xmlSecBufferAppend(out, ctx->dgst, ctx->dgstSize);
-        if(ret < 0) {
-            xmlSecInternalError2("xmlSecBufferAppend", xmlSecTransformGetName(transform),
-                "size=" XMLSEC_SIZE_FMT, ctx->dgstSize);
-            return(-1);
+        /* write results if needed */
+        if(transform->operation == xmlSecTransformOperationSign) {
+            ret = xmlSecBufferAppend(out, ctx->dgst, ctx->dgstSize);
+            if(ret < 0) {
+                xmlSecInternalError2("xmlSecBufferAppend", xmlSecTransformGetName(transform),
+                    "size=" XMLSEC_SIZE_FMT, ctx->dgstSize);
+                return(-1);
+            }
         }
         transform->status = xmlSecTransformStatusFinished;
     }
@@ -353,6 +362,9 @@ xmlSecGnuTLSDigestExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
     if(transform->status == xmlSecTransformStatusFinished) {
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
+    } else if(transform->status != xmlSecTransformStatusWorking) {
+        xmlSecInvalidTransformStatusError(transform);
+        return(-1);
     }
 
     return(0);

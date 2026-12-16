@@ -31,11 +31,10 @@
 
 #define XMLSEC_NSS_CBC_CIPHER_MAX_KEY_SIZE         32
 #define XMLSEC_NSS_CBC_CIPHER_MAX_IV_SIZE          32
-#define XMLSEC_NSS_CBC_CIPHER_MAX_BLOCK_SIZE       32
 
 /******************************************************************************
  *
- * Internal Nss Block cipher CTX
+ * Internal NSS Block cipher CTX
  *
   *****************************************************************************/
 typedef struct _xmlSecNssCbcCipherCtx                   xmlSecNssCbcCipherCtx,
@@ -69,11 +68,14 @@ static int      xmlSecNssCbcCipherCtxFinal              (xmlSecNssCbcCipherCtxPt
                                                          const xmlChar* cipherName,
                                                          xmlSecTransformCtxPtr transformCtx);
 static int
-xmlSecNssCbcCipherCtxInit(xmlSecNssCbcCipherCtxPtr ctx,
-    xmlSecBufferPtr in, xmlSecBufferPtr out,
-    int encrypt, const xmlChar* cipherName,
-    xmlSecTransformCtxPtr transformCtx)
-{
+xmlSecNssCbcCipherCtxInit(
+    xmlSecNssCbcCipherCtxPtr ctx,
+    xmlSecBufferPtr in,
+    xmlSecBufferPtr out,
+    int encrypt,
+    const xmlChar* cipherName,
+    xmlSecTransformCtxPtr transformCtx
+) {
     SECItem keyItem = { siBuffer, NULL, 0 };
     SECItem ivItem = { siBuffer, NULL, 0 };
     PK11SlotInfo* slot;
@@ -132,11 +134,9 @@ xmlSecNssCbcCipherCtxInit(xmlSecNssCbcCipherCtxPtr ctx,
         }
     }
 
-    memset(&keyItem, 0, sizeof(keyItem));
     keyItem.data = ctx->key;
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(ctx->keySize, keyItem.len, return(-1), NULL);
 
-    memset(&ivItem, 0, sizeof(ivItem));
     ivItem.data = ctx->iv;
     XMLSEC_SAFE_CAST_INT_TO_UINT(ivLen, ivItem.len, return(-1), NULL);
 
@@ -147,7 +147,7 @@ xmlSecNssCbcCipherCtxInit(xmlSecNssCbcCipherCtxPtr ctx,
     }
 
     symKey = PK11_ImportSymKey(slot, ctx->cipher, PK11_OriginDerive,
-                               CKA_ENCRYPT, &keyItem, NULL);
+        (encrypt != 0) ? CKA_ENCRYPT : CKA_DECRYPT, &keyItem, NULL);
     if(symKey == NULL) {
         xmlSecNssError("PK11_ImportSymKey", cipherName);
         PK11_FreeSlot(slot);
@@ -155,8 +155,7 @@ xmlSecNssCbcCipherCtxInit(xmlSecNssCbcCipherCtxPtr ctx,
     }
 
     ctx->cipherCtx = PK11_CreateContextBySymKey(ctx->cipher,
-                        (encrypt) ? CKA_ENCRYPT : CKA_DECRYPT,
-                        symKey, &ivItem);
+        (encrypt != 0) ? CKA_ENCRYPT : CKA_DECRYPT, symKey, &ivItem);
     if(ctx->cipherCtx == NULL) {
         xmlSecNssError("PK11_CreateContextBySymKey", cipherName);
         PK11_FreeSymKey(symKey);
@@ -212,7 +211,7 @@ xmlSecNssCbcCipherCtxUpdate(xmlSecNssCbcCipherCtxPtr ctx,
     }
     inSize = inBlocks * blockSize;
 
-    /* we write out the input size plus may be one block */
+    /* we write out the input size plus maybe one block */
     ret = xmlSecBufferSetMaxSize(out, outSize + inSize + blockSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetMaxSize", cipherName,
@@ -346,6 +345,10 @@ xmlSecNssCbcCipherCtxFinal(xmlSecNssCbcCipherCtxPtr ctx,
 
         /* check padding */
         padding = (xmlSecSize)outBuf[blockLen - 1];
+        if(padding == 0) {
+            xmlSecInvalidDataError("invalid padding value (0)", cipherName);
+            return(-1);
+        }
         if(outSize2 < padding) {
             xmlSecInvalidSizeLessThanError("Input data padding",
                     inSize, padding, cipherName);
@@ -376,7 +379,7 @@ xmlSecNssCbcCipherCtxFinal(xmlSecNssCbcCipherCtxPtr ctx,
 
 /******************************************************************************
  *
- * EVP Block Cipher transforms
+ * NSS Block Cipher transforms
  *
  * xmlSecTransform + xmlSecNssCbcCipherCtx
  *
@@ -479,7 +482,7 @@ xmlSecNssCbcCipherInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_CAMELLIA */
 
     if(1) {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -626,11 +629,8 @@ xmlSecNssCbcCipherExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
     } else if(transform->status == xmlSecTransformStatusFinished) {
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
-    } else if(transform->status == xmlSecTransformStatusNone) {
-        /* the only way we can get here is if there is no enough data in the input */
-        xmlSecAssert2(last == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 

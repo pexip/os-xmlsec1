@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_GNUTLS_KEYSSTORE_H__
-#define __XMLSEC_GNUTLS_KEYSSTORE_H__
+#ifndef XMLSEC_GNUTLS_KEYSSTORE_H
+#define XMLSEC_GNUTLS_KEYSSTORE_H
 
 /**
  * @defgroup xmlsec_gnutls_keysstore GnuTLS Keys Store
@@ -17,6 +17,7 @@
 
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
+#include <xmlsec/keysmngr.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -46,6 +47,6 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecGnuTLSKeysStoreSave     (xmlSecKey
 }
 #endif /* __cplusplus */
 
-/** @} */ /** xmlsec_gnutls_keysstore */
+/** @} */ /* xmlsec_gnutls_keysstore */
 
-#endif /* __XMLSEC_GNUTLS_KEYSSTORE_H__ */
+#endif /* XMLSEC_GNUTLS_KEYSSTORE_H */

@@ -7,7 +7,7 @@
  */
 /**
  * @addtogroup xmlsec_gnutls_crypto
- * @brief DES Key Transport transforms implementation for GnuTLS.
+ * @brief DES Key Wrap transforms implementation for GnuTLS.
  */
 #ifndef XMLSEC_NO_DES
 #include "globals.h"
@@ -75,16 +75,16 @@ static xmlSecKWDes3Klass xmlSecGnuTLSKWDes3ImplKlass = {
     NULL,                                   /* void*                               reserved1; */
 };
 
-static int      xmlSecGnuTLSKWDes3Encrypt                      (const xmlSecByte *key,
-                                                                 xmlSecSize keySize,
-                                                                 const xmlSecByte *iv,
-                                                                 xmlSecSize ivSize,
-                                                                 const xmlSecByte *in,
-                                                                 xmlSecSize inSize,
-                                                                 xmlSecByte *out,
-                                                                 xmlSecSize outSize,
-                                                                 xmlSecSize * outWritten,
-                                                                 int enc);
+static int      xmlSecGnuTLSKWDes3Encrypt                       (const xmlSecByte * key,
+                                                                xmlSecSize keySize,
+                                                                const xmlSecByte * iv,
+                                                                xmlSecSize ivSize,
+                                                                const xmlSecByte * in,
+                                                                xmlSecSize inSize,
+                                                                xmlSecByte * out,
+                                                                xmlSecSize outSize,
+                                                                xmlSecSize * outWritten,
+                                                                int enc);
 
 
 /******************************************************************************
@@ -180,11 +180,11 @@ xmlSecGnuTLSKWDes3Finalize(xmlSecTransformPtr transform) {
     xmlSecAssert(ctx != NULL);
 
     xmlSecTransformKWDes3Finalize(transform, ctx);
-    memset(ctx, 0, sizeof(xmlSecGnuTLSKWDes3Ctx));
+    gnutls_memset(ctx, 0, sizeof(xmlSecGnuTLSKWDes3Ctx));
 }
 
 static int
-xmlSecGnuTLSKWDes3SetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecGnuTLSKWDes3SetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecGnuTLSKWDes3CtxPtr ctx;
     int ret;
 
@@ -229,7 +229,7 @@ xmlSecGnuTLSKWDes3Execute(xmlSecTransformPtr transform, int last,
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformKWDes3Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSKWDes3Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSKWDes3GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -281,8 +281,9 @@ xmlSecGnuTLSKWDes3GenerateRandom(xmlSecTransformPtr transform,
 
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize > 0, -1);
+    xmlSecAssert2(outWritten != NULL, -1);
 
-    err = gnutls_rnd(GNUTLS_RND_RANDOM, out, outSize);
+    err = gnutls_rnd(GNUTLS_RND_KEY, out, outSize);
     if(err != GNUTLS_E_SUCCESS) {
         xmlSecGnuTLSError("gnutls_rnd", err, xmlSecTransformGetName(transform));
         return(-1);
@@ -318,7 +319,7 @@ xmlSecGnuTLSKWDes3BlockEncrypt(xmlSecTransformPtr transform,
     xmlSecAssert2(xmlSecBufferGetSize(&(ctx->keyBuffer)) >= XMLSEC_KW_DES3_KEY_LENGTH, -1);
 
     ret = xmlSecGnuTLSKWDes3Encrypt(
-            xmlSecBufferGetData(&(ctx->keyBuffer)),XMLSEC_KW_DES3_KEY_LENGTH,
+            xmlSecBufferGetData(&(ctx->keyBuffer)), XMLSEC_KW_DES3_KEY_LENGTH,
             iv, XMLSEC_KW_DES3_IV_LENGTH,
             in, inSize,
             out, outSize, outWritten,
@@ -370,18 +371,20 @@ xmlSecGnuTLSKWDes3BlockDecrypt(xmlSecTransformPtr transform,
 }
 
 static int
-xmlSecGnuTLSKWDes3Encrypt(const xmlSecByte* key, xmlSecSize keySize,
-    const xmlSecByte* iv, xmlSecSize ivSize, const xmlSecByte* in, xmlSecSize inSize,
-    xmlSecByte* out, xmlSecSize outSize, xmlSecSize* outWritten, int enc)
+xmlSecGnuTLSKWDes3Encrypt(const xmlSecByte * key, xmlSecSize keySize,
+                          const xmlSecByte * iv, xmlSecSize ivSize,
+                          const xmlSecByte * in, xmlSecSize inSize,
+                          xmlSecByte * out, xmlSecSize outSize,
+                          xmlSecSize * outWritten, int enc)
 {
     gnutls_cipher_hd_t cipher;
     gnutls_datum_t gnutlsKey, gnutlsIv;
     int err;
 
     xmlSecAssert2(key != NULL, -1);
-    xmlSecAssert2(keySize >= XMLSEC_KW_DES3_KEY_LENGTH, -1);
+    xmlSecAssert2(keySize == XMLSEC_KW_DES3_KEY_LENGTH, -1);
     xmlSecAssert2(iv != NULL, -1);
-    xmlSecAssert2(ivSize >= XMLSEC_KW_DES3_IV_LENGTH, -1);
+    xmlSecAssert2(ivSize == XMLSEC_KW_DES3_IV_LENGTH, -1);
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(inSize > 0, -1);
     xmlSecAssert2((inSize % XMLSEC_KW_DES3_BLOCK_LENGTH) == 0, -1);

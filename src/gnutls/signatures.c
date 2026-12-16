@@ -28,7 +28,7 @@
 #include "../cast_helpers.h"
 
 /* https://www.w3.org/TR/xmldsig-core1/#sec-DSA
- * The output of the DSA algorithm consists of a pair of integers usually referred by the pair (r, s).
+ * The output of the DSA algorithm consists of a pair of integers usually referred to by the pair (r, s).
  * DSA-SHA1: Integer to octet-stream conversion must be done according to the I2OSP operation defined
  *           in the RFC 3447 [PKCS1] specification with a l parameter equal to 20
  * DSA-SHA256: The pairs (2048, 256) and (3072, 256) correspond to the algorithm DSAwithSHA256
@@ -292,6 +292,7 @@ xmlSecGnuTLSSignatureInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_DSA */
 
     /*  ECDSA */
+#ifndef XMLSEC_NO_EC
 #ifndef XMLSEC_NO_SHA1
     if(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformEcdsaSha1Id)) {
         ctx->keyId      = xmlSecGnuTLSKeyDataEcId;
@@ -373,16 +374,20 @@ xmlSecGnuTLSSignatureInitialize(xmlSecTransformPtr transform) {
         ctx->getPrivKey = xmlSecGnuTLSKeyDataEcGetPrivateKey;
     } else
 #endif /* XMLSEC_NO_SHA3 */
+#endif /* XMLSEC_NO_EC */
 
     /*  GOST 2001  */
 #ifndef XMLSEC_NO_GOST
     if(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformGost2001GostR3411_94Id)) {
-        ctx->keyId      = xmlSecGnuTLSKeyDataGost2001Id;
-        ctx->dgstAlgo   = GNUTLS_DIG_GOSTR_94;
-        ctx->signAlgo   = GNUTLS_SIGN_GOST_94;
+        ctx->keyId       = xmlSecGnuTLSKeyDataGost2001Id;
+        ctx->dgstAlgo    = GNUTLS_DIG_GOSTR_94;
+        ctx->signAlgo    = GNUTLS_SIGN_GOST_94;
+        /* GOST R 34.10-94 (GOST_01) is a legacy algorithm that GnuTLS classifies as
+         * "insufficient security" under the default security profile. Without the
+         * GNUTLS_VERIFY_ALLOW_BROKEN flag, the signature verification would fail. */
         ctx->verifyFlags = GNUTLS_VERIFY_ALLOW_BROKEN;
-        ctx->getPubKey  = xmlSecGnuTLSKeyDataGost2001GetPublicKey;
-        ctx->getPrivKey = xmlSecGnuTLSKeyDataGost2001GetPrivateKey;
+        ctx->getPubKey   = xmlSecGnuTLSKeyDataGost2001GetPublicKey;
+        ctx->getPrivKey  = xmlSecGnuTLSKeyDataGost2001GetPrivateKey;
     } else
 #endif /* XMLSEC_NO_GOST */
 
@@ -395,7 +400,6 @@ xmlSecGnuTLSSignatureInitialize(xmlSecTransformPtr transform) {
         ctx->getPubKey  = xmlSecGnuTLSKeyDataGost2012_256GetPublicKey;
         ctx->getPrivKey = xmlSecGnuTLSKeyDataGost2012_256GetPrivateKey;
     } else
-
     if(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformGostR3410_2012GostR3411_2012_512Id)) {
         ctx->keyId      = xmlSecGnuTLSKeyDataGost2012_512Id;
         ctx->dgstAlgo   = GNUTLS_DIG_STREEBOG_512;
@@ -536,23 +540,24 @@ xmlSecGnuTLSSignatureInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_RSA */
 
     if(1) {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
-    }
-
-    /* create hash (skip for algorithms that don't use separate digest like ML-DSA) */
-    if(ctx->dgstAlgo != GNUTLS_DIG_UNKNOWN) {
-        err =  gnutls_hash_init(&(ctx->hash), ctx->dgstAlgo);
-        if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_hash_init", err, NULL);
-            return(-1);
-        }
     }
 
     /* create buffer */
     if(xmlSecBufferInitialize(&(ctx->preSignBuffer), 0) < 0) {
         xmlSecInternalError("xmlSecBufferInitialize(preSignBuffer)", xmlSecTransformGetName(transform));
         return(-1);
+    }
+
+    /* create hash (skip for algorithms that don't use separate digest like ML-DSA) */
+    if(ctx->dgstAlgo != GNUTLS_DIG_UNKNOWN) {
+        err = gnutls_hash_init(&(ctx->hash), ctx->dgstAlgo);
+        if(err != GNUTLS_E_SUCCESS) {
+            xmlSecGnuTLSError("gnutls_hash_init", err, NULL);
+            xmlSecBufferFinalize(&(ctx->preSignBuffer));
+            return(-1);
+        }
     }
 
     /* done */
@@ -598,6 +603,13 @@ xmlSecGnuTLSSignatureSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     value = xmlSecKeyGetValue(key);
     xmlSecAssert2(value != NULL, -1);
 
+    /* delete old data if any */
+    if(ctx->keyData != NULL) {
+        xmlSecKeyDataDestroy(ctx->keyData);
+        ctx->keyData = NULL;
+    }
+
+    /* duplicate new key data */
     ctx->keyData = xmlSecKeyDataDuplicate(value);
     if(ctx->keyData == NULL) {
         xmlSecInternalError("xmlSecKeyDataDuplicate", xmlSecTransformGetName(transform));
@@ -608,7 +620,7 @@ xmlSecGnuTLSSignatureSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 }
 
 static int
-xmlSecGnuTLSSignatureSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecGnuTLSSignatureSetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecGnuTLSSignatureCtxPtr ctx;
 
     xmlSecAssert2(xmlSecGnuTLSSignatureCheckId(transform), -1);
@@ -634,7 +646,7 @@ xmlSecGnuTLSSignatureSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr ke
 /*
  * https://www.w3.org/TR/xmldsig-core1/#sec-DSA
  *
- * The output of the DSA algorithm consists of a pair of integers usually referred by the pair (r, s).
+ * The output of the DSA algorithm consists of a pair of integers usually referred to by the pair (r, s).
  * The signature value consists of the base64 encoding of the concatenation of two octet-streams that
  * respectively result from the octet-encoding of the values r and s in that order. Integer to octet-stream
  * conversion must be done according to the I2OSP operation defined in the RFC 3447 [PKCS1] specification
@@ -642,7 +654,7 @@ xmlSecGnuTLSSignatureSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr ke
  *
  * https://www.w3.org/TR/xmldsig-core1/#sec-ECDSA
  *
- * The output of the ECDSA algorithm consists of a pair of integers usually referred by the pair (r, s).
+ * The output of the ECDSA algorithm consists of a pair of integers usually referred to by the pair (r, s).
  * The signature value consists of the base64 encoding of the concatenation of two octet-streams that respectively
  * result from the octet-encoding of the values r and s in that order. Integer to octet-stream conversion must
  * be done according to the I2OSP operation defined in the RFC 3447 [PKCS1] specification with the l parameter equal
@@ -658,7 +670,7 @@ xmlSecGnuTLSSignatureSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr ke
 #define XMLSEC_GNUTLS_ASN1_TAG_INTEGER  0x02
 
 #define XMLSEC_GNUTLS_GET_SIZE_OF_SIZE(size, sizeOfSize) \
-    if((size) <= 0x78) {                                 \
+    if((size) <= 0x7F) {                                 \
         (sizeOfSize) = 1;                                \
     } else if((size) <= 0xFF) {                          \
         (sizeOfSize) = 2;                                \
@@ -671,7 +683,7 @@ xmlSecGnuTLSSignatureSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr ke
 
 
 #define XMLSEC_GNUTLS_PUT_LENGTH(pp, size)               \
-    if((size) <= 0x78) {                                 \
+    if((size) <= 0x7F) {                                 \
         (*(pp)++) = (xmlSecByte)(size);                  \
     } else if((size) <= 0xFF) {                          \
         (*(pp)++) = (xmlSecByte)(0x81);                  \
@@ -709,11 +721,11 @@ xmlSecGnuTLSToDer(const gnutls_datum_t* src, gnutls_datum_t* dst, xmlSecSize siz
         size = src->size / 2;
     } else if((src->size > 2 * size) && (src->size % 2 == 0)) {
         /* however some implementations (e.g. Java) add leading zeros:
-         * https://github.com/lsh123/xmlsec/issues/941*/
+         * https://github.com/lsh123/xmlsec/issues/941 */
         size = src->size / 2;
     } else {
-        xmlSecInternalError3("Invalid signature size", NULL,
-            "actual=%u; expected=" XMLSEC_SIZE_FMT, src->size, 2 * size);
+        xmlSecInternalError3("xmlSecGnuTLSToDer", NULL,
+            "invalid signature size: actual=%u; expected=" XMLSEC_SIZE_FMT, src->size, 2 * size);
         return(-1);
     }
 
@@ -721,7 +733,7 @@ xmlSecGnuTLSToDer(const gnutls_datum_t* src, gnutls_datum_t* dst, xmlSecSize siz
     seqSize = 2 * (size + sizeOfSize + 1); /* 2 integers: 2 * (int tag + int len + int val)*/
 
     XMLSEC_GNUTLS_GET_SIZE_OF_SIZE(seqSize, sizeOfSeqSize);
-    length = 1 + sizeOfSeqSize + seqSize; /* sequence: sqn tag + sqn len + sqn val */
+    length = 1 + sizeOfSeqSize + seqSize; /* sequence: seq tag + seq len + seq val */
 
     /* allocate memory */
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(length, dst->size, return(-1), NULL);
@@ -774,11 +786,18 @@ xmlSecGnuTLSReadDerLength(const xmlSecByte * data, xmlSecSize dataSize, xmlSecSi
         /* indefinite length not supported */
         return(-1);
     } else if (cc == 0xff) {
-        /* forbidden length value.  */
+        /* forbidden length value. */
         return(-1);
     } else {
         xmlSecSize length = 0;
-        for(xmlSecSize count = cc & 0x7f; count; count--) {
+        xmlSecSize count = cc & 0x7f;
+
+        /* a length that fits in xmlSecSize needs at most
+           sizeof(xmlSecSize) bytes */
+        if(count > sizeof(xmlSecSize)) {
+            return(-1);
+        }
+        for(; count; count--) {
             XMLSEC_GNUTLS_GET_BYTE(data, dataSize, ii, cc);
             length <<= 8;
             length |= (cc & 0xff);
@@ -816,6 +835,11 @@ xmlSecGnuTLSReadDerInteger(const xmlSecByte * data, xmlSecSize dataSize, xmlSecS
     if(len > dataSize - (*ii)) {
         return(-1);
     }
+    /* reject negative values: the most significant bit of the first value byte
+     * is the DER INTEGER sign bit */
+    if((len > 0) && ((data[(*ii)] & 0x80) != 0)) {
+        return(-1);
+    }
     /* skip zeros if any */
     while((len > 0) && (data[(*ii)] == 0)) {
         ++(*ii);
@@ -835,7 +859,7 @@ xmlSecGnuTLSReadDerInteger(const xmlSecByte * data, xmlSecSize dataSize, xmlSecS
 static int
 xmlSecGnuTLSFromDer(const gnutls_datum_t* src, gnutls_datum_t* dst, xmlSecSize size) {
     xmlSecSize ii = 0;
-    xmlSecSize len, srcSize;
+    xmlSecSize len, srcSize, seqEnd;
     int ret;
     int res = -1;
 
@@ -859,8 +883,7 @@ xmlSecGnuTLSFromDer(const gnutls_datum_t* src, gnutls_datum_t* dst, xmlSecSize s
 
     /* sequence tag */
     if(srcSize < ii + 1) {
-        xmlSecInvalidSizeLessThanError("Expected asn1 sequence tag",
-                    srcSize, ii + 2, NULL);
+        xmlSecInvalidSizeLessThanError("Expected asn1 sequence tag", srcSize, ii + 1, NULL);
         goto done;
     }
     if(src->data[ii] != XMLSEC_GNUTLS_ASN1_TAG_SEQUENCE) {
@@ -875,6 +898,11 @@ xmlSecGnuTLSFromDer(const gnutls_datum_t* src, gnutls_datum_t* dst, xmlSecSize s
         xmlSecInvalidDataError("Invalid DER sequence length", NULL);
         goto done;
     }
+    if(len > srcSize - ii) {
+        xmlSecInvalidDataError("DER sequence length exceeds data size", NULL);
+        goto done;
+    }
+    seqEnd = ii + len;
 
     /* r */
     ret = xmlSecGnuTLSReadDerInteger(src->data, srcSize, &ii, dst->data, size);
@@ -887,6 +915,12 @@ xmlSecGnuTLSFromDer(const gnutls_datum_t* src, gnutls_datum_t* dst, xmlSecSize s
     ret = xmlSecGnuTLSReadDerInteger(src->data, srcSize, &ii, dst->data + size, size);
     if(ret < 0) {
         xmlSecInvalidDataError("Cannot read DER integer s", NULL);
+        goto done;
+    }
+
+    /* check that the consumed content matches the declared SEQUENCE length */
+    if(ii != seqEnd) {
+        xmlSecInvalidDataError("DER sequence length mismatch", NULL);
         goto done;
     }
 
@@ -915,7 +949,8 @@ done:
 */
 static int
 xmlSecGnuTLSSignatureGetDerHalfSize(gnutls_sign_algorithm_t algo, xmlSecSize keySize, xmlSecSize * res) {
-    xmlSecAssert2(res != 0, -1);
+    xmlSecAssert2(keySize > 0, -1);
+    xmlSecAssert2(res != NULL, -1);
 
     switch(algo) {
         /*  Fixed length (DSA-SHA*)  */
@@ -943,7 +978,7 @@ xmlSecGnuTLSSignatureGetDerHalfSize(gnutls_sign_algorithm_t algo, xmlSecSize key
             xmlSecInvalidSizeDataError("keySize", keySize, "EC key size", NULL);
             return(-1);
         }
-        (*res) = (keySize + 7) / 8;
+        (*res) = XMLSEC_BITS_TO_BYTES(keySize);
         break;
 #endif /* XMLSEC_NO_EC */
 
@@ -1026,6 +1061,7 @@ xmlSecGnuTLSSignatureVerify(
     xmlSecAssert2(transformCtx != NULL, -1);
 
     ctx = xmlSecGnuTLSSignatureGetCtx(transform);
+    xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->keyData != NULL, -1);
     xmlSecAssert2(ctx->getPubKey != NULL, -1);
 
@@ -1222,9 +1258,6 @@ xmlSecGnuTLSSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
     inSize = xmlSecBufferGetSize(in);
     outSize = xmlSecBufferGetSize(out);
 
-    ctx = xmlSecGnuTLSSignatureGetCtx(transform);
-    xmlSecAssert2(ctx != NULL, -1);
-
     if(transform->status == xmlSecTransformStatusNone) {
         xmlSecAssert2(outSize == 0, -1);
         transform->status = xmlSecTransformStatusWorking;
@@ -1272,7 +1305,7 @@ xmlSecGnuTLSSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTrans
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -1359,7 +1392,7 @@ xmlSecGnuTLSTransformDsaSha256GetKlass(void) {
 /*
  * https://www.w3.org/TR/xmldsig-core1/#sec-ECDSA
  *
- * The output of the ECDSA algorithm consists of a pair of integers usually referred by the pair (r, s).
+ * The output of the ECDSA algorithm consists of a pair of integers usually referred to by the pair (r, s).
  * The signature value consists of the base64 encoding of the concatenation of two octet-streams that respectively
  * result from the octet-encoding of the values r and s in that order. Integer to octet-stream conversion must
  * be done according to the I2OSP operation defined in the RFC 3447 [PKCS1] specification with the l parameter equal
@@ -1547,7 +1580,6 @@ XMLSEC_GNUTLS_SIGNATURE_KLASS(Gost2001GostR3411_94)
 
 /**
  * @brief GOST2001 GOSTR3411_94 signature transform klass.
- * @details The GOST2001 GOSTR3411_94 signature transform klass.
  * @return GOST2001 GOSTR3411_94 signature transform klass.
  */
 xmlSecTransformId

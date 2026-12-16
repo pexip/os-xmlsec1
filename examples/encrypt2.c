@@ -7,7 +7,7 @@
  */
 /**
  * @brief XML Security Library example: Encrypting an XML file with a dynamically created template.
- * @details Encrypts an XML file using a dynamically created template and a DES key
+ * @details Encrypts an XML file using a dynamically created template and a Triple DES key
  * from a binary file.
  *
  * Usage:
@@ -36,25 +36,20 @@
 #include <libxml/xmlmemory.h>
 #include <libxml/parser.h>
 
-#ifndef XMLSEC_NO_XSLT
-#include <libxslt/xslt.h>
-#include <libxslt/security.h>
-#endif /* XMLSEC_NO_XSLT */
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/xmltree.h>
 #include <xmlsec/xmlenc.h>
 #include <xmlsec/templates.h>
 #include <xmlsec/crypto.h>
+#include <xmlsec/dl.h>
 
 int encrypt_file(const char* xml_file, const char* key_file);
 xmlNodePtr create_encryption_template(xmlDocPtr doc);
 
 int
 main(int argc, char **argv) {
-#ifndef XMLSEC_NO_XSLT
-    xsltSecurityPrefsPtr xsltSecPrefs = NULL;
-#endif /* XMLSEC_NO_XSLT */
+    int xmlsec_initialized = 0;
+    int res = -1;
 
     assert(argv);
 
@@ -68,28 +63,16 @@ main(int argc, char **argv) {
     xmlInitParser();
     LIBXML_TEST_VERSION
 
-    /* Init LibXSLT */
-#ifndef XMLSEC_NO_XSLT
-    /* disable all XSLT file and network access */
-    xsltSecPrefs = xsltNewSecurityPrefs();
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_CREATE_DIRECTORY, xsltSecurityForbid);
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_NETWORK,     xsltSecurityForbid);
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_NETWORK,    xsltSecurityForbid);
-    xsltSetDefaultSecurityPrefs(xsltSecPrefs);
-#endif /* XMLSEC_NO_XSLT */
-
     /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Check loaded library version */
     if(xmlSecCheckVersion() != 1) {
         fprintf(stderr, "Error: loaded xmlsec library version is not compatible.\n");
-        return(-1);
+        goto done;
     }
 
     /* Load default crypto engine if we are supporting dynamic
@@ -102,43 +85,41 @@ main(int argc, char **argv) {
         fprintf(stderr, "Error: unable to load default xmlsec-crypto library. Make sure\n"
                         "that you have it installed and check shared libraries path\n"
                         "(LD_LIBRARY_PATH and/or LTDL_LIBRARY_PATH) environment variables.\n");
-        return(-1);
+        goto done;
     }
 #endif /* XMLSEC_CRYPTO_DYNAMIC_LOADING */
 
     /* Init crypto library */
     if(xmlSecCryptoAppInit(NULL) < 0) {
         fprintf(stderr, "Error: crypto initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Init xmlsec-crypto library */
     if(xmlSecCryptoInit() < 0) {
         fprintf(stderr, "Error: xmlsec-crypto initialization failed.\n");
-        return(-1);
+        goto done;
     }
+    xmlsec_initialized = 1;
 
+    /* encrypt file */
     if(encrypt_file(argv[1], argv[2]) < 0) {
-        return(-1);
+        goto done;
+    }
+    res = 0; /* success */
+
+done:
+    /* shutdown xmlsec-crypto library and xmlsec itself */
+    if (xmlsec_initialized != 0) {
+        xmlSecCryptoShutdown();
+        xmlSecCryptoAppShutdown();
+        xmlSecShutdown();
     }
 
-    /* Shutdown xmlsec-crypto library */
-    xmlSecCryptoShutdown();
-
-    /* Shutdown crypto library */
-    xmlSecCryptoAppShutdown();
-
-    /* Shutdown XMLSec */
-    xmlSecShutdown();
-
-    /* Shutdown LibXSLT / LibXML2*/
-#ifndef XMLSEC_NO_XSLT
-    xsltFreeSecurityPrefs(xsltSecPrefs);
-    xsltCleanupGlobals();
-#endif /* XMLSEC_NO_XSLT */
+    /* shutdown LibXML2 */
     xmlCleanupParser();
 
-    return(0);
+    return(res);
 }
 
 /**
@@ -163,29 +144,34 @@ create_encryption_template(xmlDocPtr doc) {
     /* add <enc:CipherValue/> node */
     if(xmlSecTmplEncDataEnsureCipherValue(encDataNode) == NULL) {
         fprintf(stderr, "Error: failed to add CipherValue node\n");
-        return(NULL);
+        goto done;
     }
 
-    /* add <dsig:KeyInfo/> and <dsig:KeyName/> nodes to put key name in the signed document */
+    /* add <dsig:KeyInfo/> and <dsig:KeyName/> nodes to put key name in the encrypted document */
     keyInfoNode = xmlSecTmplEncDataEnsureKeyInfo(encDataNode, NULL);
     if(keyInfoNode == NULL) {
         fprintf(stderr, "Error: failed to add key info\n");
-        return(NULL);
+        goto done;
     }
     if(xmlSecTmplKeyInfoAddKeyName(keyInfoNode, NULL) == NULL) {
         fprintf(stderr, "Error: failed to add key name\n");
-        return(NULL);
+        goto done;
     }
 
-    /* done */
+    /* success */
     return(encDataNode);
+
+done:
+    /* free the partially created template node and its subtree */
+    xmlFreeNode(encDataNode);
+    return(NULL);
 }
 
 /**
- * @brief Encrypts an XML file using a dynamically created template and DES key.
- * @details Encrypts #xml_file using a dynamically created template and the DES key
+ * @brief Encrypts an XML file using a dynamically created template and Triple DES key.
+ * @details Encrypts #xml_file using a dynamically created template and the Triple DES key
  * from #key_file.
- * @param xml_file the encryption template file name.
+ * @param xml_file the XML file name.
  * @param key_file the Triple DES key file.
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -199,8 +185,12 @@ encrypt_file(const char* xml_file, const char* key_file) {
     assert(xml_file);
     assert(key_file);
 
-    /* load template */
+    /* load XML file */
+#if LIBXML_VERSION >= 21300
+    doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT | XML_PARSE_NO_XXE);
+#else /* LIBXML_VERSION >= 21300 */
     doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
+#endif /* LIBXML_VERSION >= 21300 */
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", xml_file);
         goto done;
@@ -209,7 +199,6 @@ encrypt_file(const char* xml_file, const char* key_file) {
     /* create encryption template */
     encDataNode = create_encryption_template(doc);
     if(encDataNode == NULL) {
-            fprintf(stderr,"Error: failed to create encryption context\n");
         goto done;
     }
 
@@ -220,7 +209,7 @@ encrypt_file(const char* xml_file, const char* key_file) {
         goto done;
     }
 
-    /* load DES key, assuming that there is no password */
+    /* load Triple DES key */
     encCtx->encKey = xmlSecKeyReadBinaryFile(xmlSecKeyDataDesId, key_file);
     if(encCtx->encKey == NULL) {
         fprintf(stderr,"Error: failed to load des key from binary file \"%s\"\n", key_file);
@@ -243,7 +232,10 @@ encrypt_file(const char* xml_file, const char* key_file) {
     encDataNode = NULL;
 
     /* print encrypted data with document to stdout */
-    xmlDocDump(stdout, doc);
+    if(xmlDocDump(stdout, doc) < 0) {
+        fprintf(stderr, "Error: failed to write the encrypted document to stdout\n");
+        goto done;
+    }
 
     /* success */
     res = 0;
@@ -256,6 +248,7 @@ done:
     }
 
     if(encDataNode != NULL) {
+        xmlUnlinkNode(encDataNode);
         xmlFreeNode(encDataNode);
     }
 

@@ -15,9 +15,9 @@
 
 #include <string.h>
 
-#ifndef XMLSEC_NO_GOST
+#if !defined(XMLSEC_NO_GOST) || !defined(XMLSEC_NO_GOST2012)
 #include "csp_calg.h"
-#endif
+#endif /* !defined(XMLSEC_NO_GOST) || !defined(XMLSEC_NO_GOST2012) */
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/buffer.h>
@@ -76,13 +76,15 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Sha1[] = {
     { MS_DEF_PROV,                                      PROV_RSA_FULL },
     { NULL, 0 }
 };
-#endif /* XMLSEC_NO_SHA1*/
+#endif /* XMLSEC_NO_SHA1 */
 
+#if !defined(XMLSEC_NO_SHA256) || !defined(XMLSEC_NO_SHA384) || !defined(XMLSEC_NO_SHA512)
 static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Sha2[] = {
     { XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV,                PROV_RSA_AES},
     { XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_PROTOTYPE,      PROV_RSA_AES },
     { NULL, 0 }
 };
+#endif /* !XMLSEC_NO_SHA256 || !XMLSEC_NO_SHA384 || !XMLSEC_NO_SHA512 */
 
 #ifndef XMLSEC_NO_MD5
 static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Md5[] = {
@@ -91,7 +93,7 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Md5[] = {
     { MS_DEF_PROV,                                      PROV_RSA_FULL },
     { NULL, 0 }
 };
-#endif /* XMLSEC_NO_MD5*/
+#endif /* XMLSEC_NO_MD5 */
 
 #ifndef XMLSEC_NO_GOST
 static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Gost[] = {
@@ -99,7 +101,7 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Gost[] = {
     { CRYPTOPRO_CSP,                                    PROV_CRYPTOPRO_GOST },
     { NULL, 0 }
 };
-#endif /* XMLSEC_NO_GOST*/
+#endif /* XMLSEC_NO_GOST */
 
 #ifndef XMLSEC_NO_GOST2012
 static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Gost2012_256[] = {
@@ -111,7 +113,7 @@ static xmlSecMSCryptoProviderInfo xmlSecMSCryptoProviderInfo_Gost2012_512[] = {
     { CRYPTOPRO_CSP_512,                                PROV_GOST_2012_512 },
     { NULL, 0 }
 };
-#endif /* XMLSEC_NO_GOST2012*/
+#endif /* XMLSEC_NO_GOST2012 */
 
 static int
 xmlSecMSCryptoDigestCheckId(xmlSecTransformPtr transform) {
@@ -150,7 +152,7 @@ xmlSecMSCryptoDigestCheckId(xmlSecTransformPtr transform) {
     if(xmlSecTransformCheckId(transform, xmlSecMSCryptoTransformGostR3411_94Id)) {
         return(1);
     }
-#endif /* XMLSEC_NO_GOST*/
+#endif /* XMLSEC_NO_GOST */
 
 #ifndef XMLSEC_NO_GOST2012
     if(xmlSecTransformCheckId(transform, xmlSecMSCryptoTransformGostR3411_2012_256Id)) {
@@ -159,7 +161,7 @@ xmlSecMSCryptoDigestCheckId(xmlSecTransformPtr transform) {
     if(xmlSecTransformCheckId(transform, xmlSecMSCryptoTransformGostR3411_2012_512Id)) {
         return(1);
     }
-#endif /* XMLSEC_NO_GOST2012*/
+#endif /* XMLSEC_NO_GOST2012 */
 
     return(0);
 }
@@ -217,7 +219,7 @@ xmlSecMSCryptoDigestInitialize(xmlSecTransformPtr transform) {
         ctx->alg_id = CALG_MAGPRO_HASH_R3411_94;
         ctx->providers = xmlSecMSCryptoProviderInfo_Gost;
     } else
-#endif /* XMLSEC_NO_GOST*/
+#endif /* XMLSEC_NO_GOST */
 
 #ifndef XMLSEC_NO_GOST2012
     if(xmlSecTransformCheckId(transform, xmlSecMSCryptoTransformGostR3411_2012_256Id)) {
@@ -228,10 +230,10 @@ xmlSecMSCryptoDigestInitialize(xmlSecTransformPtr transform) {
         ctx->alg_id = CALG_GR3411_2012_512;
         ctx->providers = xmlSecMSCryptoProviderInfo_Gost2012_512;
     } else
-#endif /* XMLSEC_NO_GOST2012*/
+#endif /* XMLSEC_NO_GOST2012 */
 
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -350,6 +352,9 @@ xmlSecMSCryptoDigestExecute(xmlSecTransformPtr transform,
         if(inSize > 0) {
             DWORD dwInSize;
 
+            /* CryptHashData takes a DWORD size, so the cast is checked: an
+             * input larger than 4 GB is rejected with an error instead of
+             * being truncated or overflowing. */
             XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inSize, dwInSize, return(-1), xmlSecTransformGetName(transform));
             ret = CryptHashData(ctx->mscHash, xmlSecBufferGetData(in), dwInSize, 0);
             if(ret == 0) {
@@ -377,6 +382,11 @@ xmlSecMSCryptoDigestExecute(xmlSecTransformPtr transform,
                 return(-1);
             }
             xmlSecAssert2(retLen > 0, -1);
+            if(retLen > MSCRYPTO_MAX_HASH_SIZE) {
+                xmlSecInternalError2("CryptGetHashParam(HP_HASHVAL)", xmlSecTransformGetName(transform),
+                    "retLen=" XMLSEC_SIZE_FMT, (xmlSecSize)retLen);
+                return(-1);
+            }
             XMLSEC_SAFE_CAST_ULONG_TO_SIZE(retLen, ctx->dgstSize, return(-1), xmlSecTransformGetName(transform));
 
             /* copy result to output */
@@ -394,7 +404,7 @@ xmlSecMSCryptoDigestExecute(xmlSecTransformPtr transform,
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -434,8 +444,8 @@ static xmlSecTransformKlass xmlSecMSCryptoMd5Klass = {
 };
 
 /**
- * @brief SHA-1 digest transform klass.
- * @return pointer to SHA-1 digest transform klass.
+ * @brief MD-5 digest transform klass.
+ * @return pointer to MD-5 digest transform klass.
  */
 xmlSecTransformId
 xmlSecMSCryptoTransformMd5GetKlass(void) {
@@ -647,6 +657,9 @@ xmlSecMSCryptoTransformGostR3411_94GetKlass(void) {
     return(&xmlSecMSCryptoGostR3411_94Klass);
 }
 
+#endif /* XMLSEC_NO_GOST */
+
+#ifndef XMLSEC_NO_GOST2012
 /******************************************************************************
  *
  * GOSTR3411-2012/256
@@ -725,4 +738,4 @@ xmlSecTransformId
 xmlSecMSCryptoTransformGostR3411_2012_512GetKlass(void) {
     return(&xmlSecMSCryptoGostR3411_2012_512Klass);
 }
-#endif /* XMLSEC_NO_GOST*/
+#endif /* XMLSEC_NO_GOST2012 */

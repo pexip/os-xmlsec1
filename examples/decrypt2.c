@@ -6,9 +6,9 @@
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * @brief XML Security Library example: Decrypting an encrypted file using keys manager.
- * @details Decrypts encrypted XML file using keys manager and a list of
- * DES key from a binary file
+ * @brief XML Security Library example: Decrypting an encrypted file using a keys manager.
+ * @details Decrypts encrypted XML file using a keys manager and a list of
+ * DES keys from a binary file.
  *
  * Usage:
  *
@@ -31,29 +31,24 @@
 #include <libxml/xmlmemory.h>
 #include <libxml/parser.h>
 
-#ifndef XMLSEC_NO_XSLT
-#include <libxslt/xslt.h>
-#include <libxslt/security.h>
-#endif /* XMLSEC_NO_XSLT */
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/xmltree.h>
 #include <xmlsec/xmlenc.h>
 #include <xmlsec/crypto.h>
+#include <xmlsec/dl.h>
 
 xmlSecKeysMngrPtr load_des_keys(char** files, int files_size);
 int decrypt_file(xmlSecKeysMngrPtr mngr, const char* enc_file);
 
 int
 main(int argc, char **argv) {
-    xmlSecKeysMngrPtr mngr;
-#ifndef XMLSEC_NO_XSLT
-    xsltSecurityPrefsPtr xsltSecPrefs = NULL;
-#endif /* XMLSEC_NO_XSLT */
+    int xmlsec_initialized = 0;
+    xmlSecKeysMngrPtr mngr = NULL;
+    int res = -1;
 
     assert(argv);
 
-    if(argc != 3) {
+    if(argc < 3) {
         fprintf(stderr, "Error: wrong number of arguments.\n");
         fprintf(stderr, "Usage: %s <enc-file> <key-file1> [<key-file2> [...]]\n", argv[0]);
         return(1);
@@ -63,29 +58,16 @@ main(int argc, char **argv) {
     xmlInitParser();
     LIBXML_TEST_VERSION
 
-    /* Init LibXSLT */
-#ifndef XMLSEC_NO_XSLT
-    /* disable all XSLT file and network access */
-    xsltSecPrefs = xsltNewSecurityPrefs();
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_CREATE_DIRECTORY, xsltSecurityForbid);
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_NETWORK,     xsltSecurityForbid);
-    xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_NETWORK,    xsltSecurityForbid);
-    xsltSetDefaultSecurityPrefs(xsltSecPrefs);
-#endif /* XMLSEC_NO_XSLT */
-
-
     /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Check loaded library version */
     if(xmlSecCheckVersion() != 1) {
         fprintf(stderr, "Error: loaded xmlsec library version is not compatible.\n");
-        return(-1);
+        goto done;
     }
 
     /* Load default crypto engine if we are supporting dynamic
@@ -98,53 +80,52 @@ main(int argc, char **argv) {
         fprintf(stderr, "Error: unable to load default xmlsec-crypto library. Make sure\n"
                         "that you have it installed and check shared libraries path\n"
                         "(LD_LIBRARY_PATH and/or LTDL_LIBRARY_PATH) environment variables.\n");
-        return(-1);
+        goto done;
     }
 #endif /* XMLSEC_CRYPTO_DYNAMIC_LOADING */
 
     /* Init crypto library */
     if(xmlSecCryptoAppInit(NULL) < 0) {
         fprintf(stderr, "Error: crypto initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Init xmlsec-crypto library */
     if(xmlSecCryptoInit() < 0) {
         fprintf(stderr, "Error: xmlsec-crypto initialization failed.\n");
-        return(-1);
+        goto done;
     }
+    xmlsec_initialized = 1;
 
     /* create keys manager and load keys */
     mngr = load_des_keys(&(argv[2]), argc - 2);
     if(mngr == NULL) {
-        return(-1);
+        goto done;
     }
 
+    /* decrypt file */
     if(decrypt_file(mngr, argv[1]) < 0) {
+        goto done;
+    }
+    res = 0; /* success */
+
+done:
+    /* destroy keys manager */
+    if(mngr != NULL) {
         xmlSecKeysMngrDestroy(mngr);
-        return(-1);
     }
 
-    /* destroy keys manager */
-    xmlSecKeysMngrDestroy(mngr);
+    /* shutdown xmlsec-crypto library and xmlsec itself */
+    if (xmlsec_initialized != 0) {
+        xmlSecCryptoShutdown();
+        xmlSecCryptoAppShutdown();
+        xmlSecShutdown();
+    }
 
-    /* Shutdown xmlsec-crypto library */
-    xmlSecCryptoShutdown();
-
-    /* Shutdown crypto library */
-    xmlSecCryptoAppShutdown();
-
-    /* Shutdown XMLSec */
-    xmlSecShutdown();
-
-    /* Shutdown LibXSLT / LibXML2*/
-#ifndef XMLSEC_NO_XSLT
-    xsltFreeSecurityPrefs(xsltSecPrefs);
-    xsltCleanupGlobals();
-#endif /* XMLSEC_NO_XSLT */
+    /* shutdown LibXML2 */
     xmlCleanupParser();
 
-    return(0);
+    return(res);
 }
 
 /**
@@ -187,14 +168,14 @@ load_des_keys(char** files, int files_size) {
         /* load DES key */
         key = xmlSecKeyReadBinaryFile(xmlSecKeyDataDesId, files[i]);
         if(key == NULL) {
-            fprintf(stderr,"Error: failed to load des key from binary file \"%s\"\n", files[i]);
+            fprintf(stderr, "Error: failed to load DES key from binary file \"%s\"\n", files[i]);
             xmlSecKeysMngrDestroy(mngr);
             return(NULL);
         }
 
         /* set the key name to the file name; this is only an example */
         if(xmlSecKeySetName(key, BAD_CAST files[i]) < 0) {
-            fprintf(stderr,"Error: failed to set key name for key from \"%s\"\n", files[i]);
+            fprintf(stderr, "Error: failed to set key name for key from \"%s\"\n", files[i]);
             xmlSecKeyDestroy(key);
             xmlSecKeysMngrDestroy(mngr);
             return(NULL);
@@ -204,7 +185,7 @@ load_des_keys(char** files, int files_size) {
          * is responsible for destroying it
          */
         if(xmlSecCryptoAppDefaultKeysMngrAdoptKey(mngr, key) < 0) {
-            fprintf(stderr,"Error: failed to add key from \"%s\" to keys manager\n", files[i]);
+            fprintf(stderr, "Error: failed to add key from \"%s\" to keys manager\n", files[i]);
             xmlSecKeyDestroy(key);
             xmlSecKeysMngrDestroy(mngr);
             return(NULL);
@@ -216,10 +197,10 @@ load_des_keys(char** files, int files_size) {
 
 /**
  * @brief Decrypts an encrypted XML file using a DES key from keys manager.
- * @details Decrypts the XML file #enc_file using DES key from #key_file and
- * prints results to stdout.
+ * @details Decrypts the XML file #enc_file using DES keys from the keys manager
+ * and prints results to stdout.
  * @param mngr the pointer to keys manager.
- * @param enc_file the encrypted XML  file name.
+ * @param enc_file the encrypted XML file name.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
@@ -232,7 +213,7 @@ decrypt_file(xmlSecKeysMngrPtr mngr, const char* enc_file) {
     assert(mngr);
     assert(enc_file);
 
-    /* load template */
+    /* load encrypted file */
     doc = xmlReadFile(enc_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", enc_file);
@@ -249,28 +230,34 @@ decrypt_file(xmlSecKeysMngrPtr mngr, const char* enc_file) {
     /* create encryption context */
     encCtx = xmlSecEncCtxCreate(mngr);
     if(encCtx == NULL) {
-        fprintf(stderr,"Error: failed to create encryption context\n");
+        fprintf(stderr, "Error: failed to create encryption context\n");
         goto done;
     }
 
     /* decrypt the data */
     if((xmlSecEncCtxDecrypt(encCtx, node) < 0) || (encCtx->result == NULL)) {
-        fprintf(stderr,"Error: decryption failed\n");
+        fprintf(stderr, "Error: decryption failed\n");
         goto done;
     }
 
     /* print decrypted data to stdout */
     if(encCtx->resultReplaced != 0) {
         fprintf(stdout, "Decrypted XML data:\n");
-        xmlDocDump(stdout, doc);
+        if(xmlDocDump(stdout, doc) < 0) {
+            fprintf(stderr, "Error: failed to write the decrypted document to stdout\n");
+            goto done;
+        }
     } else {
         fprintf(stdout, "Decrypted binary data (" XMLSEC_SIZE_FMT " bytes):\n",
             xmlSecBufferGetSize(encCtx->result));
         if(xmlSecBufferGetData(encCtx->result) != NULL) {
-            fwrite(xmlSecBufferGetData(encCtx->result),
-                  1,
-                  xmlSecBufferGetSize(encCtx->result),
-                  stdout);
+            if(fwrite(xmlSecBufferGetData(encCtx->result),
+                      1,
+                      xmlSecBufferGetSize(encCtx->result),
+                      stdout) != xmlSecBufferGetSize(encCtx->result)) {
+                fprintf(stderr, "Error: failed to write the decrypted data to stdout\n");
+                goto done;
+            }
         }
     }
     fprintf(stdout, "\n");

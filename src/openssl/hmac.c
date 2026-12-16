@@ -11,10 +11,7 @@
  */
 #include "globals.h"
 
-#include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 
 #include <openssl/hmac.h>
 
@@ -218,7 +215,7 @@ xmlSecOpenSSLHmacInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_MD5 */
 
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -272,7 +269,7 @@ xmlSecOpenSSLHmacFinalize(xmlSecTransformPtr transform) {
     }
 #endif /* XMLSEC_OPENSSL_API_300 */
 
-    memset(ctx, 0, sizeof(xmlSecOpenSSLHmacCtx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLHmacCtx));
 }
 
 static int
@@ -283,8 +280,8 @@ xmlSecOpenSSLHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
     xmlSecAssert2(xmlSecOpenSSLHmacCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLHmacSize), -1);
-    xmlSecAssert2(node!= NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    xmlSecAssert2(node != NULL, -1);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -295,12 +292,13 @@ xmlSecOpenSSLHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
             xmlSecTransformGetName(transform));
         return(-1);
     }
+    xmlSecAssert2(XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits) <= XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
 
     return(0);
 }
 
 static int
-xmlSecOpenSSLHmacSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecOpenSSLHmacSetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecAssert2(xmlSecOpenSSLHmacCheckId(transform), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationSign)
                || (transform->operation == xmlSecTransformOperationVerify), -1);
@@ -421,14 +419,14 @@ xmlSecOpenSSLHmacSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 
     if(xmlSecBufferGetSize(buffer) == 0) {
         xmlSecInvalidZeroKeyDataSizeError(xmlSecTransformGetName(transform));
-       return(-1);
+        return(-1);
     }
     xmlSecAssert2(xmlSecBufferGetData(buffer) != NULL, -1);
 
     ret = xmlSecOpenSSLHmacSetKeyImpl(ctx, xmlSecBufferGetData(buffer), xmlSecBufferGetSize(buffer));
     if(ret < 0) {
         xmlSecInternalError("xmlSecOpenSSLHmacSetKeyImpl", xmlSecTransformGetName(transform));
-       return(-1);
+        return(-1);
     }
 
     /* success */
@@ -448,11 +446,25 @@ xmlSecOpenSSLHmacVerify(xmlSecTransformPtr transform,
     xmlSecAssert2(transform->operation == xmlSecTransformOperationVerify, -1);
     xmlSecAssert2(transform->status == xmlSecTransformStatusFinished, -1);
     xmlSecAssert2(data != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->dgstSizeInBits > 0, -1);
+
+    /* defensive bounds check: ensure the digest fits in the fixed-size buffer */
+    if(XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits) > EVP_MAX_MD_SIZE) {
+        xmlSecInternalError("xmlSecOpenSSLHmacVerify: hmac size is too long", xmlSecTransformGetName(transform));
+        return(-1);
+    }
+
+    /* the digest to verify must not be empty */
+    if(dataSize <= 0) {
+        xmlSecInvalidSizeError("HMAC digest", dataSize,
+                               XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits),
+                               xmlSecTransformGetName(transform));
+        return(-1);
+    }
 
     /* Returns 1 for match, 0 for no match, <0 for errors. */
     ret = xmlSecTransformHmacVerify(data, dataSize, ctx->dgst, ctx->dgstSizeInBits, EVP_MAX_MD_SIZE);
@@ -489,7 +501,7 @@ xmlSecOpenSSLHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransform
     xmlSecAssert2(ctx->ctxInitialized != 0, -1);
 
     if(transform->status == xmlSecTransformStatusNone) {
-        /* we should be already initialized when we set key */
+        /* we should already be initialized when we set key */
         transform->status = xmlSecTransformStatusWorking;
     }
 
@@ -541,15 +553,12 @@ xmlSecOpenSSLHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransform
             }
             XMLSEC_SAFE_CAST_UINT_TO_SIZE(dgstLen, dgstSize, return(-1), xmlSecTransformGetName(transform));
 #else /* XMLSEC_OPENSSL_API_300 */
-            size_t dgstSizeT = 0;
-
             xmlSecAssert2(ctx->evpHmacCtx != NULL, -1);
-            ret = EVP_MAC_final(ctx->evpHmacCtx, ctx->dgst, &dgstSizeT, sizeof(ctx->dgst));
+            ret = EVP_MAC_final(ctx->evpHmacCtx, ctx->dgst, &dgstSize, sizeof(ctx->dgst));
             if(ret != 1) {
                 xmlSecOpenSSLError("EVP_MAC_final", xmlSecTransformGetName(transform));
                 return(-1);
             }
-            XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(dgstSizeT, dgstSize, return(-1), xmlSecTransformGetName(transform));
 #endif /* XMLSEC_OPENSSL_API_300 */
             xmlSecAssert2(dgstSize > 0, -1);
 
@@ -559,9 +568,9 @@ xmlSecOpenSSLHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransform
             }
 
             /* HMACOutputLength can only truncate the digest, not extend it past the bytes we have */
-            if(XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(ctx->dgstSizeInBits) > dgstSize) {
+            if(XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits) > dgstSize) {
                 xmlSecInvalidSizeMoreThanError("HMAC output length",
-                    XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(ctx->dgstSizeInBits), dgstSize,
+                    XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits), dgstSize,
                     xmlSecTransformGetName(transform));
                 return(-1);
             }
@@ -580,7 +589,7 @@ xmlSecOpenSSLHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransform
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -601,7 +610,7 @@ static xmlSecTransformKlass xmlSecOpenSSLHmac ## name ## Klass = {              
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */         \
     xmlSecOpenSSLHmacSetKeyReq,                 /* xmlSecTransformSetKeyReqMethod setKeyReq; */         \
     xmlSecOpenSSLHmacSetKey,                    /* xmlSecTransformSetKeyMethod setKey; */               \
-    xmlSecOpenSSLHmacVerify,                    /* xmlSecTransformValidateMethod validate; */           \
+    xmlSecOpenSSLHmacVerify,                    /* xmlSecTransformVerifyMethod verify; */               \
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */     \
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */             \
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */               \
@@ -717,5 +726,9 @@ xmlSecOpenSSLTransformHmacSha512GetKlass(void) {
 
 #endif /* XMLSEC_NO_SHA512 */
 
+#else /* XMLSEC_NO_HMAC */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_HMAC */

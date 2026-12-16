@@ -34,7 +34,7 @@
 #define XMLSEC_X509_NAME_READ_STATE_NORMAL          0
 #define XMLSEC_X509_NAME_READ_STATE_AFTER_SLASH1    1
 #define XMLSEC_X509_NAME_READ_STATE_AFTER_SLASH2    2
-#define XMLSEC_X509_NAME_READ_STATE_DELIMETER       3
+#define XMLSEC_X509_NAME_READ_STATE_DELIMITER       3
 
 /******************************************************************************
  *
@@ -143,8 +143,7 @@ static int                      xmlSecKeyX509DataValueXmlWrite              (xml
  * @param data the X509 key data.
  * @param node the pointer to data's value XML node.
  * @param keyInfoCtx the &lt;dsig:KeyInfo/&gt; node processing context.
- * @param readFunc the pointer to the function that converts
- *                      xmlSecKeyX509DataValue to xmlSecKeyData.
+ * @param readFunc the pointer to the function that converts xmlSecKeyX509DataValue to xmlSecKeyData.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
@@ -158,6 +157,7 @@ xmlSecKeyDataX509XmlRead(xmlSecKeyPtr key, xmlSecKeyDataPtr data, xmlNodePtr nod
     int res = -1;
     int ret;
 
+    xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
@@ -185,7 +185,7 @@ xmlSecKeyDataX509XmlRead(xmlSecKeyPtr key, xmlSecKeyDataPtr data, xmlNodePtr nod
             if(tmpKey != NULL) {
                 ret = xmlSecKeySwap(key, tmpKey);
                 if(ret < 0) {
-                    xmlSecInternalError("xmlSecKeysMngrFindKeyFromX509Data", NULL);
+                    xmlSecInternalError("xmlSecKeySwap", NULL);
                     xmlSecKeyDestroy(tmpKey);
                     goto done;
                 }
@@ -228,7 +228,7 @@ xmlSecX509DataGetNodeContent(xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx, xm
     xmlNodePtr cur;
     int content = 0;
 
-    xmlSecAssert2(node != NULL, 0);
+    xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
     xmlSecAssert2(digestAlgorithm != NULL, -1);
     xmlSecAssert2((*digestAlgorithm) == NULL, -1);
@@ -279,7 +279,7 @@ xmlSecX509DataGetNodeContent(xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx, xm
             if(xmlSecIsEmptyNode(cur) == 1) {
                 content |= XMLSEC_X509DATA_CRL_NODE;
             } else {
-                content |= (XMLSEC_X509DATA_CRL_NODE << 16);
+                content |= (XMLSEC_X509DATA_CRL_NODE << XMLSEC_X509DATA_SHIFT_IF_NOT_EMPTY);
             }
         } else {
             /* todo: fail on unknown child node? */
@@ -291,14 +291,14 @@ xmlSecX509DataGetNodeContent(xmlNodePtr node, xmlSecKeyInfoCtxPtr keyInfoCtx, xm
 }
 
 /**
- * @brief DSA Key data  method for writing XML node.
+ * @brief X.509 key data method for writing XML node.
  * @param data the x509 key data.
  * @param node the pointer to data's value XML node.
  * @param keyInfoCtx the &lt;dsig:KeyInfo/&gt; node processing context.
  * @param base64LineSize the base64 max line size.
  * @param addLineBreaks the flag indicating if we need to add line breaks around base64 output.
- * @param writeFunc the pointer to the function that converts
- *                      xmlSecKeyData to  xmlSecKeyValueDsa.
+ * @param writeFunc the pointer to the function that writes the next X509 object
+ *                      (cert or CRL) into xmlSecKeyX509DataValue.
  * @param writeFuncContext the context passed to @p writeFunc.
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -315,7 +315,7 @@ xmlSecKeyDataX509XmlWrite(xmlSecKeyDataPtr data, xmlNodePtr node, xmlSecKeyInfoC
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
-    xmlSecAssert2(base64LineSize > 0, -1);
+    xmlSecAssert2((base64LineSize == 0) || (base64LineSize > 1), -1); /* see xmlSecBase64IsValidColumns */
     xmlSecAssert2(writeFunc != NULL, -1);
 
     if(((xmlSecKeyDataTypePublic) & keyInfoCtx->keyReq.keyType) == 0) {
@@ -530,8 +530,9 @@ xmlSecKeyX509DataValueXmlReadString(xmlChar **str, xmlNodePtr node, xmlSecKeyInf
     xmlSecAssert2(node != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
 
+    /* trim the string before checking if it is empty */
     content = xmlSecGetNodeContentAndTrim(node);
-    if((content == NULL) || (xmlStrlen(content) <= 0)) {
+    if((content == NULL) || (xmlStrlen(content) == 0)) {
         if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_STOP_ON_EMPTY_NODE) != 0) {
             xmlSecInvalidNodeContentError(node, NULL, "empty");
             goto done;
@@ -570,7 +571,7 @@ xmlSecKeyX509DataValueXmlReadIssuerSerial(xmlSecKeyX509DataValuePtr x509Value, x
     cur = xmlSecGetNextElementNode(node->children);
     if(cur == NULL) {
         if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_STOP_ON_EMPTY_NODE) != 0) {
-            xmlSecNodeNotFoundError("xmlSecGetNextElementNode", node, NULL, NULL);
+            xmlSecNodeNotFoundError("xmlSecGetNextElementNode", node, xmlSecNodeX509IssuerName, NULL);
             return(-1);
         }
         return(0);
@@ -658,7 +659,7 @@ xmlSecKeyX509DataValueXmlRead(xmlSecKeyX509DataValuePtr x509Value, xmlNodePtr no
             return(-1);
         }
 
-        /* The&lt;dsig11:X509Digest/&gt; element contains a base64-encoded digest of a certificate. */
+        /* The <dsig11:X509Digest/> element contains a base64-encoded digest of a certificate. */
         ret = xmlSecKeyX509DataValueXmlReadBase64Blob(&(x509Value->digest), node, keyInfoCtx);
         if(ret < 0) {
             xmlSecInternalError("xmlSecKeyX509DataValueXmlReadBase64Blob(digest)", NULL);
@@ -666,7 +667,7 @@ xmlSecKeyX509DataValueXmlRead(xmlSecKeyX509DataValuePtr x509Value, xmlNodePtr no
         }
 
     } else if((keyInfoCtx->flags & XMLSEC_KEYINFO_FLAGS_X509DATA_STOP_ON_UNKNOWN_CHILD) != 0) {
-        /* laxi schema validation: ignore unknown nodes */
+        /* strict schema validation: reject unknown nodes (they are ignored when the flag is not set) */
         xmlSecUnexpectedNodeError(node, NULL);
         return(-1);
     }
@@ -695,19 +696,48 @@ xmlSecKeyX509DataValueXmlWriteBase64Blob(xmlSecBufferPtr buf, xmlNodePtr node,
 
     child = xmlSecEnsureEmptyChild(node, nodeName, nodeNs);
     if(child == NULL) {
-        xmlSecInternalError2("xmlSecEnsureEmptyChild()", NULL,
-            "nodeName=%s", xmlSecErrorsSafeString(nodeName));
+        xmlSecInternalError2("xmlSecEnsureEmptyChild", NULL, "nodeName=%s", xmlSecErrorsSafeString(nodeName));
         goto done;
     }
 
+    /* the node is empty at this point, so the leading linefeed is set
+     * with xmlNodeSetContent() (which would wipe the node content) and
+     * the base64 content is appended afterwards */
     if(addLineBreaks) {
-        xmlNodeAddContent(child, xmlSecGetDefaultLineFeed());
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeSetContent(child, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeSetContent", child);
+            child = NULL;
+            goto done;
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
+        xmlNodeSetContent(child, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
-    xmlNodeSetContent(child, content);
+#if LIBXML_VERSION >= 21300
+    if(xmlNodeAddContent(child, content) < 0) {
+        xmlSecXmlError("xmlNodeAddContent", child);
+        child = NULL;
+        goto done;
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
+    xmlNodeAddContent(child, content);
+#endif /* LIBXML_VERSION >= 21300 */
 
     if(addLineBreaks) {
+#if LIBXML_VERSION >= 21300
+        if(xmlNodeAddContent(child, xmlSecGetDefaultLineFeed()) < 0) {
+            xmlSecXmlError("xmlNodeAddContent", child);
+            child = NULL;
+            goto done;
+        }
+#else /* LIBXML_VERSION >= 21300 */
+        /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
         xmlNodeAddContent(child, xmlSecGetDefaultLineFeed());
+#endif /* LIBXML_VERSION >= 21300 */
     }
 
     /* success */
@@ -732,12 +762,19 @@ xmlSecKeyX509DataValueXmlWriteString(const xmlChar* content, xmlNodePtr node,
 
     cur = xmlSecEnsureEmptyChild(node, nodeName, nodeNs);
     if(cur == NULL) {
-        xmlSecInternalError2("xmlSecEnsureEmptyChild()", NULL,
-            "nodeName=%s", xmlSecErrorsSafeString(nodeName));
+        xmlSecInternalError2("xmlSecEnsureEmptyChild", NULL, "nodeName=%s", xmlSecErrorsSafeString(nodeName));
         return(-1);
     }
 
+#if LIBXML_VERSION >= 21300
+    if(xmlNodeSetContent(cur, content) < 0) {
+        xmlSecXmlError("xmlNodeSetContent", cur);
+        return(-1);
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeSetContent() returns void and cannot report errors */
     xmlNodeSetContent(cur, content);
+#endif /* LIBXML_VERSION >= 21300 */
 
     /* success */
     return(0);
@@ -767,7 +804,7 @@ xmlSecKeyX509DataValueXmlWrite(xmlSecKeyX509DataValuePtr x509Value, xmlNodePtr n
             xmlSecNodeX509CRL, xmlSecDSigNs,
             base64LineSize, addLineBreaks);
         if(child == NULL) {
-            xmlSecInternalError("xmlSecKeyX509DataValueXmlWriteBase64Blob(cert)", NULL);
+            xmlSecInternalError("xmlSecKeyX509DataValueXmlWriteBase64Blob(crl)", NULL);
             return(-1);
         }
     }
@@ -840,8 +877,8 @@ xmlSecKeyX509DataValueXmlWrite(xmlSecKeyX509DataValuePtr x509Value, xmlNodePtr n
 /**
  * @brief Reads X509 escaped string.
  * @details Reads X509 escaped string (see https://datatracker.ietf.org/doc/html/rfc4514#section-3).
- * The function parses the string in the @p in paramter until end of string or @p delim is encountered.
- * The @p in and @p inSize parameters are moved to the next character (e.g. delimeter if it was encountered
+ * The function parses the string in the @p in parameter until end of string or @p delim is encountered.
+ * The @p in and @p inSize parameters are moved to the next character (e.g. delimiter if it was encountered
  * during parsing).
  * @param in the in/out pointer to the parsed string.
  * @param inSize the in/out size of the parsed string.
@@ -849,13 +886,13 @@ xmlSecKeyX509DataValueXmlWrite(xmlSecKeyX509DataValuePtr x509Value, xmlNodePtr n
  * @param outSize the size of the output string.
  * @param outWritten the number of characters written to the output string.
  * @param delim the delimiter (stop char).
- * @param ingoreTrailingSpaces the flag indicating if trailing spaces should not be copied to output.
+ * @param ignoreTrailingSpaces the flag indicating if unescaped trailing spaces should not be copied to output.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
 xmlSecX509EscapedStringRead(const xmlChar **in, xmlSecSize *inSize,
                         xmlSecByte *out, xmlSecSize outSize, xmlSecSize *outWritten,
-                        xmlSecByte delim, int ingoreTrailingSpaces
+                        xmlSecByte delim, int ignoreTrailingSpaces
 ) {
     xmlSecByte inCh, inFirstHex = 0;
     xmlSecSize ii, jj, nonSpaceJJ;
@@ -868,30 +905,30 @@ xmlSecX509EscapedStringRead(const xmlChar **in, xmlSecSize *inSize,
     xmlSecAssert2(outWritten != NULL, -1);
 
     ii = jj = nonSpaceJJ = 0;
-    while ((ii < (*inSize)) && (state != XMLSEC_X509_NAME_READ_STATE_DELIMETER)) {
+    while ((ii < (*inSize)) && (state != XMLSEC_X509_NAME_READ_STATE_DELIMITER)) {
         inCh = (*in)[ii];
-        if (jj >= outSize) {
-            xmlSecInvalidSizeOtherError("output buffer is too small", NULL);
-            return(-1);
-        }
 
         switch(state) {
         case XMLSEC_X509_NAME_READ_STATE_NORMAL:
             if (inCh == delim) {
                 /* stop */
-                state = XMLSEC_X509_NAME_READ_STATE_DELIMETER;
+                state = XMLSEC_X509_NAME_READ_STATE_DELIMITER;
             } else if (inCh == '\\') {
-                /* do not update output, move to next chat */
+                  /* do not update output, move to next char */
                 state = XMLSEC_X509_NAME_READ_STATE_AFTER_SLASH1;
                 ++ii;
             } else {
                 /* copy char and move to next */
+                if (jj >= outSize) {
+                    xmlSecInvalidSizeOtherError("output buffer is too small", NULL);
+                    return(-1);
+                }
                 out[jj] = inCh;
                 ++ii;
                 ++jj;
 
                 /* remember position of last non-spaceChar */
-                if (ingoreTrailingSpaces && !isspace(inCh)) {
+                if (ignoreTrailingSpaces && !isspace(inCh)) {
                     nonSpaceJJ = jj;
                 }
             }
@@ -907,12 +944,17 @@ xmlSecX509EscapedStringRead(const xmlChar **in, xmlSecSize *inSize,
                 state = XMLSEC_X509_NAME_READ_STATE_NORMAL;
 
                 /* copy char and move to next */
+                if (jj >= outSize) {
+                    xmlSecInvalidSizeOtherError("output buffer is too small", NULL);
+                    return(-1);
+                }
                 out[jj] = inCh;
                 ++ii;
                 ++jj;
 
-                /* remember position of last non-spaceChar */
-                if (ingoreTrailingSpaces && !isspace(inCh)) {
+                /* an escaped char is always significant (per RFC 4514 a trailing
+                 * space is part of the value only if it is escaped) */
+                if (ignoreTrailingSpaces) {
                     nonSpaceJJ = jj;
                 }
              }
@@ -925,12 +967,17 @@ xmlSecX509EscapedStringRead(const xmlChar **in, xmlSecSize *inSize,
                 inFirstHex = 0;
 
                 /* copy char and move to next */
+                if (jj >= outSize) {
+                    xmlSecInvalidSizeOtherError("output buffer is too small", NULL);
+                    return(-1);
+                }
                 out[jj] = inCh;
                 ++ii;
                 ++jj;
 
-                /* remember position of last non-spaceChar */
-                if (ingoreTrailingSpaces && !isspace(inCh)) {
+                /* an escaped char is always significant (per RFC 4514 a trailing
+                 * space is part of the value only if it is escaped) */
+                if (ignoreTrailingSpaces) {
                     nonSpaceJJ = jj;
                 }
             } else {
@@ -940,15 +987,22 @@ xmlSecX509EscapedStringRead(const xmlChar **in, xmlSecSize *inSize,
             break;
         default:
             /* This should not be possible: logical error! */
-            xmlSecInternalError2("", NULL, "invalid state=%d while parsing x509 name", state);
+            xmlSecInternalError2("xmlSecX509EscapedStringRead", NULL, "invalid state=%d while parsing x509 name", state);
             return(-1);
         }
+    }
+
+    /* reject an incomplete trailing escape sequence (a trailing backslash or a backslash
+     * followed by a single hex digit) */
+    if((state == XMLSEC_X509_NAME_READ_STATE_AFTER_SLASH1) || (state == XMLSEC_X509_NAME_READ_STATE_AFTER_SLASH2)) {
+        xmlSecInvalidDataError("incomplete escape sequence at the end of the string", NULL);
+        return(-1);
     }
 
     /* success */
     (*inSize) -= ii;
     (*in) += ii;
-    if (ingoreTrailingSpaces != 0) {
+    if (ignoreTrailingSpaces != 0) {
         (*outWritten) = nonSpaceJJ;
     } else {
         (*outWritten) = (jj);
@@ -963,9 +1017,9 @@ xmlSecX509EscapedStringRead(const xmlChar **in, xmlSecSize *inSize,
  * three types:
  *   - string (eg 'abc')
  *   - quoted string (eg '"abc"')
- *   - hexstring (eg '@p A0B0')
- * The function parses the string in the @p in paramter until end of string or @p delim is encountered.
- * The @p in and @p inSize parameters are moved to the next character (e.g. delimeter if it was encountered
+ *   - hexstring (eg '\#A0B0')
+ * The function parses the string in the @p in parameter until end of string or @p delim is encountered.
+ * The @p in and @p inSize parameters are moved to the next character (e.g. delimiter if it was encountered
  * during parsing).
  * @param in the in/out pointer to the parsed string.
  * @param inSize the in/out size of the parsed string.
@@ -974,7 +1028,7 @@ xmlSecX509EscapedStringRead(const xmlChar **in, xmlSecSize *inSize,
  * @param outWritten the number of characters written to the output string.
  * @param outType the type of string (UTF8 or octet).
  * @param delim the delimiter (stop char).
- * @param ingoreTrailingSpaces the flag indicating if trailing spaces should not be copied to output.
+ * @param ignoreTrailingSpaces the flag indicating if unescaped trailing spaces should not be copied to output.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
@@ -986,7 +1040,7 @@ xmlSecX509AttrValueStringRead(
     xmlSecSize *outWritten,
     int *outType,
     xmlSecByte delim,
-    int ingoreTrailingSpaces
+    int ignoreTrailingSpaces
 ) {
     int ret;
 
@@ -1002,20 +1056,23 @@ xmlSecX509AttrValueStringRead(
     if ((*inSize) == 0) {
         /* empty value */
         (*outWritten) = 0;
-        (*outType) = XMLSEC_X509_VALUE_TYPE_UF8_STRING;
+        (*outType) = XMLSEC_X509_VALUE_TYPE_UTF8_STRING;
     } else if((**in) == '\"') {
         /* read quoted string */
 
         /* skip quote */
         ++(*in); --(*inSize);
 
-        /* read string till next un-escaped quote */
-        ret = xmlSecX509EscapedStringRead(in, inSize, out, outSize, outWritten, '\"', ingoreTrailingSpaces);
+        /* read string till next un-escaped quote; spaces inside the quoted
+         * string are significant (the quoted form exists to allow spaces and
+         * special chars in the value), only the un-escaped spaces after the
+         * closing quote are skipped below */
+        ret = xmlSecX509EscapedStringRead(in, inSize, out, outSize, outWritten, '\"', 0);
         if(ret < 0) {
             xmlSecInternalError("xmlSecX509EscapedStringRead", NULL);
             return(-1);
         }
-        (*outType) = XMLSEC_X509_VALUE_TYPE_UF8_STRING;
+        (*outType) = XMLSEC_X509_VALUE_TYPE_UTF8_STRING;
 
         /* skip quote */
         if(((*inSize) <= 0) || ((**in) != '\"')) {
@@ -1025,13 +1082,13 @@ xmlSecX509AttrValueStringRead(
         ++(*in); --(*inSize);
 
         /* skip trailing spaces if needed */
-        if(ingoreTrailingSpaces != 0) {
+        if(ignoreTrailingSpaces != 0) {
             while(((*inSize) > 0) && isspace(**in)) {
                 ++(*in); --(*inSize);
             }
         }
     } else if((**in) == '#') {
-        /* read octect value:
+        /* read octet value:
                 hexstring = SHARP 1*hexpair
                 hexpair = HEX HEX
         */
@@ -1041,9 +1098,15 @@ xmlSecX509AttrValueStringRead(
         /* skip sharp '#' */
         ++(*in); --(*inSize);
 
+        /* RFC 4514 requires at least one hex pair after '#' (SHARP 1*hexpair) */
+        if(((*inSize) <= 0) || !(xmlSecIsHex(**in))) {
+            xmlSecInvalidDataError("Expected at least one hex pair in octet string after '#'", NULL);
+            return(-1);
+        }
+
         /* process pair hex hex from input */
         while((jj < outSize) && ((*inSize) > 0) && (xmlSecIsHex(**in))) {
-            /* we always expect pairs of hex digits*/
+            /* we always expect pairs of hex digits */
             if((*inSize) < 2) {
                 xmlSecInvalidDataError("Expected two hex characters in octet string but got only one", NULL);
                 return(-1);
@@ -1059,23 +1122,30 @@ xmlSecX509AttrValueStringRead(
             out[jj] = xmlSecFromHex2(hex1, hex2);
             ++jj;
         }
+
+        /* fail if the output buffer was exhausted while hex digits are still
+         * left in the input (the value would be truncated) */
+        if((jj >= outSize) && ((*inSize) > 0) && (xmlSecIsHex(**in))) {
+            xmlSecInvalidSizeOtherError("output buffer is too small", NULL);
+            return(-1);
+        }
         (*outWritten) = jj;
         (*outType) = XMLSEC_X509_VALUE_TYPE_OCTET_STRING;
 
         /* skip trailing spaces if needed */
-        if(ingoreTrailingSpaces != 0) {
+        if(ignoreTrailingSpaces != 0) {
             while(((*inSize) > 0) && isspace(**in)) {
                 ++(*in); --(*inSize);
             }
         }
     } else {
         /* read string */
-        ret = xmlSecX509EscapedStringRead(in, inSize, out, outSize, outWritten, delim, ingoreTrailingSpaces);
+        ret = xmlSecX509EscapedStringRead(in, inSize, out, outSize, outWritten, delim, ignoreTrailingSpaces);
         if(ret < 0) {
             xmlSecInternalError("xmlSecX509EscapedStringRead", NULL);
             return(-1);
         }
-        (*outType) = XMLSEC_X509_VALUE_TYPE_UF8_STRING;
+        (*outType) = XMLSEC_X509_VALUE_TYPE_UTF8_STRING;
     }
 
     /* success */
@@ -1093,7 +1163,7 @@ xmlSecX509AttrValueStringRead(
  * @return 0 on success or a negative value if an error occurs.
  */
 int
-xmlSecX509NameRead(const xmlChar *str, xmlSecx509NameReplacements *replacements, xmlSecX509NameReadCallback callback, void * context) {
+xmlSecX509NameRead(const xmlChar *str, xmlSecX509NameReplacements *replacements, xmlSecX509NameReadCallback callback, void * context) {
     xmlSecByte name[XMLSEC_X509_NAME_SIZE];
     xmlSecByte value[XMLSEC_X509_VALUE_SIZE];
     xmlSecSize strSize, nameSize, valueSize;
@@ -1118,6 +1188,10 @@ xmlSecX509NameRead(const xmlChar *str, xmlSecx509NameReplacements *replacements,
             return(-1);
         }
         xmlSecAssert2(nameSize < sizeof(name), -1);
+        if(nameSize == 0) {
+            xmlSecInvalidDataError("empty attribute name", NULL);
+            return(-1);
+        }
         name[nameSize] = '\0';
 
         /* expect and skip '=' */
@@ -1135,7 +1209,7 @@ xmlSecX509NameRead(const xmlChar *str, xmlSecx509NameReplacements *replacements,
         /* read value */
         ret = xmlSecX509AttrValueStringRead(&str, &strSize, value, sizeof(value) - 1, &valueSize, &type, ',', 1);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecX509EscapedStringRead", NULL);
+            xmlSecInternalError("xmlSecX509AttrValueStringRead", NULL);
             return(-1);
         }
         xmlSecAssert2(valueSize < sizeof(value), -1);
@@ -1144,14 +1218,16 @@ xmlSecX509NameRead(const xmlChar *str, xmlSecx509NameReplacements *replacements,
 
         /* handle replacements */
         if (replacements != NULL) {
-            for(xmlSecx509NameReplacements *cur = replacements; (cur->original != NULL) && (cur->replacement != NULL); ++cur) {
-                if (xmlStrcmp(name, cur->original) != 0) {
+            for(xmlSecX509NameReplacements *cur = replacements; (cur->original != NULL) && (cur->replacement != NULL); ++cur) {
+                if (xmlStrcmp(BAD_CAST name, cur->original) != 0) {
                     continue;
                 }
 
-                /* found replacement */
-                ret = xmlStrPrintf(name, sizeof(name), "%s", cur->replacement);
-                if(ret < 0) {
+                /* found replacement; xmlStrPrintf() returns the number of bytes
+                 * that *would* have been written, so truncation must be detected
+                 * explicitly (a return value >= buffer size means the name was cut) */
+                ret = xmlStrPrintf(BAD_CAST name, sizeof(name), "%s", cur->replacement);
+                if((ret < 0) || ((size_t)ret >= sizeof(name))) {
                     xmlSecInternalError("xmlStrPrintf()", NULL);
                     return(-1);
                 }
@@ -1166,11 +1242,11 @@ xmlSecX509NameRead(const xmlChar *str, xmlSecx509NameReplacements *replacements,
             return(-1);
         }
 
-        /* we expect either end of string or quote separating name / value pairs */
+        /* we expect either end of string or comma separating name / value pairs */
         if((strSize > 0) && ((*str) == ',')) {
             ++str; --strSize;
         } else if (strSize > 0) {
-            xmlSecInvalidDataError("A quote ',' is expected between name and value pairs", NULL);
+            xmlSecInvalidDataError("A comma ',' is expected between name and value pairs", NULL);
             return(-1);
         }
     }
@@ -1210,7 +1286,10 @@ xmlSecX509SerialNumberWrite(const xmlSecByte *data, xmlSecSize dataSize) {
         ++data;
         --dataSize;
     }
-    xmlSecAssert2(dataSize <= XMLSEC_X509_MAX_SERIAL_NUMBER_BYTES, NULL);
+    if(dataSize > XMLSEC_X509_MAX_SERIAL_NUMBER_BYTES) {
+        xmlSecInvalidDataError("Serial number is longer than supported length", NULL);
+        goto done;
+    }
 
     workBytesLen = (size_t)dataSize;
 
@@ -1315,7 +1394,7 @@ xmlSecX509SerialNumberRead(const xmlChar *str, xmlSecByte *res, xmlSecSize resSi
     unsigned char buf[XMLSEC_X509_MAX_SERIAL_NUMBER_BYTES];
     size_t start;
     size_t len;
-    unsigned int idx;
+    size_t idx;
     unsigned int digit;
     unsigned int carry;
 
@@ -1328,6 +1407,12 @@ xmlSecX509SerialNumberRead(const xmlChar *str, xmlSecByte *res, xmlSecSize resSi
     if(str[0] == '\0') {
         xmlSecInternalError("empty integer string", NULL);
         return(-1);
+    }
+
+    /* Skip leading zeros: they do not change the value, so a number padded with
+     * leading zeros must not be rejected by the length check below */
+    while((str[0] == '0') && (str[1] != '\0')) {
+        ++str;
     }
 
     /* XMLSEC_X509_MAX_SERIAL_NUMBER_BYTES bytes can hold at most
@@ -1370,19 +1455,21 @@ xmlSecX509SerialNumberRead(const xmlChar *str, xmlSecByte *res, xmlSecSize resSi
         }
     }
 
-    /* Keep a single zero byte for the zero value. */
-    while((start < (sizeof(buf) - 1U)) && (buf[start] == 0U)) {
-        ++start;
-    }
+    /* buf[start] is always non-zero here because:
+     *   - the carry loop (the only path that decrements start) writes carry & 0xFF where carry > 0;
+     *   - for input "0" start stays at sizeof(buf)-1 and buf[start]==0 is the valid zero value,
+     *     but that case is guarded by start == sizeof(buf)-1 so no advancement is needed. */
+    xmlSecAssert2((start == (sizeof(buf) - 1U)) || (buf[start] != 0U), -1);
 
     /* ASN.1 INTEGER is signed: prepend 0x00 for positive values with MSB set. */
     if((buf[start] & 0x80U) != 0U) {
-        if(start == 0U) {
+        if(start > 0) {
+            --start;
+            buf[start] = 0U;
+        } else {
             xmlSecInternalError("integer value is too large", NULL);
             return(-1);
         }
-        --start;
-        buf[start] = 0U;
     }
 
     /* start is always in [0, sizeof(buf)-1] at this point */

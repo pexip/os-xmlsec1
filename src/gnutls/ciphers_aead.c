@@ -35,17 +35,17 @@
  * For the purposes of this specification, AES-GCM shall be used with
  * a 96 bit Initialization Vector (IV) and a 128 bit Authentication Tag (T).
  */
-#define XMLSEC_GNUTLS_AEAD_CIPHER_MAX_BLOCK_SIZE             32
+#define XMLSEC_GNUTLS_AEAD_CIPHER_OUTPUT_SLACK               32
 #define XMLSEC_GNUTLS_AEAD_CIPHER_GCM_IV_SIZE                12
 #define XMLSEC_GNUTLS_AEAD_CIPHER_GCM_TAG_SIZE               16
 
 
-#ifndef MAX
-#define MAX(a, b) (((a) > (b)) ? (a) : (b))
-#endif /* MAX */
+#ifndef XMLSEC_GNUTLS_AEAD_MAX
+#define XMLSEC_GNUTLS_AEAD_MAX(a, b) (((a) > (b)) ? (a) : (b))
+#endif /* XMLSEC_GNUTLS_AEAD_MAX */
 
 #ifndef XMLSEC_NO_CHACHA20
-#define XMLSEC_GNUTLS_AEAD_CIPHER_MAX_IV_SIZE           (MAX(XMLSEC_GNUTLS_AEAD_CIPHER_GCM_IV_SIZE, XMLSEC_CHACHA20_NONCE_SIZE))
+#define XMLSEC_GNUTLS_AEAD_CIPHER_MAX_IV_SIZE           (XMLSEC_GNUTLS_AEAD_MAX(XMLSEC_GNUTLS_AEAD_CIPHER_GCM_IV_SIZE, XMLSEC_CHACHA20_NONCE_SIZE))
 #else /* XMLSEC_NO_CHACHA20 */
 #define XMLSEC_GNUTLS_AEAD_CIPHER_MAX_IV_SIZE           (XMLSEC_GNUTLS_AEAD_CIPHER_GCM_IV_SIZE)
 #endif /* XMLSEC_NO_CHACHA20 */
@@ -67,7 +67,7 @@ struct _xmlSecGnuTLSAeadCipherCtx {
     xmlSecSize                  tagSize;         /* authentication tag size */
     int                         isIvPrepended;   /* 1: IV prepended to ciphertext (AES-GCM), 0: IV in XML node (ChaCha20-Poly1305) */
     xmlSecBuffer                aad;             /* additional authenticated data (for isIvPrepended=0) */
-    xmlSecByte                  iv[XMLSEC_GNUTLS_AEAD_CIPHER_MAX_IV_SIZE]; /* IV/nonce when isIvPrepended=0 */
+    xmlSecByte                  iv[XMLSEC_GNUTLS_AEAD_CIPHER_MAX_IV_SIZE]; /* IV/nonce (used for both AES-GCM and ChaCha20-Poly1305) */
     int                         ivInitialized;   /* 1 if iv[] has been set */
 };
 
@@ -197,7 +197,7 @@ xmlSecGnuTLSAeadCipherInitialize(xmlSecTransformPtr transform) {
 
     if(1) {
         xmlSecBufferFinalize(&ctx->aad);
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -298,12 +298,18 @@ xmlSecGnuTLSAeadCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
 }
 
 static int
-xmlSecGnuTLSAeadCipherEncrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) {
+xmlSecGnuTLSAeadCipherEncrypt(
+    xmlSecGnuTLSAeadCipherCtxPtr ctx,
+    xmlSecBufferPtr in,
+    xmlSecBufferPtr out,
+    const xmlChar* transformName
+) {
+    static const xmlSecByte empty[] = { 0 };
     xmlSecSize inSize, outSize;
-    size_t outSizeT;
     xmlSecByte *plaintext, *outData;
     const xmlSecByte *aadData;
     xmlSecSize aadSize;
+    xmlSecByte emptyAad = 0;
     int ret;
     int err;
 
@@ -316,12 +322,15 @@ xmlSecGnuTLSAeadCipherEncrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr 
     plaintext = xmlSecBufferGetData(in);
     aadData   = xmlSecBufferGetData(&ctx->aad);
     aadSize   = xmlSecBufferGetSize(&ctx->aad);
+    if((aadSize == 0) && (aadData == NULL)) {
+        aadData = &emptyAad;
+    }
 
     if(!ctx->ivInitialized) {
         xmlSecAssert2(ctx->ivSize <= sizeof(ctx->iv), -1);
         err = gnutls_rnd(GNUTLS_RND_KEY, ctx->iv, ctx->ivSize);
         if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_rnd", err, NULL);
+            xmlSecGnuTLSError("gnutls_rnd", err, transformName);
             return(-1);
         }
         ctx->ivInitialized = 1;
@@ -329,14 +338,13 @@ xmlSecGnuTLSAeadCipherEncrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr 
 
     if(ctx->isIvPrepended) {
         /* AES-GCM mode: generate random IV and prepend it to output */
-        xmlSecAssert2(inSize > ctx->ivSize, -1);
-        xmlSecAssert2(plaintext != NULL, -1);
+        xmlSecAssert2(plaintext != NULL || inSize == 0, -1);
 
         /* output = IV + ciphertext + tag + extra room */
-        outSize = ctx->ivSize + inSize + ctx->tagSize + 2 * XMLSEC_GNUTLS_AEAD_CIPHER_MAX_BLOCK_SIZE;
+        outSize = ctx->ivSize + inSize + ctx->tagSize + 2 * XMLSEC_GNUTLS_AEAD_CIPHER_OUTPUT_SLACK;
         ret = xmlSecBufferSetMaxSize(out, outSize);
         if(ret < 0) {
-            xmlSecInternalError2("xmlSecBufferSetMaxSize", NULL, "size=" XMLSEC_SIZE_FMT, outSize);
+            xmlSecInternalError2("xmlSecBufferSetMaxSize", transformName, "size=" XMLSEC_SIZE_FMT, outSize);
             return(-1);
         }
 
@@ -346,56 +354,55 @@ xmlSecGnuTLSAeadCipherEncrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr 
 
         memcpy(outData, ctx->iv, ctx->ivSize);
         outData  = outData + ctx->ivSize;
-        outSizeT = outSize - ctx->ivSize;
+        outSize = outSize - ctx->ivSize;
 
         err = gnutls_aead_cipher_encrypt(ctx->cipher,
             ctx->iv, ctx->ivSize,
             aadData, aadSize,
             ctx->tagSize,
-            plaintext, inSize,
-            outData, &outSizeT);
+            ((plaintext != NULL) ? plaintext : empty),
+            ((plaintext != NULL) ? inSize : 0),
+            outData, &outSize);
         if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_aead_cipher_encrypt", err, NULL);
+            xmlSecGnuTLSError("gnutls_aead_cipher_encrypt", err, transformName);
             return(-1);
         }
 
-        XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(outSizeT, outSize, return(-1), NULL);
         ret = xmlSecBufferSetSize(out, outSize + ctx->ivSize);
         if(ret < 0) {
-            xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, (outSize + ctx->ivSize));
+            xmlSecInternalError2("xmlSecBufferSetSize", transformName, "size=" XMLSEC_SIZE_FMT, (outSize + ctx->ivSize));
             return(-1);
         }
     } else {
-        /* ChaCha20-Poly1305 mode: IV/nonce already in ctx->iv[], set by Execute */
+        /* ChaCha20-Poly1305 mode: IV/nonce in ctx->iv[] is randomly generated above or pre-set from XML params */
         xmlSecAssert2(ctx->ivInitialized != 0, -1);
         xmlSecAssert2(plaintext != NULL || inSize == 0, -1);
 
-        outSize = inSize + ctx->tagSize + 32;
+        outSize = inSize + ctx->tagSize + XMLSEC_GNUTLS_AEAD_CIPHER_OUTPUT_SLACK;
         ret = xmlSecBufferSetMaxSize(out, outSize);
         if(ret < 0) {
-            xmlSecInternalError2("xmlSecBufferSetMaxSize", NULL, "size=" XMLSEC_SIZE_FMT, outSize);
+            xmlSecInternalError2("xmlSecBufferSetMaxSize", transformName, "size=" XMLSEC_SIZE_FMT, outSize);
             return(-1);
         }
 
         outData  = xmlSecBufferGetData(out);
         xmlSecAssert2(outData != NULL, -1);
-        outSizeT = outSize;
 
         err = gnutls_aead_cipher_encrypt(ctx->cipher,
             ctx->iv, ctx->ivSize,
             aadData, aadSize,
             ctx->tagSize,
-            plaintext, inSize,
-            outData, &outSizeT);
+            ((plaintext != NULL) ? plaintext : empty),
+            ((plaintext != NULL) ? inSize : 0),
+            outData, &outSize);
         if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_aead_cipher_encrypt", err, NULL);
+            xmlSecGnuTLSError("gnutls_aead_cipher_encrypt", err, transformName);
             return(-1);
         }
 
-        XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(outSizeT, outSize, return(-1), NULL);
         ret = xmlSecBufferSetSize(out, outSize);
         if(ret < 0) {
-            xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, outSize);
+            xmlSecInternalError2("xmlSecBufferSetSize", transformName, "size=" XMLSEC_SIZE_FMT, outSize);
             return(-1);
         }
     }
@@ -405,12 +412,13 @@ xmlSecGnuTLSAeadCipherEncrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr 
 }
 
 static int
-xmlSecGnuTLSAeadCipherDecrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out) {
+xmlSecGnuTLSAeadCipherDecrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr in, xmlSecBufferPtr out,
+    const xmlChar* transformName) {
     xmlSecSize inSize, outSize;
-    size_t outSizeT;
     xmlSecByte *iv, *ciphertext, *outData;
     const xmlSecByte *aadData;
     xmlSecSize aadSize;
+    xmlSecByte emptyAad = 0;
     int ret;
     int err;
 
@@ -422,10 +430,16 @@ xmlSecGnuTLSAeadCipherDecrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr 
     inSize  = xmlSecBufferGetSize(in);
     aadData = xmlSecBufferGetData(&ctx->aad);
     aadSize = xmlSecBufferGetSize(&ctx->aad);
+    if((aadSize == 0) && (aadData == NULL)) {
+        aadData = &emptyAad;
+    }
 
     if(ctx->isIvPrepended) {
         /* AES-GCM mode: IV is prepended to the input ciphertext */
-        xmlSecAssert2(inSize > ctx->ivSize, -1);
+        if(inSize < ctx->ivSize + ctx->tagSize) {
+            xmlSecInvalidDataError("ciphertext too short", transformName);
+            return(-1);
+        }
 
         iv = xmlSecBufferGetData(in);
         xmlSecAssert2(iv != NULL, -1);
@@ -434,21 +448,21 @@ xmlSecGnuTLSAeadCipherDecrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr 
 
         ret = xmlSecBufferSetMaxSize(out, inSize);
         if(ret < 0) {
-            xmlSecInternalError2("xmlSecBufferSetMaxSize", NULL, "size=" XMLSEC_SIZE_FMT, inSize);
+            xmlSecInternalError2("xmlSecBufferSetMaxSize", transformName, "size=" XMLSEC_SIZE_FMT, inSize);
             return(-1);
         }
         outData = xmlSecBufferGetData(out);
         xmlSecAssert2(outData != NULL, -1);
-        outSizeT = inSize;
+        outSize = inSize;
 
         err = gnutls_aead_cipher_decrypt(ctx->cipher,
             iv, ctx->ivSize,
             aadData, aadSize,
             ctx->tagSize,
             ciphertext, inSize,
-            outData, &outSizeT);
+            outData, &outSize);
         if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_aead_cipher_decrypt", err, NULL);
+            xmlSecGnuTLSError("gnutls_aead_cipher_decrypt", err, transformName);
             return(-1);
         }
     } else {
@@ -458,38 +472,39 @@ xmlSecGnuTLSAeadCipherDecrypt(xmlSecGnuTLSAeadCipherCtxPtr ctx, xmlSecBufferPtr 
         }
 
         /* ChaCha20-Poly1305 mode: IV/nonce already in ctx->iv[], set by readNode */
-        xmlSecAssert2(ctx->ivInitialized != 0, -1);
-        xmlSecAssert2(inSize >= ctx->tagSize, -1);
+        if(inSize < ctx->tagSize) {
+            xmlSecInvalidDataError("ciphertext too short", transformName);
+            return(-1);
+        }
 
         ciphertext = xmlSecBufferGetData(in);
-        xmlSecAssert2(ciphertext != NULL || inSize == 0, -1);
+        xmlSecAssert2(ciphertext != NULL, -1);
 
         ret = xmlSecBufferSetMaxSize(out, inSize);
         if(ret < 0) {
-            xmlSecInternalError2("xmlSecBufferSetMaxSize", NULL, "size=" XMLSEC_SIZE_FMT, inSize);
+            xmlSecInternalError2("xmlSecBufferSetMaxSize", transformName, "size=" XMLSEC_SIZE_FMT, inSize);
             return(-1);
         }
         outData = xmlSecBufferGetData(out);
         xmlSecAssert2(outData != NULL, -1);
-        outSizeT = inSize;
+        outSize = inSize;
 
         err = gnutls_aead_cipher_decrypt(ctx->cipher,
             ctx->iv, ctx->ivSize,
             aadData, aadSize,
             ctx->tagSize,
             ciphertext, inSize,
-            outData, &outSizeT);
+            outData, &outSize);
         if(err != GNUTLS_E_SUCCESS) {
-            xmlSecGnuTLSError("gnutls_aead_cipher_decrypt", err, NULL);
+            xmlSecGnuTLSError("gnutls_aead_cipher_decrypt", err, transformName);
             return(-1);
         }
     }
 
     /* set correct output size */
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(outSizeT, outSize, return(-1), NULL);
     ret = xmlSecBufferSetSize(out, outSize);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize", NULL, "size=" XMLSEC_SIZE_FMT, outSize);
+        xmlSecInternalError2("xmlSecBufferSetSize", transformName, "size=" XMLSEC_SIZE_FMT, outSize);
         return(-1);
     }
 
@@ -524,13 +539,13 @@ xmlSecGnuTLSAeadCipherExecute(xmlSecTransformPtr transform, int last, xmlSecTran
     }
     if((transform->status == xmlSecTransformStatusWorking) && (last == 1)) {
         if (transform->operation == xmlSecTransformOperationEncrypt) {
-            ret = xmlSecGnuTLSAeadCipherEncrypt(ctx, in, out);
+            ret = xmlSecGnuTLSAeadCipherEncrypt(ctx, in, out, xmlSecTransformGetName(transform));
             if(ret < 0) {
                 xmlSecInternalError("xmlSecGnuTLSAeadCipherEncrypt", xmlSecTransformGetName(transform));
                 return(-1);
             }
         } else {
-            ret = xmlSecGnuTLSAeadCipherDecrypt(ctx, in, out);
+            ret = xmlSecGnuTLSAeadCipherDecrypt(ctx, in, out, xmlSecTransformGetName(transform));
             if(ret < 0) {
                 xmlSecInternalError("xmlSecGnuTLSAeadCipherDecrypt", xmlSecTransformGetName(transform));
                 return(-1);
@@ -546,10 +561,10 @@ xmlSecGnuTLSAeadCipherExecute(xmlSecTransformPtr transform, int last, xmlSecTran
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else if(transform->status == xmlSecTransformStatusNone) {
-        /* the only way we can get here is if there is no enough data in the input */
+        /* the only way we can get here is if there is not enough data in the input */
         xmlSecAssert2(last == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -619,7 +634,7 @@ xmlSecGnuTLSChaCha20Poly1305NodeRead(xmlSecTransformPtr transform, xmlNodePtr no
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformChaCha20Poly1305Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSAeadCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSAeadCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -647,7 +662,7 @@ xmlSecGnuTLSChaCha20Poly1305NodeWrite(xmlSecTransformPtr transform, xmlNodePtr n
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformChaCha20Poly1305Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSAeadCipherSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSAeadCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);

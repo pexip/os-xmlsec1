@@ -63,7 +63,7 @@ static xmlSecKeyDataKlass xmlSecOpenSSLKeyDataDEREncodedKeyValueKlass = {
     xmlSecDSig11Ns,                             /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    NULL,                                       /* xmlSecKeyDataInitializeMethod initialize; */
+    NULL,                                       /* xmlSecKeyDataInitMethod initialize; */
     NULL,                                       /* xmlSecKeyDataDuplicateMethod duplicate; */
     NULL,                                       /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
@@ -107,7 +107,7 @@ static xmlSecKeyDataKlass xmlSecOpenSSLKeyDataDEREncodedKeyValueKlass = {
  *      </complexType>
  * @endcode
  *
- * @return the &lt;dsig11:DEREncodedKeyValue/&gt;element processing key data klass.
+ * @return the &lt;dsig11:DEREncodedKeyValue/&gt; element processing key data klass.
  */
 xmlSecKeyDataId
 xmlSecOpenSSLKeyDataDEREncodedKeyValueGetKlass(void) {
@@ -123,6 +123,8 @@ xmlSecOpenSSLKeyDataDEREncodedKeyValueXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr k
     EVP_PKEY * pKey = NULL;
     xmlSecKeyDataPtr keyData = NULL;
     xmlNodePtr cur;
+    ptrdiff_t consumed;
+    xmlSecSize consumedSize;
     int res = -1;
     int ret;
 
@@ -179,6 +181,14 @@ xmlSecOpenSSLKeyDataDEREncodedKeyValueXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr k
     }
 #endif /* XMLSEC_OPENSSL_API_300 */
 
+    /* check if any bytes remaining */
+    consumed = data - (xmlSecBufferGetData(&buffer));
+    XMLSEC_SAFE_CAST_PTRDIFF_TO_SIZE(consumed, consumedSize, goto done, xmlSecKeyDataKlassGetName(id));
+    if(consumedSize < dataSize) {
+        xmlSecInvalidSizeDataError("Remaining bytes", (dataSize - consumedSize), "0 bytes", NULL);
+        goto done;
+    }
+
     /* add to key */
     keyData = xmlSecOpenSSLEvpKeyAdopt(pKey);
     if(keyData == NULL) {
@@ -226,7 +236,8 @@ xmlSecOpenSSLKeyDataDEREncodedKeyValueXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr 
     /* get EVP_PKEY */
     pKey = xmlSecOpenSSLKeyGetEvp(key);
     if(pKey == NULL) {
-        xmlSecInternalError("xmlSecOpenSSLKeyGetEvp", xmlSecKeyDataKlassGetName(id));
+        xmlSecInvalidDataError("key value is missing or is not an OpenSSL EVP key data object",
+                               xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -244,7 +255,16 @@ xmlSecOpenSSLKeyDataDEREncodedKeyValueXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr 
         xmlSecInternalError("xmlSecBase64Encode", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
+#if LIBXML_VERSION >= 21300
+    ret = xmlNodeAddContent(node, content);
+    if(ret < 0) {
+        xmlSecInternalError("xmlNodeAddContent", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
     xmlNodeAddContent(node, content);
+#endif /* LIBXML_VERSION >= 21300 */
 
     /* success */
     res = 0;

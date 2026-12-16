@@ -23,9 +23,6 @@
 #include <pk11pub.h>
 #include <pkcs12.h>
 #include <p12plcy.h>
-/*
-#include <ssl.h>
-*/
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
@@ -54,7 +51,10 @@ static PRBool xmlSecNssAppAscii2UCS2Conv                        (PRBool toUnicod
                                                                  unsigned int   maxOutBufLen,
                                                                  unsigned int  *outBufLen,
                                                                  PRBool         swapBytes);
-static xmlSecKeyPtr     xmlSecNssAppDerKeyLoadSECItem           (SECItem* secItem);
+static xmlSecKeyPtr     xmlSecNssAppDerKeyLoadSECItem           (SECItem* secItem,
+                                                                  const char *pwd,
+                                                                  void* pwdCallback,
+                                                                  void* pwdCallbackCtx);
 
 
 #ifndef XMLSEC_NO_X509
@@ -62,6 +62,308 @@ static SECItem *xmlSecNssAppNicknameCollisionCallback           (SECItem *old_ni
                                                                  PRBool *cancel,
                                                                  void *wincx);
 #endif /* XMLSEC_NO_X509 */
+
+/* SEC_ASN1_MKSUB() is a no-op on non-Windows platforms, but it is needed
+ * when NSS is linked as a DLL (Windows) */
+SEC_ASN1_MKSUB(SECOID_AlgorithmIDTemplate)
+
+/*
+ * The password callback used by the key and PKCS12 loading functions below.
+ * For compatibility with the other backends it has the same signature
+ * as the OpenSSL pem_password_cb (a function type, so a pointer to it
+ * is a function pointer).
+ */
+typedef int xmlSecNssAppPwdCallback(char *buf, int bufSize, int verify, void *userdata);
+
+XMLSEC_PTR_TO_FUNC_IMPL(xmlSecNssAppPwdCallback)
+
+/**
+ * Resolves the password for the key loading functions. If @p pwd is not
+ * NULL, it is used as is (an explicit password wins, even if it is empty).
+ * Otherwise, if @p pwdCallback is not NULL, it is called with @p verify set
+ * to 0 and the password is expected to be written to @p buf (up to @p bufSize
+ * - 1 characters). If neither @p pwd nor @p pwdCallback is given, the empty
+ * password "" is used.
+ *
+ * @param pwd the explicit password or NULL.
+ * @param pwdCallback the password callback or NULL; expected to have the
+ * type #xmlSecNssAppPwdCallback.
+ * @param pwdCallbackCtx the user context for the password callback.
+ * @param buf the caller-provided buffer for the callback result.
+ * @param bufSize the size of @p buf.
+ *
+ * @return pointer to the resolved password (either @p pwd itself or @p buf)
+ * or NULL if the callback failed.
+ */
+static const char*
+xmlSecNssAppPwdCallbackResolve(const char* pwd, void* pwdCallback,
+    void* pwdCallbackCtx, char* buf, int bufSize) {
+    xmlSecNssAppPwdCallback *callback = NULL;
+    int ret;
+
+    xmlSecAssert2(buf != NULL, NULL);
+    xmlSecAssert2(bufSize > 0, NULL);
+
+    if(pwd != NULL) {
+        /* an explicit password wins */
+        return(pwd);
+    }
+    if(pwdCallback == NULL) {
+        /* no password and no callback */
+        buf[0] = '\0';
+        return(buf);
+    }
+
+    callback = XMLSEC_PTR_TO_FUNC(xmlSecNssAppPwdCallback, pwdCallback);
+    ret = callback(buf, bufSize, 0, pwdCallbackCtx);
+    if((ret < 0) || (ret >= bufSize)) {
+        xmlSecNssError3("pwdCallback", NULL, "ret=%d; bufSize=%d", ret, bufSize);
+        return(NULL);
+    }
+    buf[ret] = '\0';
+    return(buf);
+}
+
+/*
+ * Templates for parsing the PKCS#8 structures used by the encrypted
+ * private key import below:
+ *
+ * EncryptedPrivateKeyInfo ::= SEQUENCE {
+ *      version                   INTEGER { v1(0) } (v1) -- optional,
+ *      decryptionAlgorithm       AlgorithmIdentifier,
+ *      encryptedData             OCTET STRING
+ * }
+ *
+ * Some encoders (e.g. OpenSSL) omit the "version" field, which has a
+ * default value of 0, so it is marked as optional here.
+ *
+ * PrivateKeyInfo ::= SEQUENCE {
+ *      version                   Version,
+ *      privateKeyAlgorithm       AlgorithmIdentifier,
+ *      privateKey                OCTET STRING
+ * }
+ */
+typedef struct _xmlSecNssEpkiInfo {
+    SECItem version;
+    SECAlgorithmID algorithm;
+    SECItem encryptedData;
+} xmlSecNssEpkiInfo;
+
+typedef struct _xmlSecNssPkcs8OuterInfo {
+    SECItem version;
+    SECAlgorithmID privateKeyAlgorithm;
+    SECItem privateKey;
+} xmlSecNssPkcs8OuterInfo;
+
+static const SEC_ASN1Template xmlSecNssEpkiTemplate[] = {
+    { SEC_ASN1_SEQUENCE, 0, NULL, sizeof(xmlSecNssEpkiInfo) },
+    { SEC_ASN1_INTEGER | SEC_ASN1_OPTIONAL, offsetof(xmlSecNssEpkiInfo, version), NULL, 0 },
+    { SEC_ASN1_INLINE | SEC_ASN1_XTRN, offsetof(xmlSecNssEpkiInfo, algorithm),
+      SEC_ASN1_SUB(SECOID_AlgorithmIDTemplate), 0 },
+    { SEC_ASN1_OCTET_STRING, offsetof(xmlSecNssEpkiInfo, encryptedData), NULL, 0 },
+    { 0 }
+};
+
+static const SEC_ASN1Template xmlSecNssPkcs8OuterTemplate[] = {
+    { SEC_ASN1_SEQUENCE, 0, NULL, sizeof(xmlSecNssPkcs8OuterInfo) },
+    { SEC_ASN1_INTEGER, offsetof(xmlSecNssPkcs8OuterInfo, version), NULL, 0 },
+    { SEC_ASN1_INLINE | SEC_ASN1_XTRN, offsetof(xmlSecNssPkcs8OuterInfo, privateKeyAlgorithm),
+      SEC_ASN1_SUB(SECOID_AlgorithmIDTemplate), 0 },
+    { SEC_ASN1_OCTET_STRING, offsetof(xmlSecNssPkcs8OuterInfo, privateKey), NULL, 0 },
+    { 0 }
+};
+
+/*
+ * Imports the encrypted PKCS#8 private key described by @p epki into @p slot
+ * using the non-NUL-terminated password @p pwditem. The key type cannot be
+ * determined from the EncryptedPrivateKeyInfo structure, so the encrypted
+ * data is first decrypted with the password-derived PBE key into an opaque
+ * generic secret key; the resulting PKCS#8 DER is then imported with
+ * PK11_ImportDERPrivateKeyInfoAndReturnKey, which derives the key type from
+ * the inner PKCS#8 algorithm OID.
+ *
+ * The PK11_ImportEncryptedPrivateKeyInfoAndReturnKey() API is not used here:
+ * it relies on PK11_UnwrapPrivKey, which (on NSS 3.120 and earlier) rejects
+ * a NULL public value, and a PKCS#8 container does not contain the public
+ * key.
+ *
+ * Returns 0 on success (with @p privkey set) or -1 on failure (the failing
+ * NSS call is reported).
+ */
+static int
+xmlSecNssAppImportEpkiKey(PK11SlotInfo* slot, SECKEYEncryptedPrivateKeyInfo* epki,
+    SECItem* pwditem, SECKEYPrivateKey** privkey) {
+    PK11SymKey* pbeKey = NULL;
+    PK11SymKey* symKey = NULL;
+    SECItem* param = NULL;
+    SECItem nickname = { siBuffer, NULL, 0 };
+    SECItem derPKI;
+    SECItem* keyData;
+    CK_MECHANISM_TYPE mech;
+    SECStatus rv;
+    int res = -1;
+
+    xmlSecAssert2(slot != NULL, -1);
+    xmlSecAssert2(epki != NULL, -1);
+    xmlSecAssert2(pwditem != NULL, -1);
+    xmlSecAssert2(privkey != NULL, -1);
+    xmlSecAssert2(*privkey == NULL, -1);
+
+    /* derive the PBE symmetric key from the password */
+    pbeKey = PK11_PBEKeyGen(slot, &epki->algorithm, pwditem, PR_FALSE, NULL);
+    if(pbeKey == NULL) {
+        xmlSecNssError("PK11_PBEKeyGen", NULL);
+        return(-1);
+    }
+
+    /* get the cipher mechanism and its parameters (e.g. the IV) for the
+     * PBE scheme */
+    mech = PK11_GetPBECryptoMechanism(&epki->algorithm, &param, pwditem);
+    if((mech == CKM_INVALID_MECHANISM) || (param == NULL)) {
+        xmlSecNssError("PK11_GetPBECryptoMechanism", NULL);
+        goto done;
+    }
+    mech = PK11_GetPadMechanism(mech);
+
+    /* decrypt the encrypted data into an opaque generic secret key; the
+     * key size is not known up front, so let NSS use the actual
+     * (decrypted) length */
+    symKey = PK11_UnwrapSymKey(pbeKey, mech, param, &epki->encryptedData,
+        CKM_GENERIC_SECRET_KEY_GEN, CKA_DECRYPT, 0);
+    if(symKey == NULL) {
+        xmlSecNssError("PK11_UnwrapSymKey", NULL);
+        goto done;
+    }
+
+    rv = PK11_ExtractKeyValue(symKey);
+    if(rv != SECSuccess) {
+        xmlSecNssError("PK11_ExtractKeyValue", NULL);
+        goto done;
+    }
+    keyData = PK11_GetKeyData(symKey);
+    if((keyData == NULL) || (keyData->data == NULL) || (keyData->len == 0)) {
+        xmlSecInternalError("PK11_GetKeyData", NULL);
+        goto done;
+    }
+    derPKI.data = keyData->data;
+    derPKI.len = keyData->len;
+
+    rv = PK11_ImportDERPrivateKeyInfoAndReturnKey(slot, &derPKI, &nickname,
+        NULL, PR_FALSE, PR_TRUE, KU_ALL, privkey, NULL);
+    if(rv != SECSuccess) {
+        /* the decrypted data is not a valid PKCS#8 container (a wrong
+         * password usually fails earlier, in PK11_UnwrapSymKey) */
+        xmlSecNssError("PK11_ImportDERPrivateKeyInfoAndReturnKey", NULL);
+        goto done;
+    }
+
+    res = 0;
+
+done:
+    if(symKey != NULL) {
+        PK11_FreeSymKey(symKey);
+    }
+    if(param != NULL) {
+        SECITEM_FreeItem(param, PR_TRUE);
+    }
+    if(pbeKey != NULL) {
+        PK11_FreeSymKey(pbeKey);
+    }
+    return(res);
+}
+
+/* Imports an encrypted PKCS#8 private key from @p derItem into @p slot.
+ * @p derItem may be either a bare EncryptedPrivateKeyInfo (the layout
+ * produced by "openssl pkcs8 -topk8 -v2 <algorithm>") or a PrivateKeyInfo
+ * container with the inner EncryptedPrivateKeyInfo stored in the
+ * "privateKey" OCTET STRING. The container layout is detected first: its
+ * version field is mandatory, whereas the version field of the
+ * EncryptedPrivateKeyInfo template is optional, so the bare-EPKI template
+ * would otherwise also match the container and the import would fail with
+ * the (non-PBE) container algorithm. Returns 0 if the key was imported
+ * (and @p privkey was set), 1 if @p derItem is not a PKCS#8 container (the
+ * caller may try the SubjectPublicKeyInfo path), and -1 if @p derItem is a
+ * PKCS#8 container but the import failed (e.g. wrong password or an
+ * unsupported algorithm). */
+static int
+xmlSecNssAppImportEncryptedPkcs8Key(PK11SlotInfo* slot, SECItem* derItem,
+    const char* resolvedPwd, SECKEYPrivateKey** privkey) {
+    xmlSecNssEpkiInfo epkiInfo;
+    xmlSecNssPkcs8OuterInfo outer;
+    SECKEYEncryptedPrivateKeyInfo epki;
+    PLArenaPool* arena = NULL;
+    SECItem pwditem = { siBuffer, NULL, 0 };
+    SECStatus rv;
+    size_t pwdSize;
+    int res = -1;
+
+    xmlSecAssert2(slot != NULL, -1);
+    xmlSecAssert2(derItem != NULL, -1);
+    xmlSecAssert2(resolvedPwd != NULL, -1);
+    xmlSecAssert2(privkey != NULL, -1);
+    xmlSecAssert2(*privkey == NULL, -1);
+
+    /* the password item passed to NSS must NOT be NUL-terminated */
+    pwdSize = strlen(resolvedPwd);
+    XMLSEC_SAFE_CAST_SIZE_T_TO_UINT(pwdSize, pwditem.len, goto done, NULL);
+    pwditem.data = (unsigned char*)resolvedPwd;
+
+    arena = PORT_NewArena(DER_DEFAULT_CHUNKSIZE);
+    if(arena == NULL) {
+        xmlSecNssError("PORT_NewArena", NULL);
+        goto done;
+    }
+
+    /* try to parse the item as a PrivateKeyInfo container with the inner
+     * EncryptedPrivateKeyInfo stored in the "privateKey" OCTET STRING. The
+     * container template has a mandatory version field, so a bare
+     * EncryptedPrivateKeyInfo without a version field can never match it.
+     * A versioned bare EncryptedPrivateKeyInfo does match it structurally,
+     * but in that case the "privateKey" content is not a valid
+     * EncryptedPrivateKeyInfo and the fall-through below handles it */
+    memset(&outer, 0, sizeof(outer));
+    rv = SEC_QuickDERDecodeItem(arena, &outer, xmlSecNssPkcs8OuterTemplate, derItem);
+    if(rv == SECSuccess) {
+        memset(&epkiInfo, 0, sizeof(epkiInfo));
+        rv = SEC_QuickDERDecodeItem(arena, &epkiInfo, xmlSecNssEpkiTemplate,
+            &outer.privateKey);
+        if(rv == SECSuccess) {
+            goto import;
+        }
+        /* the "privateKey" content is not an EncryptedPrivateKeyInfo; the
+         * whole item itself might still be one, so fall through */
+    }
+
+    /* try to parse the whole item as an EncryptedPrivateKeyInfo */
+    memset(&epkiInfo, 0, sizeof(epkiInfo));
+    rv = SEC_QuickDERDecodeItem(arena, &epkiInfo, xmlSecNssEpkiTemplate, derItem);
+    if(rv == SECSuccess) {
+        goto import;
+    }
+
+    /* not a PKCS#8 container; the caller may try the SubjectPublicKeyInfo
+     * path */
+    res = 1;
+    goto done;
+
+import:
+    memset(&epki, 0, sizeof(epki));
+    epki.algorithm = epkiInfo.algorithm;
+    epki.encryptedData = epkiInfo.encryptedData;
+    res = xmlSecNssAppImportEpkiKey(slot, &epki, &pwditem, privkey);
+    if(res != 0) {
+        xmlSecNssError2("xmlSecNssAppImportEncryptedPkcs8Key", NULL,
+            "failed to import encrypted PKCS#8 private key: %s",
+            "wrong password, bad data, or unsupported encryption algorithm");
+        goto done;
+    }
+
+done:
+    if(arena != NULL) {
+        PORT_FreeArena(arena, PR_TRUE);
+    }
+    return(res);
+}
 
 /**
  * @brief Initializes the NSS crypto engine.
@@ -99,16 +401,32 @@ xmlSecNssAppInit(const char* config) {
                          "fipsSlotDescription", "fipsPrivateSlotDescription",
                          0, 0);
 
-    /* setup for PKCS12 */
+    /* setup for PKCS12, only 3DES is explicitly enabled for compatibility with older
+     * PKCS#12 files; report errors but do not fail since the cipher might have been
+     * disabled by NSS policy */
     PORT_SetUCS2_ASCIIConversionFunction(xmlSecNssAppAscii2UCS2Conv);
-    SEC_PKCS12EnableCipher(PKCS12_RC4_40, 1);
-    SEC_PKCS12EnableCipher(PKCS12_RC4_128, 1);
-    SEC_PKCS12EnableCipher(PKCS12_RC2_CBC_40, 1);
-    SEC_PKCS12EnableCipher(PKCS12_RC2_CBC_128, 1);
-    SEC_PKCS12EnableCipher(PKCS12_DES_56, 1);
-    SEC_PKCS12EnableCipher(PKCS12_DES_EDE3_168, 1);
-    SEC_PKCS12SetPreferredCipher(PKCS12_DES_EDE3_168, 1);
+    rv = SEC_PKCS12EnableCipher(PKCS12_DES_EDE3_168, 1);
+    if(rv != SECSuccess) {
+        xmlSecNssError("SEC_PKCS12EnableCipher(PKCS12_DES_EDE3_168)", NULL);
+    }
+    rv = SEC_PKCS12SetPreferredCipher(PKCS12_DES_EDE3_168, 1);
+    if(rv != SECSuccess) {
+        xmlSecNssError("SEC_PKCS12SetPreferredCipher(PKCS12_DES_EDE3_168)", NULL);
+    }
+    rv = SEC_PKCS12SetPreferredCipher(PKCS12_AES_CBC_128, 1);
+    if(rv != SECSuccess) {
+        xmlSecNssError("SEC_PKCS12SetPreferredCipher(PKCS12_AES_CBC_128)", NULL);
+    }
+    rv = SEC_PKCS12SetPreferredCipher(PKCS12_AES_CBC_192, 1);
+    if(rv != SECSuccess) {
+        xmlSecNssError("SEC_PKCS12SetPreferredCipher(PKCS12_AES_CBC_192)", NULL);
+    }
+    rv = SEC_PKCS12SetPreferredCipher(PKCS12_AES_CBC_256, 1);
+    if(rv != SECSuccess) {
+        xmlSecNssError("SEC_PKCS12SetPreferredCipher(PKCS12_AES_CBC_256)", NULL);
+    }
 
+    /* done */
     return(0);
 }
 
@@ -123,9 +441,6 @@ xmlSecNssAppInit(const char* config) {
 int
 xmlSecNssAppShutdown(void) {
     SECStatus rv;
-/*
-    SSL_ClearSessionCache();
-*/
     PK11_LogoutAll();
     rv = NSS_Shutdown();
     if(rv != SECSuccess) {
@@ -183,6 +498,11 @@ xmlSecNssAppReadSECItem(SECItem *contents, const char *fn) {
                         "filename=%s", xmlSecErrorsSafeString(fn));
         goto done;
     }
+    /*
+     * info.size is PROffset32 (int) in this NSPR; check that it fits into
+     * unsigned int (the limit for a single PR_Read call and for the
+     * SECItem.len field).
+     */
     XMLSEC_SAFE_CAST_INT_TO_UINT(info.size, ulen, goto done, NULL);
 
     contents->data = 0;
@@ -191,8 +511,10 @@ xmlSecNssAppReadSECItem(SECItem *contents, const char *fn) {
         goto done;
     }
 
-    numBytes = PR_Read(file, contents->data, info.size);
-    if (numBytes != info.size) {
+    numBytes = PR_Read(file, contents->data, (PRInt32)ulen);
+    if (numBytes != (PRInt32)ulen) {
+        xmlSecNssError2("PR_Read", NULL,
+                        "filename=%s", xmlSecErrorsSafeString(fn));
         SECITEM_FreeItem(contents, PR_FALSE);
         goto done;
     }
@@ -221,7 +543,6 @@ xmlSecNssAppAscii2UCS2Conv(PRBool toUnicode,
         return (PR_FALSE);
     }
 
-    memset(&it, 0, sizeof(it));
     it.data = inBuf;
     it.len = inBufLen;
 
@@ -239,11 +560,25 @@ xmlSecNssAppNicknameCollisionCallback(SECItem *old_nick XMLSEC_ATTRIBUTE_UNUSED,
     char *nick = NULL;
     SECItem *ret_nick = NULL;
 
-    if((cancel  == NULL) || (cert == NULL)) {
+    if((cancel == NULL) || (cert == NULL)) {
         xmlSecNssError("cert is missing", NULL);
         return(NULL);
     }
 
+    /*
+     * NSS's sec_pkcs12_validate_cert_nickname() (lib/pkcs12/p12d.c) loops
+     * until the nickname returned by this callback no longer collides with
+     * an existing certificate nickname. This callback is safe with respect
+     * to that loop: CERT_MakeCANickname() (lib/certdb/certdb.c) itself
+     * appends a " #N" suffix until the nickname is free in the certificate
+     * database, and NSS checks for collisions against the same default
+     * certificate database (sec_pkcs12_certs_for_nickname_exist() calls
+     * PK11_TraverseCertsForNicknameInSlot() on the internal slot, see
+     * lib/pk11wrap/pk11cert.c). Hence the returned nickname never collides
+     * and the loop always terminates; even if a certificate with the same
+     * nickname were added concurrently, the callback would simply be
+     * invoked again and produce a new, collision-free nickname.
+     */
     nick = CERT_MakeCANickname(cert);
     if (!nick) {
         xmlSecNssError("CERT_MakeCANickname", NULL);
@@ -269,8 +604,11 @@ xmlSecNssAppNicknameCollisionCallback(SECItem *old_nick XMLSEC_ATTRIBUTE_UNUSED,
  * @param filename the key filename.
  * @param type the key type (public / private).
  * @param format the key file format.
- * @param pwd the key file password.
- * @param pwdCallback the key password callback.
+ * @param pwd the key file password, or NULL to use the password callback.
+ * @param pwdCallback the key password callback (used only when @p pwd is NULL)
+ * or NULL; expected to have the signature
+ * int (*callback)(char* buf, int bufSize, int verify, void* userdata), called
+ * with verify set to 0.
  * @param pwdCallbackCtx the user context for password callback.
  * @return pointer to the key or NULL if an error occurs.
  */
@@ -284,7 +622,7 @@ xmlSecNssAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTRIB
 
     xmlSecAssert2(filename != NULL, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     /* read the file contents */
     memset(&secItem, 0, sizeof(secItem));
@@ -310,8 +648,11 @@ xmlSecNssAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATTRIB
  * @param data the key binary data.
  * @param dataSize the key binary data size.
  * @param format the key data format.
- * @param pwd the key data password.
- * @param pwdCallback the key password callback.
+ * @param pwd the key data password, or NULL to use the password callback.
+ * @param pwdCallback the key password callback (used only when @p pwd is NULL)
+ * or NULL; expected to have the signature
+ * int (*callback)(char* buf, int bufSize, int verify, void* userdata), called
+ * with verify set to 0.
  * @param pwdCallbackCtx the user context for password callback.
  * @return pointer to the key or NULL if an error occurs.
  */
@@ -347,8 +688,11 @@ xmlSecNssAppKeyLoadMemory(const xmlSecByte* data, xmlSecSize dataSize, xmlSecKey
  * @brief Reads a key from a SECItem.
  * @param secItem the pointer to sec item.
  * @param format the key format.
- * @param pwd the key password.
- * @param pwdCallback the key password callback.
+ * @param pwd the key password, or NULL to use the password callback.
+ * @param pwdCallback the key password callback (used only when @p pwd is NULL)
+ * or NULL; expected to have the signature
+ * int (*callback)(char* buf, int bufSize, int verify, void* userdata), called
+ * with verify set to 0.
  * @param pwdCallbackCtx the user context for password callback.
  * @return pointer to the key or NULL if an error occurs.
  */
@@ -380,7 +724,8 @@ xmlSecNssAppKeyLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format,
         break;
 #endif /* XMLSEC_NO_X509 */
     case xmlSecKeyDataFormatDer:
-        key = xmlSecNssAppDerKeyLoadSECItem(secItem);
+    case xmlSecKeyDataFormatPkcs8Der:
+        key = xmlSecNssAppDerKeyLoadSECItem(secItem, pwd, pwdCallback, pwdCallbackCtx);
         if(key == NULL) {
             xmlSecInternalError("xmlSecNssAppDerKeyLoadSECItem", NULL);
             return(NULL);
@@ -396,10 +741,13 @@ xmlSecNssAppKeyLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format,
 }
 
 static xmlSecKeyPtr
-xmlSecNssAppDerKeyLoadSECItem(SECItem* secItem) {
+xmlSecNssAppDerKeyLoadSECItem(SECItem* secItem, const char *pwd,
+    void* pwdCallback, void* pwdCallbackCtx) {
     xmlSecKeyPtr key = NULL;
     xmlSecKeyPtr retval = NULL;
     xmlSecKeyDataPtr data = NULL;
+    const char* resolvedPwd = NULL;
+    char pwdBuf[2048];
     int ret;
     SECKEYPublicKey *pubkey = NULL;
     SECKEYPrivateKey *privkey = NULL;
@@ -419,6 +767,12 @@ xmlSecNssAppDerKeyLoadSECItem(SECItem* secItem) {
         goto done;
     }
 
+    resolvedPwd = xmlSecNssAppPwdCallbackResolve(pwd, pwdCallback, pwdCallbackCtx,
+        pwdBuf, (int)sizeof(pwdBuf));
+    if(resolvedPwd == NULL) {
+        goto done;
+    }
+
     nickname.len = 0;
     nickname.data = NULL;
 
@@ -432,17 +786,30 @@ xmlSecNssAppDerKeyLoadSECItem(SECItem* secItem) {
                             &nickname, NULL, PR_FALSE,
                             PR_TRUE, KU_ALL, &privkey, NULL);
     if (status != SECSuccess) {
-        /* TRY PUBLIC KEY */
-        spki = SECKEY_DecodeDERSubjectPublicKeyInfo(secItem);
-        if (spki == NULL) {
-            xmlSecNssError("SECKEY_DecodeDERSubjectPublicKeyInfo", NULL);
+        /* the data is not a plain (unencrypted) PKCS#8 private key;
+         * if a password is available, try to import an encrypted
+         * PKCS#8 private key */
+        ret = xmlSecNssAppImportEncryptedPkcs8Key(slot, secItem, resolvedPwd, &privkey);
+        if(ret < 0) {
+            /* the data is a PKCS#8 container and the import failed; the
+             * error was reported by the helper, so do not try the
+             * public key path */
             goto done;
         }
 
-        pubkey = SECKEY_ExtractPublicKey(spki);
-        if (pubkey == NULL) {
-            xmlSecNssError("SECKEY_ExtractPublicKey", NULL);
-            goto done;
+        if(ret != 0) {
+            /* TRY PUBLIC KEY */
+            spki = SECKEY_DecodeDERSubjectPublicKeyInfo(secItem);
+            if (spki == NULL) {
+                xmlSecNssError("SECKEY_DecodeDERSubjectPublicKeyInfo", NULL);
+                goto done;
+            }
+
+            pubkey = SECKEY_ExtractPublicKey(spki);
+            if (pubkey == NULL) {
+                xmlSecNssError("SECKEY_ExtractPublicKey", NULL);
+                goto done;
+            }
         }
     }
 
@@ -493,6 +860,7 @@ done:
     return (retval);
 }
 
+#ifndef XMLSEC_NO_X509
 /* returns 1 if matches, 0 if not, or a negative value on error */
 static int
 xmlSecNssAppCheckCertMatchesKey(xmlSecKeyPtr key,  CERTCertificate * cert) {
@@ -523,7 +891,7 @@ xmlSecNssAppCheckCertMatchesKey(xmlSecKeyPtr key,  CERTCertificate * cert) {
         goto done;
     }
 
-    /* get certs's pubkey and its der encoding */
+    /* get cert's pubkey and its der encoding */
     cert_pubkey = CERT_ExtractPublicKey(cert);
     if (cert_pubkey == NULL) {
         xmlSecNssError("CERT_ExtractPublicKey", NULL);
@@ -560,7 +928,6 @@ done:
     return(res);
 }
 
-#ifndef XMLSEC_NO_X509
 /**
  * @brief Reads the certificate from a file and adds to key.
  * @details Reads the certificate from @p filename and adds it to key.
@@ -617,7 +984,7 @@ xmlSecNssAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSecSi
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
-    /* read the file contents */
+    /* build the SECItem from the in-memory data */
     memset(&secItem, 0, sizeof(secItem));
     ret = xmlSecNssAppCreateSECItem(&secItem, data, dataSize);
     if(ret < 0) {
@@ -647,6 +1014,7 @@ xmlSecNssAppKeyCertLoadMemory(xmlSecKeyPtr key, const xmlSecByte* data, xmlSecSi
  */
 int
 xmlSecNssAppKeyCertLoadSECItem(xmlSecKeyPtr key, SECItem* secItem, xmlSecKeyDataFormat format) {
+    CERTCertDBHandle *certDb;
     CERTCertificate *cert = NULL;
     xmlSecKeyDataPtr x509Data;
     int isKeyCert = 0;
@@ -660,19 +1028,26 @@ xmlSecNssAppKeyCertLoadSECItem(xmlSecKeyPtr key, SECItem* secItem, xmlSecKeyData
     xmlSecAssert2(secItem->len > 0, -1);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
 
+    certDb = CERT_GetDefaultCertDB();
+    if(certDb == NULL) {
+        xmlSecNssError("CERT_GetDefaultCertDB", NULL);
+        goto done;
+    }
+
     /* read cert */
     switch(format) {
-    case xmlSecKeyDataFormatPkcs8Der:
     case xmlSecKeyDataFormatDer:
-        cert = xmlSecNssX509CertDerRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
+    case xmlSecKeyDataFormatCertDer:
+        cert = xmlSecNssX509CertDerRead(certDb, secItem->data, secItem->len);
         if(cert == NULL) {
             xmlSecInternalError2("xmlSecNssX509CertDerRead", NULL,
                 "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
             goto done;
         }
         break;
+    case xmlSecKeyDataFormatPem:
     case xmlSecKeyDataFormatCertPem:
-        cert = xmlSecNssX509CertPemRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
+        cert = xmlSecNssX509CertPemRead(certDb, secItem->data, secItem->len);
         if(cert == NULL) {
             xmlSecInternalError2("xmlSecNssX509CertPemRead", NULL,
                 "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
@@ -736,15 +1111,18 @@ done:
  * in format=xmlSecKeyDataFormatPkcs12.
  *
  * @param filename the PKCS12 key filename.
- * @param pwd the PKCS12 file password.
- * @param pwdCallback the password callback.
+ * @param pwd the PKCS12 file password, or NULL to use the password callback.
+ * @param pwdCallback the password callback (used only when @p pwd is NULL)
+ * or NULL; expected to have the signature
+ * int (*callback)(char* buf, int bufSize, int verify, void* userdata), called
+ * with verify set to 0.
  * @param pwdCallbackCtx the user context for password callback.
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecNssAppPkcs12Load(const char *filename, const char *pwd,
-                       void *pwdCallback XMLSEC_ATTRIBUTE_UNUSED,
-                       void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED) {
+                       void *pwdCallback,
+                       void* pwdCallbackCtx) {
     SECItem secItem = { siBuffer, NULL, 0 };
     xmlSecKeyPtr res;
     int ret;
@@ -778,15 +1156,18 @@ xmlSecNssAppPkcs12Load(const char *filename, const char *pwd,
  *
  * @param data the key binary data.
  * @param dataSize the key binary data size.
- * @param pwd the PKCS12 password.
- * @param pwdCallback the password callback.
+ * @param pwd the PKCS12 password, or NULL to use the password callback.
+ * @param pwdCallback the password callback (used only when @p pwd is NULL)
+ * or NULL; expected to have the signature
+ * int (*callback)(char* buf, int bufSize, int verify, void* userdata), called
+ * with verify set to 0.
  * @param pwdCallbackCtx the user context for password callback.
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecNssAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const char *pwd,
-                       void *pwdCallback XMLSEC_ATTRIBUTE_UNUSED,
-                       void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED) {
+                       void *pwdCallback,
+                       void* pwdCallbackCtx) {
     SECItem secItem = { siBuffer, NULL, 0 };
     xmlSecKeyPtr res;
     int ret;
@@ -819,15 +1200,18 @@ xmlSecNssAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize, const 
  * in format=xmlSecKeyDataFormatPkcs12.
  *
  * @param secItem the SECItem object.
- * @param pwd the PKCS12 file password.
- * @param pwdCallback the password callback.
+ * @param pwd the PKCS12 file password, or NULL to use the password callback.
+ * @param pwdCallback the password callback (used only when @p pwd is NULL)
+ * or NULL; expected to have the signature
+ * int (*callback)(char* buf, int bufSize, int verify, void* userdata), called
+ * with verify set to 0.
  * @param pwdCallbackCtx the user context for password callback.
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
 xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
-                       void *pwdCallback XMLSEC_ATTRIBUTE_UNUSED,
-                       void* pwdCallbackCtx XMLSEC_ATTRIBUTE_UNUSED) {
+                       void *pwdCallback,
+                       void* pwdCallbackCtx) {
     xmlSecKeyPtr key = NULL;
     xmlSecKeyDataPtr keyValueData = NULL;
     xmlSecKeyDataPtr x509Data = NULL;
@@ -845,12 +1229,16 @@ xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
     SEC_PKCS12DecoderContext *p12ctx = NULL;
     const SEC_PKCS12DecoderItem *dip;
     size_t pwdSize;
+    const char* resolvedPwd = NULL;
+    char pwdBuf[2048];
     xmlSecKeyPtr res = NULL;
 
     xmlSecAssert2((secItem != NULL), NULL);
 
-    if (pwd == NULL) {
-        pwd = "";
+    resolvedPwd = xmlSecNssAppPwdCallbackResolve(pwd, pwdCallback, pwdCallbackCtx,
+        pwdBuf, (int)sizeof(pwdBuf));
+    if(resolvedPwd == NULL) {
+        goto done;
     }
     memset(&uc2_pwditem, 0, sizeof(uc2_pwditem));
 
@@ -863,8 +1251,8 @@ xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
         goto done;
     }
 
-    pwditem.data = (unsigned char *)pwd;
-    pwdSize = strlen(pwd) + 1;
+    pwditem.data = (unsigned char *)resolvedPwd;
+    pwdSize = strlen(resolvedPwd) + 1;
     XMLSEC_SAFE_CAST_SIZE_T_TO_UINT(pwdSize, pwditem.len, goto done, NULL);
 
     if (!SECITEM_AllocItem(NULL, &uc2_pwditem, 2*pwditem.len)) {
@@ -910,6 +1298,32 @@ xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
         goto done;
     }
 
+    /*
+     * NOTE: from this point on, the private key and the certificates from
+     * the PKCS12 file have been persisted into the NSS token and
+     * certificate database. NSS installs them permanently:
+     * sec_pkcs12_add_key() calls PK11_ImportPrivateKeyInfo() /
+     * PK11_ImportEncryptedPrivateKeyInfo() with isPerm=PR_TRUE, and
+     * sec_pkcs12_add_cert() calls PK11_ImportCertForKeyToSlot() /
+     * CERT_ImportCerts() with isPerm=PR_TRUE (see lib/pkcs12/p12d.c in the
+     * NSS source), and SEC_PKCS12DecoderFinish() only frees the decoder's
+     * internal memory; it does not remove the imported objects.
+     *
+     * If any step below fails, this function returns NULL but the imported
+     * key material remains in the NSS database. No rollback is performed
+     * because the imported objects cannot be identified unambiguously
+     * without a pre-import snapshot of the token/cert database: when the
+     * same file is imported a second time, PK11_ImportCert() rejects the
+     * already present certificate with SEC_ERROR_REUSED_ISSUER_AND_SERIAL
+     * while CERT_ImportCerts() silently ignores that failure (see
+     * lib/certdb/certdb.c and lib/certdb/stanpcertdb.c in the NSS source),
+     * and PK11_FindKeyByAnyCert() may return a pre-existing key with the
+     * same public key. Deleting such pre-existing objects would destroy the
+     * user's existing key material, which is worse than leaving the
+     * orphaned import behind. This matches NSS's non-transactional PKCS12
+     * import design.
+     */
+
     certlist = SEC_PKCS12DecoderGetCerts(p12ctx);
     if (certlist == NULL) {
         xmlSecNssError("SEC_PKCS12DecoderGetCerts", NULL);
@@ -926,16 +1340,8 @@ xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
         cert = head->cert;
         privkey = PK11_FindKeyByAnyCert(cert, NULL);
 
-        if (privkey != NULL) {
-            if (keyValueData != NULL) {
-                /* we already found a private key.
-                 * assume the first private key we find is THE ONE
-                 */
-                SECKEY_DestroyPrivateKey(privkey);
-                privkey = NULL;
-                continue;
-            }
-
+        if((privkey != NULL) && (keyValueData == NULL)) {
+            /* we found THE private key: the first private key we find is THE ONE */
             pubkey = CERT_ExtractPublicKey(cert);
             if (pubkey == NULL) {
                 xmlSecNssError("CERT_ExtractPublicKey", NULL);
@@ -963,6 +1369,20 @@ xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
             }
             tmpcert = NULL; /* owned by x509Data now */
         } else {
+            if(privkey != NULL) {
+                /* we already found a private key.
+                 * assume the first private key we find is THE ONE
+                 */
+                SECKEY_DestroyPrivateKey(privkey);
+                privkey = NULL;
+            }
+
+            /* add the cert to the x509 data as a regular cert: either this
+             * cert has no private key, or its private key was not used
+             * because the first private key already won; in both cases the
+             * cert itself is still kept so that no cert from the file is
+             * dropped
+             */
             tmpcert = CERT_DupCertificate(cert);
             if(tmpcert == NULL) {
                 xmlSecNssError("CERT_DupCertificate", NULL);
@@ -981,7 +1401,7 @@ xmlSecNssAppPkcs12LoadSECItem(SECItem* secItem, const char *pwd,
         /* private key not found in PKCS12 file */
         xmlSecInternalError("xmlSecNssAppPkcs12Load(private key)", NULL);
         goto done;
-     }
+    }
 
     /* create key and set key value and x509 data into it */
     key = xmlSecKeyCreate();
@@ -1037,7 +1457,7 @@ done:
     if (p12ctx) {
         SEC_PKCS12DecoderFinish(p12ctx);
     }
-    SECITEM_FreeItem(&uc2_pwditem, PR_FALSE);
+    SECITEM_ZfreeItem(&uc2_pwditem, PR_FALSE);
     if (slot) {
         PK11_FreeSlot(slot);
     }
@@ -1068,6 +1488,7 @@ done:
  */
 xmlSecKeyPtr
 xmlSecNssAppKeyFromCertLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format) {
+    CERTCertDBHandle *certDb;
     xmlSecKeyPtr key = NULL;
     xmlSecKeyDataPtr keyData = NULL;
     xmlSecKeyDataPtr certData;
@@ -1081,10 +1502,16 @@ xmlSecNssAppKeyFromCertLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format)
     xmlSecAssert2(secItem->len > 0, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
 
+    certDb = CERT_GetDefaultCertDB();
+    if(certDb == NULL) {
+        xmlSecNssError("CERT_GetDefaultCertDB", NULL);
+        goto done;
+    }
+
     /* load cert */
     switch(format) {
     case xmlSecKeyDataFormatCertDer:
-        cert = xmlSecNssX509CertDerRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
+        cert = xmlSecNssX509CertDerRead(certDb, secItem->data, secItem->len);
         if(cert == NULL) {
             xmlSecInternalError2("xmlSecNssX509CertDerRead", NULL,
                 "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
@@ -1092,7 +1519,7 @@ xmlSecNssAppKeyFromCertLoadSECItem(SECItem* secItem, xmlSecKeyDataFormat format)
         }
         break;
     case xmlSecKeyDataFormatCertPem:
-        cert = xmlSecNssX509CertPemRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
+        cert = xmlSecNssX509CertPemRead(certDb, secItem->data, secItem->len);
         if(cert == NULL) {
             xmlSecInternalError2("xmlSecNssX509CertPemRead", NULL,
                 "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
@@ -1202,7 +1629,7 @@ xmlSecNssAppKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filename,
  * untrusted certs in @p store.
  *
  * @param mngr the pointer to keys manager.
- * @param data the certificatedata.
+ * @param data the certificate data.
  * @param dataSize the certificate data size.
  * @param format the certificate format (PEM or DER).
  * @param type the certificate type (trusted/untrusted).
@@ -1249,9 +1676,13 @@ xmlSecNssAppKeysMngrCertLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* dat
  * @return 0 on success or a negative value otherwise.
  */
 int
-xmlSecNssAppKeysMngrCertLoadSECItem(xmlSecKeysMngrPtr mngr, SECItem* secItem,
-                             xmlSecKeyDataFormat format,
-                             xmlSecKeyDataType type) {
+xmlSecNssAppKeysMngrCertLoadSECItem(
+    xmlSecKeysMngrPtr mngr,
+    SECItem* secItem,
+    xmlSecKeyDataFormat format,
+    xmlSecKeyDataType type
+) {
+    CERTCertDBHandle *certDb;
     xmlSecKeyDataStorePtr x509Store;
     CERTCertificate* cert;
     int ret;
@@ -1269,17 +1700,25 @@ xmlSecNssAppKeysMngrCertLoadSECItem(xmlSecKeysMngrPtr mngr, SECItem* secItem,
         return(-1);
     }
 
+    certDb = CERT_GetDefaultCertDB();
+    if(certDb == NULL) {
+        xmlSecNssError("CERT_GetDefaultCertDB", NULL);
+        return(-1);
+    }
+
     switch(format) {
     case xmlSecKeyDataFormatDer:
-        cert = xmlSecNssX509CertDerRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
+    case xmlSecKeyDataFormatCertDer:
+        cert = xmlSecNssX509CertDerRead(certDb, secItem->data, secItem->len);
         if(cert == NULL) {
             xmlSecInternalError2("xmlSecNssX509CertDerRead", NULL,
                 "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
             return(-1);
         }
         break;
+    case xmlSecKeyDataFormatPem:
     case xmlSecKeyDataFormatCertPem:
-        cert = xmlSecNssX509CertPemRead(CERT_GetDefaultCertDB(), secItem->data, secItem->len);
+        cert = xmlSecNssX509CertPemRead(certDb, secItem->data, secItem->len);
         if(cert == NULL) {
             xmlSecInternalError2("xmlSecNssX509CertPemRead", NULL,
                 "format=" XMLSEC_ENUM_FMT, XMLSEC_ENUM_CAST(format));
@@ -1308,7 +1747,7 @@ xmlSecNssAppKeysMngrCertLoadSECItem(xmlSecKeysMngrPtr mngr, SECItem* secItem,
  *
  * @param mngr the pointer to keys manager.
  * @param filename the CRL file.
- * @param format the CRL file format (PEM or DER).
+ * @param format the CRL file format (DER; NSS has no API to decode PEM CRLs).
  * @return 0 on success or a negative value otherwise.
  */
 int
@@ -1331,7 +1770,7 @@ xmlSecNssAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSec
     /* read the file contents */
     memset(&secItem, 0, sizeof(secItem));
     ret = xmlSecNssAppReadSECItem(&secItem, filename);
-    if((ret < 0) || (secItem.type != siBuffer) ||(secItem.data == NULL) || (secItem.len <= 0)) {
+    if((ret < 0) || (secItem.type != siBuffer) || (secItem.data == NULL) || (secItem.len <= 0)) {
         xmlSecInternalError("xmlSecNssAppReadSECItem", NULL);
         return(-1);
     }
@@ -1362,7 +1801,7 @@ xmlSecNssAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSec
         SEC_DestroyCrl(crl);
         return(-1);
     }
-    crl = NULL; /* owned by x509data now */
+    crl = NULL; /* owned by x509Store now */
 
     /* done */
     return(0);
@@ -1374,7 +1813,7 @@ xmlSecNssAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xmlSec
  *
  * @param mngr the keys manager.
  * @param filename the CRL filename.
- * @param format the CRL format (PEM or DER).
+ * @param format the CRL format (DER; NSS has no API to decode PEM CRLs).
  * @param keyInfoCtx the key info context for verification parameters.
  * @return 0 on success or a negative value otherwise.
  */
@@ -1402,13 +1841,14 @@ xmlSecNssAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *filenam
     /* Load CRL from file ONCE */
     memset(&secItem, 0, sizeof(secItem));
     ret = xmlSecNssAppReadSECItem(&secItem, filename);
-    if((ret < 0) || (secItem.type != siBuffer) ||(secItem.data == NULL) || (secItem.len <= 0)) {
+    if((ret < 0) || (secItem.type != siBuffer) || (secItem.data == NULL) || (secItem.len <= 0)) {
         xmlSecInternalError2("xmlSecNssAppReadSECItem", NULL,
             "filename=%s", xmlSecErrorsSafeString(filename));
         goto done;
     }
 
-    /* Read CRL from memory - do NOT skip verification checks */
+    /* Read CRL from memory. Strict import-time checks are skipped on purpose because
+     * the CRL is verified explicitly below via xmlSecNssX509StoreVerifyCrl. */
     switch(format) {
     case xmlSecKeyDataFormatDer:
         crl = xmlSecNssX509CrlDerRead(secItem.data, secItem.len, XMLSEC_KEYINFO_FLAGS_X509DATA_SKIP_STRICT_CHECKS);
@@ -1464,7 +1904,7 @@ done:
  * @param mngr the pointer to keys manager.
  * @param data the CRL data.
  * @param dataSize the CRL data size.
- * @param format the CRL format (PEM or DER).
+ * @param format the CRL format (DER; NSS has no API to decode PEM CRLs).
  * @return 0 on success or a negative value otherwise.
  */
 int
@@ -1517,7 +1957,7 @@ xmlSecNssAppKeysMngrCrlLoadMemory(xmlSecKeysMngrPtr mngr, const xmlSecByte* data
         SEC_DestroyCrl(crl);
         return(-1);
     }
-    crl = NULL; /* owned by x509data now */
+    crl = NULL; /* owned by x509Store now */
 
     /* done */
     return(0);
@@ -1546,7 +1986,7 @@ xmlSecNssAppDefaultKeysMngrInit(xmlSecKeysMngrPtr mngr) {
 
         keysStore = xmlSecKeyStoreCreate(xmlSecNssKeysStoreId);
         if(keysStore == NULL) {
-            xmlSecInternalError("xmlSecKeyStoreCreate(xmlSecNssX509StoreId)", NULL);
+            xmlSecInternalError("xmlSecKeyStoreCreate(xmlSecNssKeysStoreId)", NULL);
             return(-1);
         }
 
@@ -1602,12 +2042,12 @@ xmlSecNssAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key) {
 
 /**
  * @brief Verifies @p key using the keys manager.
- * @details Verifies @p key with the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * @details Verifies @p key with the keys manager @p mngr created with #xmlSecNssAppDefaultKeysMngrInit
  * function:
  * - Checks that key certificate is present
  * - Checks that key certificate is valid
  *
- * Adds @p key to the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * Adds @p key to the keys manager @p mngr created with #xmlSecNssAppDefaultKeysMngrInit
  * function.
  *
  * @param mngr the pointer to keys manager.
@@ -1715,6 +2155,9 @@ xmlSecNssAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename, xm
  */
 void*
 xmlSecNssAppGetDefaultPwdCallback(void) {
-    /* TODO: NSS doesn't support password callback */
+    /* the key loading functions (e.g. xmlSecNssAppKeyLoadEx) accept a
+     * password callback; the NSS backend does not provide a default
+     * callback, so callers must supply their own
+     */
     return(NULL);
 }

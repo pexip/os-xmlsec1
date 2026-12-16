@@ -24,12 +24,12 @@
 
 #include <xmlsec/gnutls/crypto.h>
 
-
+#include "../cast_helpers.h"
 #include "../keysdata_helpers.h"
 
 /******************************************************************************
  *
- * Symmetic (binary) keys - just a wrapper for xmlSecKeyDataBinary
+ * Symmetric (binary) keys - just a wrapper for xmlSecKeyDataBinary
  *
   *****************************************************************************/
 static int      xmlSecGnuTLSSymKeyDataInitialize       (xmlSecKeyDataPtr data);
@@ -59,7 +59,7 @@ static int      xmlSecGnuTLSSymKeyDataGenerate         (xmlSecKeyDataPtr data,
                                                          xmlSecKeyDataType type);
 
 static xmlSecKeyDataType xmlSecGnuTLSSymKeyDataGetType (xmlSecKeyDataPtr data);
-static xmlSecSize       xmlSecGnuTLSSymKeyDataGetSize          (xmlSecKeyDataPtr data);
+static xmlSecSize       xmlSecGnuTLSSymKeyDataGetSize  (xmlSecKeyDataPtr data);
 static void     xmlSecGnuTLSSymKeyDataDebugDump        (xmlSecKeyDataPtr data,
                                                          FILE* output);
 static void     xmlSecGnuTLSSymKeyDataDebugXmlDump     (xmlSecKeyDataPtr data,
@@ -130,15 +130,22 @@ xmlSecGnuTLSSymKeyDataBinWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 static int
 xmlSecGnuTLSSymKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecBufferPtr buffer;
+    xmlSecSize sizeBytes;
 
     xmlSecAssert2(xmlSecGnuTLSSymKeyDataCheckId(data), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+    if(sizeBits > (XMLSEC_SIZE_MAX - 7)) {
+        xmlSecInvalidSizeMoreThanError("sizeBits", sizeBits, (XMLSEC_SIZE_MAX - 7), NULL);
+        return(-1);
+    }
+    XMLSEC_UNREFERENCED(type);
 
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
     xmlSecAssert2(buffer != NULL, -1);
 
-    return(xmlSecGnuTLSGenerateRandom(buffer, (sizeBits + 7) / 8));
+    sizeBytes = XMLSEC_BITS_TO_BYTES(sizeBits);
+    xmlSecAssert2(sizeBytes > 0, -1);
+    return(xmlSecGnuTLSGenerateRandom(buffer, sizeBytes));
 }
 
 static xmlSecKeyDataType
@@ -228,49 +235,50 @@ xmlSecGnuTLSSymKeyDataKlassCheck(xmlSecKeyDataKlass* klass) {
 }
 
 /* Helper macros to define the sym key data klass */
-#define XMLSEC_GNUTLS_SYMKEY_KLASS_EX(klassName, keyName, href, usage, dataNodeName, dataNodeNs)                  \
-static xmlSecKeyDataKlass xmlSecGnuTLSKeyData ## klassName ## Klass = {                                           \
-    sizeof(xmlSecKeyDataKlass),                 /* xmlSecSize klassSize */                                        \
-    xmlSecKeyDataBinarySize,                    /* xmlSecSize objSize */                                          \
-                                                                                                                   \
-    /* data */                                                                                                     \
-    keyName,                                    /* const xmlChar* name; */                                        \
-    usage,                                      /* xmlSecKeyDataUsage usage; */                                   \
-    href,                                       /* const xmlChar* href; */                                        \
-    dataNodeName,                               /* const xmlChar* dataNodeName; */                                \
-    dataNodeNs,                                 /* const xmlChar* dataNodeNs; */                                  \
-                                                                                                                   \
-    /* constructors/destructor */                                                                                  \
-    xmlSecGnuTLSSymKeyDataInitialize,           /* xmlSecKeyDataInitializeMethod initialize; */                   \
-    xmlSecGnuTLSSymKeyDataDuplicate,            /* xmlSecKeyDataDuplicateMethod duplicate; */                     \
-    xmlSecGnuTLSSymKeyDataFinalize,             /* xmlSecKeyDataFinalizeMethod finalize; */                       \
-    xmlSecGnuTLSSymKeyDataGenerate,             /* xmlSecKeyDataGenerateMethod generate; */                       \
-                                                                                                                   \
-    /* get info */                                                                                                 \
-    xmlSecGnuTLSSymKeyDataGetType,              /* xmlSecKeyDataGetTypeMethod getType; */                         \
-    xmlSecGnuTLSSymKeyDataGetSize,              /* xmlSecKeyDataGetSizeMethod getSize; */                         \
-    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */        \
-                                                                                                                   \
-    /* read/write */                                                                                               \
-    xmlSecGnuTLSSymKeyDataXmlRead,              /* xmlSecKeyDataXmlReadMethod xmlRead; */                         \
-    xmlSecGnuTLSSymKeyDataXmlWrite,             /* xmlSecKeyDataXmlWriteMethod xmlWrite; */                       \
-    xmlSecGnuTLSSymKeyDataBinRead,              /* xmlSecKeyDataBinReadMethod binRead; */                         \
-    xmlSecGnuTLSSymKeyDataBinWrite,             /* xmlSecKeyDataBinWriteMethod binWrite; */                       \
-                                                                                                                   \
-    /* debug */                                                                                                    \
-    xmlSecGnuTLSSymKeyDataDebugDump,            /* xmlSecKeyDataDebugDumpMethod debugDump; */                     \
-    xmlSecGnuTLSSymKeyDataDebugXmlDump,         /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */                  \
-                                                                                                                   \
-    /* reserved for the future */                                                                                  \
-    NULL,                                       /* void* reserved0; */                                            \
-    NULL,                                       /* void* reserved1; */                                            \
+#define XMLSEC_GNUTLS_SYMKEY_KLASS_EX(klassName, keyName, href, usage, dataNodeName, dataNodeNs, xmlRead, xmlWrite) \
+static xmlSecKeyDataKlass xmlSecGnuTLSKeyData ## klassName ## Klass = {                                             \
+    sizeof(xmlSecKeyDataKlass),                 /* xmlSecSize klassSize */                                          \
+    xmlSecKeyDataBinarySize,                    /* xmlSecSize objSize */                                            \
+                                                                                                                    \
+    /* data */                                                                                                      \
+    keyName,                                    /* const xmlChar* name; */                                          \
+    usage,                                      /* xmlSecKeyDataUsage usage; */                                     \
+    href,                                       /* const xmlChar* href; */                                          \
+    dataNodeName,                               /* const xmlChar* dataNodeName; */                                  \
+    dataNodeNs,                                 /* const xmlChar* dataNodeNs; */                                    \
+                                                                                                                    \
+    /* constructors/destructor */                                                                                   \
+    xmlSecGnuTLSSymKeyDataInitialize,           /* xmlSecKeyDataInitMethod initialize; */                           \
+    xmlSecGnuTLSSymKeyDataDuplicate,            /* xmlSecKeyDataDuplicateMethod duplicate; */                       \
+    xmlSecGnuTLSSymKeyDataFinalize,             /* xmlSecKeyDataFinalizeMethod finalize; */                         \
+    xmlSecGnuTLSSymKeyDataGenerate,             /* xmlSecKeyDataGenerateMethod generate; */                         \
+                                                                                                                    \
+    /* get info */                                                                                                  \
+    xmlSecGnuTLSSymKeyDataGetType,              /* xmlSecKeyDataGetTypeMethod getType; */                           \
+    xmlSecGnuTLSSymKeyDataGetSize,              /* xmlSecKeyDataGetSizeMethod getSize; */                           \
+    NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */          \
+                                                                                                                    \
+    /* read/write */                                                                                                \
+    xmlRead,                                    /* xmlSecKeyDataXmlReadMethod xmlRead; */                           \
+    xmlWrite,                                   /* xmlSecKeyDataXmlWriteMethod xmlWrite; */                         \
+    xmlSecGnuTLSSymKeyDataBinRead,              /* xmlSecKeyDataBinReadMethod binRead; */                           \
+    xmlSecGnuTLSSymKeyDataBinWrite,             /* xmlSecKeyDataBinWriteMethod binWrite; */                         \
+                                                                                                                    \
+    /* debug */                                                                                                     \
+    xmlSecGnuTLSSymKeyDataDebugDump,            /* xmlSecKeyDataDebugDumpMethod debugDump; */                       \
+    xmlSecGnuTLSSymKeyDataDebugXmlDump,         /* xmlSecKeyDataDebugDumpMethod debugXmlDump; */                    \
+                                                                                                                    \
+    /* reserved for the future */                                                                                   \
+    NULL,                                       /* void* reserved0; */                                              \
+    NULL,                                       /* void* reserved1; */                                              \
 };
 
-#define XMLSEC_GNUTLS_SYMKEY_KLASS(klassName, xmlName)                                                            \
-    XMLSEC_GNUTLS_SYMKEY_KLASS_EX(klassName, xmlSecName ## xmlName ## KeyValue,                                   \
-        xmlSecHref ## xmlName ## KeyValue,                                                                         \
+#define XMLSEC_GNUTLS_SYMKEY_KLASS(klassName, xmlName)                                                              \
+    XMLSEC_GNUTLS_SYMKEY_KLASS_EX(klassName, xmlSecName ## xmlName ## KeyValue,                                     \
+        xmlSecHref ## xmlName ## KeyValue,                                                                          \
         xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageKeyValueNode | xmlSecKeyDataUsageRetrievalMethodNodeXml, \
-        xmlSecNode ## xmlName ## KeyValue, xmlSecNs)
+        xmlSecNode ## xmlName ## KeyValue, xmlSecNs,                                                                \
+        xmlSecGnuTLSSymKeyDataXmlRead, xmlSecGnuTLSSymKeyDataXmlWrite)
 
 #ifndef XMLSEC_NO_AES
 /******************************************************************************
@@ -438,10 +446,10 @@ xmlSecGnuTLSKeyDataHmacSet(xmlSecKeyDataPtr data, const xmlSecByte* buf, xmlSecS
 #ifndef XMLSEC_NO_PBKDF2
 /******************************************************************************
  *
- * PBDKF2 key klass
+ * PBKDF2 key klass
  *
   *****************************************************************************/
-XMLSEC_GNUTLS_SYMKEY_KLASS_EX(Pbkdf2, xmlSecNamePbkdf2, xmlSecHrefPbkdf2, xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml, NULL, NULL)
+XMLSEC_GNUTLS_SYMKEY_KLASS_EX(Pbkdf2, xmlSecNamePbkdf2, xmlSecHrefPbkdf2, xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml, NULL, NULL, NULL, NULL)
 
 /**
  * @brief The PBKDF2 key data klass.
@@ -482,7 +490,7 @@ xmlSecGnuTLSKeyDataPbkdf2Set(xmlSecKeyDataPtr data, const xmlSecByte* buf, xmlSe
  * ConcatKDF key klass
  *
   *****************************************************************************/
-XMLSEC_GNUTLS_SYMKEY_KLASS_EX(ConcatKdf, xmlSecNameConcatKdf, xmlSecHrefConcatKdf, xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml, NULL, NULL)
+XMLSEC_GNUTLS_SYMKEY_KLASS_EX(ConcatKdf, xmlSecNameConcatKdf, xmlSecHrefConcatKdf, xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml, NULL, NULL, NULL, NULL)
 
 /**
  * @brief The ConcatKDF key data klass.
@@ -523,7 +531,7 @@ xmlSecGnuTLSKeyDataConcatKdfSet(xmlSecKeyDataPtr data, const xmlSecByte* buf, xm
  * HKDF key klass
  *
   *****************************************************************************/
-XMLSEC_GNUTLS_SYMKEY_KLASS_EX(Hkdf, xmlSecNameHkdf, xmlSecHrefHkdf, xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml, NULL, NULL)
+XMLSEC_GNUTLS_SYMKEY_KLASS_EX(Hkdf, xmlSecNameHkdf, xmlSecHrefHkdf, xmlSecKeyDataUsageReadFromFile | xmlSecKeyDataUsageRetrievalMethodNodeXml, NULL, NULL, NULL, NULL)
 
 /**
  * @brief The HKDF key data klass.

@@ -6,24 +6,23 @@
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
 /**
- * @brief XML Security Library example: Verifying a file using a single key.
- * @details Verifies a file using a key from PEM file.
+ * @brief XML Security Library example: Verifying a file using a single public key.
+ * @details Verifies a file using a public key from a PEM file.
  *
  * Usage:
  *
  * \code{.sh}
- *      verify1 <signed-file> <pem-key>
+ *      verify1 <signed-file> <public-pem-key> [key-name]
  * \endcode
  *
  * Example:
  *
  * \code{.sh}
- *      ./verify1 sign1-res.xml rsapub.pem
- *      ./verify1 sign2-res.xml rsapub.pem
+ *      ./verify1 sign1-res.xml rsapub.pem test-key-name
+ *      ./verify1 sign2-res.xml rsapub.pem test-key-name
  * \endcode
  */
 #include <stdlib.h>
-#include <string.h>
 #include <assert.h>
 
 #include <libxml/tree.h>
@@ -39,21 +38,25 @@
 #include <xmlsec/xmltree.h>
 #include <xmlsec/xmldsig.h>
 #include <xmlsec/crypto.h>
+#include <xmlsec/dl.h>
 
-int verify_file(const char* xml_file, const char* key_file);
+int verify_file(const char* xml_file, const char* key_file, const char* key_name);
 int verify_signature_results(xmlSecDSigCtxPtr dsigCtx);
 
 int
 main(int argc, char **argv) {
+    int xmlsec_initialized = 0;
+    const char* key_name;
 #ifndef XMLSEC_NO_XSLT
     xsltSecurityPrefsPtr xsltSecPrefs = NULL;
 #endif /* XMLSEC_NO_XSLT */
+    int res = -1;
 
     assert(argv);
 
-    if(argc != 3) {
+    if((argc != 3) && (argc != 4)) {
         fprintf(stderr, "Error: wrong number of arguments.\n");
-        fprintf(stderr, "Usage: %s <xml-file> <key-file>\n", argv[0]);
+        fprintf(stderr, "Usage: %s <xml-file> <key-file> [key-name]\n", argv[0]);
         return(1);
     }
 
@@ -65,6 +68,10 @@ main(int argc, char **argv) {
 #ifndef XMLSEC_NO_XSLT
     /* disable all XSLT file and network access */
     xsltSecPrefs = xsltNewSecurityPrefs();
+    if(xsltSecPrefs == NULL) {
+        fprintf(stderr, "Error: failed to create the xslt security prefs\n");
+        goto done;
+    }
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_READ_FILE,        xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_WRITE_FILE,       xsltSecurityForbid);
     xsltSetSecurityPrefs(xsltSecPrefs,  XSLT_SECPREF_CREATE_DIRECTORY, xsltSecurityForbid);
@@ -76,13 +83,13 @@ main(int argc, char **argv) {
     /* Init XMLSec */
     if(xmlSecInit() < 0) {
         fprintf(stderr, "Error: xmlsec initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Check loaded library version */
     if(xmlSecCheckVersion() != 1) {
         fprintf(stderr, "Error: loaded xmlsec library version is not compatible.\n");
-        return(-1);
+        goto done;
     }
 
     /* Load default crypto engine if we are supporting dynamic
@@ -95,54 +102,61 @@ main(int argc, char **argv) {
         fprintf(stderr, "Error: unable to load default xmlsec-crypto library. Make sure\n"
                         "that you have it installed and check shared libraries path\n"
                         "(LD_LIBRARY_PATH and/or LTDL_LIBRARY_PATH) environment variables.\n");
-        return(-1);
+        goto done;
     }
 #endif /* XMLSEC_CRYPTO_DYNAMIC_LOADING */
 
     /* Init crypto library */
     if(xmlSecCryptoAppInit(NULL) < 0) {
         fprintf(stderr, "Error: crypto initialization failed.\n");
-        return(-1);
+        goto done;
     }
 
     /* Init xmlsec-crypto library */
     if(xmlSecCryptoInit() < 0) {
         fprintf(stderr, "Error: xmlsec-crypto initialization failed.\n");
-        return(-1);
+        goto done;
+    }
+    xmlsec_initialized = 1;
+
+    /* use the key name from the command line, or default to the key file name */
+    key_name = (argc == 4) ? argv[3] : argv[2];
+
+    if(verify_file(argv[1], argv[2], key_name) < 0) {
+        goto done;
     }
 
-    if(verify_file(argv[1], argv[2]) < 0) {
-        return(-1);
+    /* success! */
+    res = 0;
+
+done:
+    /* shutdown xmlsec-crypto library and xmlsec itself */
+    if (xmlsec_initialized != 0) {
+        xmlSecCryptoShutdown();
+        xmlSecCryptoAppShutdown();
+        xmlSecShutdown();
     }
 
-    /* Shutdown xmlsec-crypto library */
-    xmlSecCryptoShutdown();
-
-    /* Shutdown crypto library */
-    xmlSecCryptoAppShutdown();
-
-    /* Shutdown XMLSec */
-    xmlSecShutdown();
-
-    /* Shutdown LibXSLT / LibXML2*/
+    /* shutdown LibXSLT / LibXML2 */
 #ifndef XMLSEC_NO_XSLT
     xsltFreeSecurityPrefs(xsltSecPrefs);
     xsltCleanupGlobals();
 #endif /* XMLSEC_NO_XSLT */
     xmlCleanupParser();
 
-    return(0);
+    return(res);
 }
 
 /**
  * @brief Verifies XML signature in a file using a public key.
- * @details Verifies XML signature in #xml_file using public key from #key_file.
+ * @details Verifies the XML signature in #xml_file using the public key from #key_file.
  * @param xml_file the signed XML file name.
  * @param key_file the PEM public key file name.
+ * @param key_name the name to assign to the key.
  * @return 0 on success or a negative value if an error occurs.
  */
 int
-verify_file(const char* xml_file, const char* key_file) {
+verify_file(const char* xml_file, const char* key_file, const char* key_name) {
     xmlDocPtr doc = NULL;
     xmlNodePtr node = NULL;
     xmlSecDSigCtxPtr dsigCtx = NULL;
@@ -150,9 +164,14 @@ verify_file(const char* xml_file, const char* key_file) {
 
     assert(xml_file);
     assert(key_file);
+    assert(key_name);
 
     /* load file */
+#if LIBXML_VERSION >= 21300
+    doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT | XML_PARSE_NO_XXE);
+#else /* LIBXML_VERSION >= 21300 */
     doc = xmlReadFile(xml_file, NULL, XML_PARSE_PEDANTIC | XML_PARSE_NONET | XML_PARSE_NOENT);
+#endif /* LIBXML_VERSION >= 21300 */
     if ((doc == NULL) || (xmlDocGetRootElement(doc) == NULL)){
         fprintf(stderr, "Error: unable to parse file \"%s\"\n", xml_file);
         goto done;
@@ -184,8 +203,8 @@ verify_file(const char* xml_file, const char* key_file) {
         goto done;
     }
 
-    /* set the key name to the file name; this is only an example */
-    if(xmlSecKeySetName(dsigCtx->signKey, BAD_CAST key_file) < 0) {
+    /* set the key name */
+    if(xmlSecKeySetName(dsigCtx->signKey, BAD_CAST key_name) < 0) {
         fprintf(stderr,"Error: failed to set key name for key from \"%s\"\n", key_file);
         goto done;
     }
@@ -201,6 +220,7 @@ verify_file(const char* xml_file, const char* key_file) {
         fprintf(stdout, "Signature is OK\n");
     } else {
         fprintf(stdout, "Signature is INVALID\n");
+        goto done;
     }
 
     /* success */
@@ -250,8 +270,9 @@ verify_signature_results(xmlSecDSigCtxPtr dsigCtx) {
         return(-1);
     }
 
-    /* check URI */
-    if(!xmlStrEqual(dsigRefCtx->uri, BAD_CAST "")) {
+    /* check URI: a NULL URI (Reference without a URI attribute) means the whole document,
+     * which xmlsec treats the same as an empty URI */
+    if((dsigRefCtx->uri != NULL) && (!xmlStrEqual(dsigRefCtx->uri, BAD_CAST ""))) {
         fprintf(stderr,"Error: Reference URI value doesn't match expected one\n");
         return(-1);
     }

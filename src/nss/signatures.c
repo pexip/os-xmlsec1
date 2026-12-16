@@ -139,11 +139,6 @@ xmlSecNssSignatureCheckId(xmlSecTransformPtr transform) {
 
 #ifndef XMLSEC_NO_RSA
 
-#ifndef XMLSEC_NO_MD5
-    if(xmlSecTransformCheckId(transform, xmlSecNssTransformRsaMd5Id)) {
-        return(1);
-    }
-#endif /* XMLSEC_NO_MD5 */
 
 #ifndef XMLSEC_NO_SHA1
     if(xmlSecTransformCheckId(transform, xmlSecNssTransformRsaSha1Id)) {
@@ -253,7 +248,7 @@ xmlSecNssSignatureInitialize(xmlSecTransformPtr transform) {
         /* This creates a signature which is ASN1 encoded */
         ctx->alg = SEC_OID_ANSIX962_ECDSA_SHA224_SIGNATURE;
     } else
-#endif /* XMLSEC_NO_SHA24 */
+#endif /* XMLSEC_NO_SHA224 */
 #ifndef XMLSEC_NO_SHA256
     if(xmlSecTransformCheckId(transform, xmlSecNssTransformEcdsaSha256Id)) {
         ctx->keyId = xmlSecNssKeyDataEcId;
@@ -287,14 +282,6 @@ xmlSecNssSignatureInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_EDDSA */
 
 #ifndef XMLSEC_NO_RSA
-
-#ifndef XMLSEC_NO_MD5
-    if(xmlSecTransformCheckId(transform, xmlSecNssTransformRsaMd5Id)) {
-        ctx->keyId      = xmlSecNssKeyDataRsaId;
-        ctx->alg        = SEC_OID_PKCS1_MD5_WITH_RSA_ENCRYPTION;
-    } else
-#endif /* XMLSEC_NO_MD5 */
-
 
 #ifndef XMLSEC_NO_SHA1
     if(xmlSecTransformCheckId(transform, xmlSecNssTransformRsaSha1Id)) {
@@ -339,7 +326,7 @@ xmlSecNssSignatureInitialize(xmlSecTransformPtr transform) {
         ctx->alg           = SEC_OID_PKCS1_RSA_PSS_SIGNATURE;
         ctx->pssHashAlgTag = SEC_OID_SHA1;
         ctx->pssMaskAlgTag = SEC_OID_SHA1;
-        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA1); /*  The default salt length is the length of the hash function */
+        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA1); /* The default salt length is the length of the hash function */
 
     } else
 #endif /* XMLSEC_NO_SHA1 */
@@ -350,7 +337,7 @@ xmlSecNssSignatureInitialize(xmlSecTransformPtr transform) {
         ctx->alg           = SEC_OID_PKCS1_RSA_PSS_SIGNATURE;
         ctx->pssHashAlgTag = SEC_OID_SHA224;
         ctx->pssMaskAlgTag = SEC_OID_SHA224;
-        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA224); /*  The default salt length is the length of the hash function */
+        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA224); /* The default salt length is the length of the hash function */
 
     } else
 #endif /* XMLSEC_NO_SHA224 */
@@ -361,7 +348,7 @@ xmlSecNssSignatureInitialize(xmlSecTransformPtr transform) {
         ctx->alg           = SEC_OID_PKCS1_RSA_PSS_SIGNATURE;
         ctx->pssHashAlgTag = SEC_OID_SHA256;
         ctx->pssMaskAlgTag = SEC_OID_SHA256;
-        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA256); /*  The default salt length is the length of the hash function */
+        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA256); /* The default salt length is the length of the hash function */
 
     } else
 #endif /* XMLSEC_NO_SHA256 */
@@ -372,7 +359,7 @@ xmlSecNssSignatureInitialize(xmlSecTransformPtr transform) {
         ctx->alg           = SEC_OID_PKCS1_RSA_PSS_SIGNATURE;
         ctx->pssHashAlgTag = SEC_OID_SHA384;
         ctx->pssMaskAlgTag = SEC_OID_SHA384;
-        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA384); /*  The default salt length is the length of the hash function */
+        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA384); /* The default salt length is the length of the hash function */
 
     } else
 #endif /* XMLSEC_NO_SHA384 */
@@ -383,7 +370,7 @@ xmlSecNssSignatureInitialize(xmlSecTransformPtr transform) {
         ctx->alg           = SEC_OID_PKCS1_RSA_PSS_SIGNATURE;
         ctx->pssHashAlgTag = SEC_OID_SHA512;
         ctx->pssMaskAlgTag = SEC_OID_SHA512;
-        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA512); /*  The default salt length is the length of the hash function */
+        ctx->pssSaltLength = HASH_ResultLenByOidTag(SEC_OID_SHA512); /* The default salt length is the length of the hash function */
 
     } else
 #endif /* XMLSEC_NO_SHA512 */
@@ -391,7 +378,7 @@ xmlSecNssSignatureInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_RSA */
 
     if(1) {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -401,7 +388,11 @@ xmlSecNssSignatureInitialize(xmlSecTransformPtr transform) {
         return(-1);
     }
 
-    /* EdDSA needs a buffer for message data */
+    /* EdDSA needs a buffer for message data: NSS provides no incremental
+     * sign/verify context for Ed25519/Ed448, so the entire document is
+     * accumulated here and signed/verified in one PK11_Sign/PK11_Verify call;
+     * for large documents this doubles peak memory compared to the streaming
+     * SGN/VFY contexts used for the other algorithms */
     if (ctx->isEdDSA) {
         ret = xmlSecBufferInitialize(&(ctx->eddsaData), 0);
         if (ret < 0) {
@@ -427,14 +418,22 @@ xmlSecNssSignatureFinalize(xmlSecTransformPtr transform) {
     xmlSecAssert(ctx != NULL);
 
     if (transform->operation == xmlSecTransformOperationSign) {
-        SGN_DestroyContext(ctx->u.sig.sigctx, PR_TRUE);
-        if (ctx->u.sig.privkey) {
+        if (ctx->u.sig.sigctx != NULL) {
+            SGN_DestroyContext(ctx->u.sig.sigctx, PR_TRUE);
+            ctx->u.sig.sigctx = NULL;
+        }
+        if (ctx->u.sig.privkey != NULL) {
             SECKEY_DestroyPrivateKey(ctx->u.sig.privkey);
+            ctx->u.sig.privkey = NULL;
         }
     } else {
-        VFY_DestroyContext(ctx->u.vfy.vfyctx, PR_TRUE);
-        if (ctx->u.vfy.pubkey) {
+        if (ctx->u.vfy.vfyctx != NULL) {
+            VFY_DestroyContext(ctx->u.vfy.vfyctx, PR_TRUE);
+            ctx->u.vfy.vfyctx = NULL;
+        }
+        if (ctx->u.vfy.pubkey != NULL) {
             SECKEY_DestroyPublicKey(ctx->u.vfy.pubkey);
+            ctx->u.vfy.pubkey = NULL;
         }
     }
 
@@ -528,6 +527,10 @@ xmlSecNssSignatureCreatePssAlgId(xmlSecNssSignatureCtxPtr ctx) {
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->arena != NULL, -1);
 
+    /* note: this is re-run on every SetKey and each run allocates the PSS
+     * params and algorithm ID in the context arena, which is only freed in
+     * Finalize; SetKey is called once per transform in practice, so the
+     * accumulation is negligible */
     params = xmlSecNssSignatureCreatePssParams(ctx);
     if (params == NULL) {
         xmlSecInternalError("xmlSecNssSignatureCreatePssParams", NULL);
@@ -566,9 +569,15 @@ xmlSecNssSignatureSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     xmlSecAssert2(value != NULL, -1);
 
     if (transform->operation == xmlSecTransformOperationSign) {
+        if (ctx->u.sig.sigctx) {
+            SGN_DestroyContext(ctx->u.sig.sigctx, PR_TRUE);
+            ctx->u.sig.sigctx = NULL;
+        }
         if (ctx->u.sig.privkey) {
             SECKEY_DestroyPrivateKey(ctx->u.sig.privkey);
+            ctx->u.sig.privkey = NULL;
         }
+
         ctx->u.sig.privkey = xmlSecNssPKIKeyDataGetPrivKey(value);
         if(ctx->u.sig.privkey == NULL) {
             xmlSecInternalError("xmlSecNssPKIKeyDataGetPrivKey", xmlSecTransformGetName(transform));
@@ -598,9 +607,15 @@ xmlSecNssSignatureSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
             }
         }
     } else {
-        if (ctx->u.vfy.pubkey) {
-            SECKEY_DestroyPublicKey(ctx->u.vfy.pubkey);
+        if (ctx->u.vfy.vfyctx != NULL) {
+            VFY_DestroyContext(ctx->u.vfy.vfyctx, PR_TRUE);
+            ctx->u.vfy.vfyctx = NULL;
         }
+        if (ctx->u.vfy.pubkey != NULL) {
+            SECKEY_DestroyPublicKey(ctx->u.vfy.pubkey);
+            ctx->u.vfy.pubkey = NULL;
+        }
+
         ctx->u.vfy.pubkey = xmlSecNssPKIKeyDataGetPubKey(value);
         if(ctx->u.vfy.pubkey == NULL) {
             xmlSecInternalError("xmlSecNssPKIKeyDataGetPubKey",
@@ -625,7 +640,7 @@ xmlSecNssSignatureSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
                 NULL,
                 NULL);
             if (ctx->u.vfy.vfyctx == NULL) {
-                xmlSecNssError("VFY_CreateContext", xmlSecTransformGetName(transform));
+                xmlSecNssError("VFY_CreateContextWithAlgorithmID", xmlSecTransformGetName(transform));
                 return(-1);
             }
         } else {
@@ -725,6 +740,12 @@ xmlSecNssSignatureVerify(xmlSecTransformPtr transform,
         XMLSEC_SAFE_CAST_SIZE_TO_UINT(eddsaDataSize, dataItem.len, return(-1), xmlSecTransformGetName(transform));
 
         dataItem.data = xmlSecBufferGetData(&(ctx->eddsaData));
+        if((dataItem.len == 0) && (dataItem.data == NULL)) {
+            /* empty message: use a valid empty buffer to avoid passing a NULL
+             * data pointer to NSS */
+            static const xmlSecByte emptyData = 0;
+            dataItem.data = (unsigned char *)&emptyData;
+        }
 
         status = PK11_Verify(ctx->u.vfy.pubkey, &signature, &dataItem, NULL);
     } else if(xmlSecNssSignatureAlgorithmEncoded(transformCtx, ctx->alg)) {
@@ -732,7 +753,6 @@ xmlSecNssSignatureVerify(xmlSecTransformPtr transform,
         SECItem   signatureDer = { siBuffer, NULL, 0 };
         SECStatus statusDer;
 
-        memset(&signatureDer, 0, sizeof(signatureDer));
         statusDer = DSAU_EncodeDerSigWithLen(&signatureDer, &signature, signature.len);
         if(statusDer != SECSuccess) {
             xmlSecNssError("DSAU_EncodeDerSigWithLen",
@@ -766,7 +786,7 @@ xmlSecNssSignatureVerify(xmlSecTransformPtr transform,
     return(0);
 }
 
-/* This creates a signature which is ASN1 encoded */
+/* This decodes a DER-encoded signature into its raw (unencoded) form */
 static SECItem*
 xmlSecNssSignatureDecode(xmlSecNssSignatureCtxPtr ctx, SECItem* signature) {
     int signatureLen;
@@ -784,12 +804,12 @@ xmlSecNssSignatureDecode(xmlSecNssSignatureCtxPtr ctx, SECItem* signature) {
             return(NULL);
         }
         break;
-     case SEC_OID_NIST_DSA_SIGNATURE_WITH_SHA256_DIGEST:
-     case SEC_OID_ANSIX962_ECDSA_SHA1_SIGNATURE:
-     case SEC_OID_ANSIX962_ECDSA_SHA224_SIGNATURE:
-     case SEC_OID_ANSIX962_ECDSA_SHA256_SIGNATURE:
-     case SEC_OID_ANSIX962_ECDSA_SHA384_SIGNATURE:
-     case SEC_OID_ANSIX962_ECDSA_SHA512_SIGNATURE:
+    case SEC_OID_NIST_DSA_SIGNATURE_WITH_SHA256_DIGEST:
+    case SEC_OID_ANSIX962_ECDSA_SHA1_SIGNATURE:
+    case SEC_OID_ANSIX962_ECDSA_SHA224_SIGNATURE:
+    case SEC_OID_ANSIX962_ECDSA_SHA256_SIGNATURE:
+    case SEC_OID_ANSIX962_ECDSA_SHA384_SIGNATURE:
+    case SEC_OID_ANSIX962_ECDSA_SHA512_SIGNATURE:
         /* In these cases the signature length depends on the key parameters. */
         signatureLen = PK11_SignatureLen(ctx->u.sig.privkey);
         if(signatureLen < 1) {
@@ -834,8 +854,6 @@ xmlSecNssSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
     inSize = xmlSecBufferGetSize(in);
     outSize = xmlSecBufferGetSize(out);
 
-    ctx = xmlSecNssSignatureGetCtx(transform);
-    xmlSecAssert2(ctx != NULL, -1);
     if(transform->operation == xmlSecTransformOperationSign) {
         if (!ctx->isEdDSA) {
             xmlSecAssert2(ctx->u.sig.sigctx != NULL, -1);
@@ -923,6 +941,12 @@ xmlSecNssSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
                 XMLSEC_SAFE_CAST_SIZE_TO_UINT(eddsaDataSize, dataItem.len, return(-1), xmlSecTransformGetName(transform));
 
                 dataItem.data = xmlSecBufferGetData(&(ctx->eddsaData));
+                if((dataItem.len == 0) && (dataItem.data == NULL)) {
+                    /* empty message: use a valid empty buffer to avoid passing a
+                     * NULL data pointer to NSS */
+                    static const xmlSecByte emptyData = 0;
+                    dataItem.data = (unsigned char *)&emptyData;
+                }
 
                 /* Get signature length */
                 signatureLen = PK11_SignatureLen(ctx->u.sig.privkey);
@@ -934,6 +958,7 @@ xmlSecNssSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
 
                 /* Allocate signature buffer */
                 memset(&signature, 0, sizeof(signature));
+                signature.type = siBuffer;
                 signature.data = (unsigned char *)PORT_Alloc(sigLen);
                 if (signature.data == NULL) {
                     xmlSecNssError2("PORT_Alloc", xmlSecTransformGetName(transform),
@@ -976,18 +1001,16 @@ xmlSecNssSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
 
                     signatureClr = xmlSecNssSignatureDecode(ctx, &signature);
                     if(signatureClr == NULL) {
-                        xmlSecInternalError("xmlSecNssSignatureDecode",
-                            xmlSecTransformGetName(transform));
+                        xmlSecInternalError("xmlSecNssSignatureDecode", xmlSecTransformGetName(transform));
                         SECITEM_FreeItem(&signature, PR_FALSE);
                         return(-1);
                     }
 
                     ret = xmlSecBufferSetData(out, signatureClr->data, signatureClr->len);
                     if(ret < 0) {
-                        xmlSecInternalError2("xmlSecBufferSetData",
-                            xmlSecTransformGetName(transform),
-                            "size=%u", signatureClr->len);
+                        xmlSecInternalError2("xmlSecBufferSetData", xmlSecTransformGetName(transform), "size=%u", signatureClr->len);
                         SECITEM_FreeItem(&signature, PR_FALSE);
+                        SECITEM_FreeItem(signatureClr, PR_TRUE);
                         return(-1);
                     }
 
@@ -996,9 +1019,7 @@ xmlSecNssSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
                     /* This signature is used as-is */
                     ret = xmlSecBufferSetData(out, signature.data, signature.len);
                     if(ret < 0) {
-                        xmlSecInternalError2("xmlSecBufferSetData",
-                            xmlSecTransformGetName(transform),
-                            "size=%u", signature.len);
+                        xmlSecInternalError2("xmlSecBufferSetData", xmlSecTransformGetName(transform), "size=%u", signature.len);
                         SECITEM_FreeItem(&signature, PR_FALSE);
                         return(-1);
                     }
@@ -1013,10 +1034,10 @@ xmlSecNssSignatureExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
 
 
     if((transform->status == xmlSecTransformStatusWorking) || (transform->status == xmlSecTransformStatusFinished)) {
-            /* the only way we can get here is if there is no input */
+        /* the input buffer must be empty at this point */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -1172,21 +1193,6 @@ xmlSecNssTransformEdDSAEd25519GetKlass(void) {
 #endif /* XMLSEC_NO_EDDSA */
 
 #ifndef XMLSEC_NO_RSA
-
-#ifndef XMLSEC_NO_MD5
-/* RSA-MD5 signature transform: xmlSecNssRsaMd5Klass */
-XMLSEC_NSS_SIGNATURE_KLASS(RsaMd5)
-
-/**
- * @brief The RSA-MD5 signature transform klass.
- * @return RSA-MD5 signature transform klass.
- */
-xmlSecTransformId
-xmlSecNssTransformRsaMd5GetKlass(void) {
-    return(&xmlSecNssRsaMd5Klass);
-}
-
-#endif /* XMLSEC_NO_MD5 */
 
 
 #ifndef XMLSEC_NO_SHA1

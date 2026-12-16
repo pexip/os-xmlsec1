@@ -6,8 +6,8 @@
  * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
-#ifndef __XMLSEC_MSCNG_X509_H__
-#define __XMLSEC_MSCNG_X509_H__
+#ifndef XMLSEC_MSCNG_X509_H
+#define XMLSEC_MSCNG_X509_H
 
 /**
  * @defgroup xmlsec_mscng_x509 MsCng X.509 Support
@@ -21,7 +21,6 @@
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
-#include <xmlsec/transforms.h>
 
 #include <windows.h>
 #include <wincrypt.h>
@@ -63,49 +62,40 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngX509StoreAdoptCert        (xm
                                                                               xmlSecKeyDataType type);
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngX509StoreAdoptCrl         (xmlSecKeyDataStorePtr store,
                                                                               PCCRL_CONTEXT crl);
-/**
- * @brief Verifies a CRL against trusted certificates in the store.
- * @details Verifies @p crl against the trusted certificates in @p store.
- * @param store the pointer to X509 key data store klass.
- * @param crl the pointer to CRL.
- * @param keyInfoCtx the pointer to key info context.
- * @return 1 if verified, 0 if not, or a negative value if an error occurs.
- */
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngX509StoreVerifyCrl        (xmlSecKeyDataStorePtr store,
                                                                               PCCRL_CONTEXT crl,
-                                                                              xmlSecKeyInfoCtx* keyInfoCtx);
+                                                                              xmlSecKeyInfoCtxPtr keyInfoCtx);
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngX509StoreAdoptKeyStore    (xmlSecKeyDataStorePtr store,
                                                                               HCERTSTORE keyStore);
-XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngX509StoreAdoptTrustedStore(xmlSecKeyDataStorePtr store,
-                                                                              HCERTSTORE trustedStore);
-XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngX509StoreAdoptUntrustedStore(xmlSecKeyDataStorePtr store,
-                                                                                HCERTSTORE untrustedStore);
+XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngX509StoreAdoptTrustedStore (xmlSecKeyDataStorePtr store,
+                                                                               HCERTSTORE trustedStore);
+XMLSEC_CRYPTO_EXPORT int                xmlSecMSCngX509StoreAdoptUntrustedStore (xmlSecKeyDataStorePtr store,
+                                                                                 HCERTSTORE untrustedStore);
 XMLSEC_CRYPTO_EXPORT PCCERT_CONTEXT     xmlSecMSCngX509StoreVerify           (xmlSecKeyDataStorePtr store,
-                                                                              HCERTSTORE certs,
-                                                                              xmlSecKeyInfoCtx* keyInfoCtx);
-
+                                                                               HCERTSTORE certs,
+                                                                               xmlSecKeyInfoCtxPtr keyInfoCtx);
 
 /******************************************************************************
  *
  * DEPRECATED
  *
   *****************************************************************************/
-XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED PCCERT_CONTEXT xmlSecMSCngX509StoreFindCert(xmlSecKeyDataStorePtr store,
-                                                                              xmlChar *subjectName,
-                                                                              xmlChar *issuerName,
-                                                                              xmlChar *issuerSerial,
-                                                                              xmlChar *ski,
-                                                                              xmlSecKeyInfoCtx* keyInfoCtx);
-XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED PCCERT_CONTEXT xmlSecMSCngX509StoreFindCert_ex      (xmlSecKeyDataStorePtr store,
-                                                                              xmlChar* subjectName,
-                                                                              xmlChar* issuerName,
-                                                                              xmlChar* issuerSerial,
-                                                                              xmlSecByte* ski,
-                                                                              xmlSecSize skiSize,
-                                                                              xmlSecKeyInfoCtx* keyInfoCtx);
-XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED PCCERT_CONTEXT xmlSecMSCngX509FindCertBySubject(HCERTSTORE store,
-                                                                              LPTSTR wcSubject,
-                                                                              DWORD dwCertEncodingType);
+XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED PCCERT_CONTEXT xmlSecMSCngX509StoreFindCert     (xmlSecKeyDataStorePtr store,
+                                                                                        xmlChar *subjectName,
+                                                                                        xmlChar *issuerName,
+                                                                                        xmlChar *issuerSerial,
+                                                                                        xmlChar *ski,
+                                                                                        xmlSecKeyInfoCtxPtr keyInfoCtx);
+XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED PCCERT_CONTEXT xmlSecMSCngX509StoreFindCert_ex  (xmlSecKeyDataStorePtr store,
+                                                                                        xmlChar* subjectName,
+                                                                                        xmlChar* issuerName,
+                                                                                        xmlChar* issuerSerial,
+                                                                                        xmlSecByte* ski,
+                                                                                        xmlSecSize skiSize,
+                                                                                        xmlSecKeyInfoCtxPtr keyInfoCtx);
+XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED PCCERT_CONTEXT xmlSecMSCngX509FindCertBySubject (HCERTSTORE store,
+                                                                                         LPTSTR wcSubject,
+                                                                                         DWORD dwCertEncodingType);
 
 #ifdef __cplusplus
 }
@@ -113,6 +103,6 @@ XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED PCCERT_CONTEXT xmlSecMSCngX509FindCertByS
 
 #endif /* XMLSEC_NO_X509 */
 
-/** @} */ /** xmlsec_mscng_x509 */
+/** @} */ /* xmlsec_mscng_x509 */
 
-#endif /* __XMLSEC_MSCNG_X509_H__ */
+#endif /* XMLSEC_MSCNG_X509_H */

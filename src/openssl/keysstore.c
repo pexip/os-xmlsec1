@@ -11,12 +11,7 @@
  */
 #include "globals.h"
 
-#include <stdlib.h>
-#include <string.h>
-
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/buffer.h>
-#include <xmlsec/base64.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/keysmngr.h>
 #include <xmlsec/private.h>
@@ -33,7 +28,7 @@
  *
  * OpenSSL Keys Store. Uses Simple Keys Store under the hood
  *
- * xmlSecKeyStore +  xmlSecKeyStorePtr(Simple Keys Store ptr)
+ * xmlSecKeyStore + xmlSecKeyStorePtr(Simple Keys Store ptr)
  *
   *****************************************************************************/
 XMLSEC_KEY_STORE_DECLARE(OpenSSLKeysStore, xmlSecKeyStorePtr)
@@ -60,7 +55,7 @@ static xmlSecKeyStoreKlass xmlSecOpenSSLKeysStoreKlass = {
     xmlSecOpenSSLKeysStoreInitialize,           /* xmlSecKeyStoreInitializeMethod initialize; */
     xmlSecOpenSSLKeysStoreFinalize,             /* xmlSecKeyStoreFinalizeMethod finalize; */
     xmlSecOpenSSLKeysStoreFindKey,              /* xmlSecKeyStoreFindKeyMethod findKey; */
-    xmlSecOpenSSLKeysStoreFindKeyFromX509Data, /* xmlSecKeyStoreFindKeyFromX509DataMethod findKeyFromX509Data; */
+    xmlSecOpenSSLKeysStoreFindKeyFromX509Data,  /* xmlSecKeyStoreFindKeyFromX509DataMethod findKeyFromX509Data; */
 
     /* reserved for the future */
     NULL,                                   /* void* reserved0; */
@@ -82,7 +77,7 @@ xmlSecOpenSSLKeysStoreInitialize(xmlSecKeyStorePtr store) {
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecOpenSSLKeysStoreId), -1);
 
     simplekeystore = xmlSecOpenSSLKeysStoreGetCtx(store);
-    xmlSecAssert2(((simplekeystore == NULL) || (*simplekeystore == NULL)), -1);
+    xmlSecAssert2(((simplekeystore != NULL) && (*simplekeystore == NULL)), -1);
 
     *simplekeystore = xmlSecKeyStoreCreate(xmlSecSimpleKeysStoreId);
     if(*simplekeystore == NULL) {
@@ -104,6 +99,7 @@ xmlSecOpenSSLKeysStoreFinalize(xmlSecKeyStorePtr store) {
     xmlSecAssert((simplekeystore != NULL) && (*simplekeystore != NULL));
 
     xmlSecKeyStoreDestroy(*simplekeystore);
+    *simplekeystore = NULL;
 }
 
 static xmlSecKeyPtr
@@ -138,7 +134,7 @@ xmlSecOpenSSLKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store, xmlSecKeyX509
 
     keysList = xmlSecSimpleKeysStoreGetKeys(*simplekeystore);
     if(keysList == NULL) {
-        xmlSecInternalError("xmlSecSimpleKeysStoreGetKeys", NULL);
+        xmlSecInternalError("xmlSecSimpleKeysStoreGetKeys", xmlSecKeyStoreGetName(store));
         return(NULL);
     }
 
@@ -151,7 +147,7 @@ xmlSecOpenSSLKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store, xmlSecKeyX509
     /* since not all key stores can return key owned by someone else, we need to duplicate the key */
     res = xmlSecKeyDuplicate(key);
     if(res == NULL) {
-        xmlSecInternalError("xmlSecKeyDuplicate", NULL);
+        xmlSecInternalError("xmlSecKeyDuplicate", xmlSecKeyStoreGetName(store));
         return(NULL);
     }
 

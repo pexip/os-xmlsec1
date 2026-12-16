@@ -15,6 +15,7 @@
 #include <libxml/parser.h>
 #include <libxml/tree.h>
 #include <libxml/xmlIO.h>
+#include <libxml/xpathInternals.h>
 
 /* must be included before any other xmlsec header */
 #include "xmlsec_unit_tests.h"
@@ -128,6 +129,8 @@ test_xmlSecNodeSetCreate_destroy_doc_destroy(void) {
         testFinishedFailure();
         return;
     }
+    /* xmlDocSetRootElement() returns the previous root element, not an error
+     * code, so there is no error condition to check here. */
     xmlDocSetRootElement(doc, root);
 
     nodes = xmlXPathNodeSetCreate(root);
@@ -151,6 +154,7 @@ test_xmlSecNodeSetCreate_destroy_doc_destroy(void) {
        (nset->type != xmlSecNodeSetNormal) || (nset->destroyDoc != 0) ||
        (nset->next != nset) || (nset->prev != nset)) {
         testLog("Error: xmlSecNodeSetCreate initialized fields incorrectly\n");
+        nset->destroyDoc = 1;
         xmlSecNodeSetDestroy(nset);
         testFinishedFailure();
         return;
@@ -218,12 +222,14 @@ test_xmlSecNodeSetGetChildren_without_comments_contains_subtree(void) {
     grandchild = nodesetTestFindChild(child, BAD_CAST "Grandchild");
     sibling = nodesetTestFindChild(root, BAD_CAST "Sibling");
     comment = nodesetTestFindChildByType(child, XML_COMMENT_NODE);
-    childAttr = child->properties;
+    childAttr = (child != NULL) ? child->properties : NULL;
     nset = xmlSecNodeSetGetChildren(doc, child, 0, 0);
     if((child == NULL) || (grandchild == NULL) || (sibling == NULL) ||
        (comment == NULL) || (childAttr == NULL) || (nset == NULL)) {
         testLog("Error: failed to prepare subtree test data\n");
-        xmlSecNodeSetDestroy(nset);
+        if(nset != NULL) {
+            xmlSecNodeSetDestroy(nset);
+        }
         xmlFreeDoc(doc);
         testFinishedFailure();
         return;
@@ -271,7 +277,9 @@ test_xmlSecNodeSetGetChildren_invert_excludes_subtree(void) {
     nset = xmlSecNodeSetGetChildren(doc, child, 1, 1);
     if((child == NULL) || (grandchild == NULL) || (sibling == NULL) || (nset == NULL)) {
         testLog("Error: failed to prepare invert test data\n");
-        xmlSecNodeSetDestroy(nset);
+        if(nset != NULL) {
+            xmlSecNodeSetDestroy(nset);
+        }
         xmlFreeDoc(doc);
         testFinishedFailure();
         return;
@@ -320,8 +328,12 @@ test_xmlSecNodeSetAdd_subtraction_removes_subtree(void) {
     if((keep == NULL) || (drop == NULL) || (nested == NULL) ||
        (nset == NULL) || (removed == NULL)) {
         testLog("Error: failed to prepare node set subtraction test\n");
-        xmlSecNodeSetDestroy(nset);
-        xmlSecNodeSetDestroy(removed);
+        if(nset != NULL) {
+            xmlSecNodeSetDestroy(nset);
+        }
+        if(removed != NULL) {
+            xmlSecNodeSetDestroy(removed);
+        }
         xmlFreeDoc(doc);
         testFinishedFailure();
         return;
@@ -330,6 +342,7 @@ test_xmlSecNodeSetAdd_subtraction_removes_subtree(void) {
     if(xmlSecNodeSetAdd(nset, removed, xmlSecNodeSetSubtraction) != nset) {
         testLog("Error: xmlSecNodeSetAdd did not return the original list head\n");
         xmlSecNodeSetDestroy(nset);
+        xmlSecNodeSetDestroy(removed);
         xmlFreeDoc(doc);
         testFinishedFailure();
         return;
@@ -372,7 +385,9 @@ test_xmlSecNodeSetWalk_visits_elements_attributes_and_namespaces(void) {
     nset = xmlSecNodeSetGetChildren(doc, root, 1, 0);
     if((root == NULL) || (nset == NULL)) {
         testLog("Error: failed to prepare walk test data\n");
-        xmlSecNodeSetDestroy(nset);
+        if(nset != NULL) {
+            xmlSecNodeSetDestroy(nset);
+        }
         xmlFreeDoc(doc);
         testFinishedFailure();
         return;
@@ -418,11 +433,16 @@ test_xmlSecNodeSetDumpTextNodes_preserves_document_order(void) {
     if((root == NULL) || (nset == NULL) || (buffer == NULL) || (out == NULL)) {
         testLog("Error: failed to prepare dump text nodes test data\n");
         if(out != NULL) {
-            xmlOutputBufferClose(out);
-        } else if(buffer != NULL) {
+            (void)xmlOutputBufferClose(out);
+        }
+        /* xmlOutputBufferClose() frees only the output-buffer wrapper, not
+         * the underlying xmlBuffer. */
+        if(buffer != NULL) {
             xmlBufferFree(buffer);
         }
-        xmlSecNodeSetDestroy(nset);
+        if(nset != NULL) {
+            xmlSecNodeSetDestroy(nset);
+        }
         xmlFreeDoc(doc);
         testFinishedFailure();
         return;
@@ -434,6 +454,7 @@ test_xmlSecNodeSetDumpTextNodes_preserves_document_order(void) {
         testLog("Error: dump text nodes output mismatch (ret=%d, text='%s')\n",
             ret, (xmlBufferContent(buffer) != NULL) ? (const char*)xmlBufferContent(buffer) : "(null)");
         xmlOutputBufferClose(out);
+        xmlBufferFree(buffer);
         xmlSecNodeSetDestroy(nset);
         xmlFreeDoc(doc);
         testFinishedFailure();
@@ -441,6 +462,611 @@ test_xmlSecNodeSetDumpTextNodes_preserves_document_order(void) {
     }
 
     xmlOutputBufferClose(out);
+    xmlBufferFree(buffer);
+    xmlSecNodeSetDestroy(nset);
+    xmlFreeDoc(doc);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecNodeSetWalk_deduplicates_overlapping_subtrees(void) {
+    xmlDocPtr doc;
+    xmlNodePtr root;
+    xmlNodePtr child;
+    xmlNodeSetPtr nodes;
+    xmlSecNodeSetPtr nset;
+    struct nodesetWalkStats stats;
+    int ret;
+
+    testStart("xmlSecNodeSetWalk visits each node once for overlapping subtrees");
+
+    doc = nodesetTestParseDoc("<Root><Child>text</Child></Root>");
+    if(doc == NULL) {
+        testFinishedFailure();
+        return;
+    }
+
+    root = xmlDocGetRootElement(doc);
+    child = nodesetTestFindChild(root, BAD_CAST "Child");
+    if((root == NULL) || (child == NULL)) {
+        testLog("Error: failed to prepare walk overlapping-subtrees test data\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* build a Tree node set whose list contains both an ancestor and a
+     * descendant so that the walked subtrees overlap */
+    nodes = xmlXPathNodeSetCreate(root);
+    if(nodes == NULL) {
+        testLog("Error: failed to create XPath node set\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    if(xmlXPathNodeSetAdd(nodes, child) < 0) {
+        testLog("Error: failed to add descendant to XPath node set\n");
+        xmlXPathFreeNodeSet(nodes);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    nset = xmlSecNodeSetCreate(doc, nodes, xmlSecNodeSetTree);
+    if(nset == NULL) {
+        testLog("Error: failed to create xmlsec node set\n");
+        xmlXPathFreeNodeSet(nodes);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    memset(&stats, 0, sizeof(stats));
+    ret = xmlSecNodeSetWalk(nset, nodesetTestWalkStatsCallback, &stats);
+    if((ret < 0) || (stats.total != 3) || (stats.elements != 2) || (stats.text != 1)) {
+        testLog("Error: walk did not visit each node exactly once "
+            "(ret=%d total=%d elem=%d text=%d)\n",
+            ret, stats.total, stats.elements, stats.text);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecNodeSetDestroy(nset);
+    xmlFreeDoc(doc);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecNodeSetWalk_normal_set_visits_each_node_once(void) {
+    xmlDocPtr doc;
+    xmlNodePtr root;
+    xmlNodePtr child;
+    xmlNodeSetPtr nodes;
+    xmlSecNodeSetPtr nset;
+    struct nodesetWalkStats stats;
+    int ret;
+
+    testStart("xmlSecNodeSetWalk visits each node once for a Normal set with overlapping members");
+
+    doc = nodesetTestParseDoc("<Root><Child>text</Child></Root>");
+    if(doc == NULL) {
+        testFinishedFailure();
+        return;
+    }
+
+    root = xmlDocGetRootElement(doc);
+    child = nodesetTestFindChild(root, BAD_CAST "Child");
+    if((root == NULL) || (child == NULL)) {
+        testLog("Error: failed to prepare walk Normal-set test data\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* a Normal node set containing both an ancestor and a descendant */
+    nodes = xmlXPathNodeSetCreate(root);
+    if(nodes == NULL) {
+        testLog("Error: failed to create XPath node set\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    if(xmlXPathNodeSetAdd(nodes, child) < 0) {
+        testLog("Error: failed to add descendant to XPath node set\n");
+        xmlXPathFreeNodeSet(nodes);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    nset = xmlSecNodeSetCreate(doc, nodes, xmlSecNodeSetNormal);
+    if(nset == NULL) {
+        testLog("Error: failed to create xmlsec node set\n");
+        xmlXPathFreeNodeSet(nodes);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* only the set members are visited (text is not in the set), and each
+     * of them must be visited exactly once */
+    memset(&stats, 0, sizeof(stats));
+    ret = xmlSecNodeSetWalk(nset, nodesetTestWalkStatsCallback, &stats);
+    if((ret < 0) || (stats.total != 2) || (stats.elements != 2) || (stats.text != 0)) {
+        testLog("Error: walk did not visit each node exactly once "
+            "(ret=%d total=%d elem=%d text=%d)\n",
+            ret, stats.total, stats.elements, stats.text);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecNodeSetDestroy(nset);
+    xmlFreeDoc(doc);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecNodeSetWalk_skips_descendants_listed_before_ancestors(void) {
+    xmlDocPtr doc;
+    xmlNodePtr root;
+    xmlNodePtr child;
+    xmlNodeSetPtr nodes;
+    xmlSecNodeSetPtr nset;
+    struct nodesetWalkStats stats;
+    int ret;
+
+    testStart("xmlSecNodeSetWalk visits each node once when the descendant is listed first");
+
+    doc = nodesetTestParseDoc("<Root><Child>text</Child></Root>");
+    if(doc == NULL) {
+        testFinishedFailure();
+        return;
+    }
+
+    root = xmlDocGetRootElement(doc);
+    child = nodesetTestFindChild(root, BAD_CAST "Child");
+    if((root == NULL) || (child == NULL)) {
+        testLog("Error: failed to prepare walk descendant-first test data\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* add the descendant first so that it appears before its ancestor in
+     * the node list */
+    nodes = xmlXPathNodeSetCreate(child);
+    if(nodes == NULL) {
+        testLog("Error: failed to create XPath node set\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    if(xmlXPathNodeSetAdd(nodes, root) < 0) {
+        testLog("Error: failed to add ancestor to XPath node set\n");
+        xmlXPathFreeNodeSet(nodes);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    nset = xmlSecNodeSetCreate(doc, nodes, xmlSecNodeSetTree);
+    if(nset == NULL) {
+        testLog("Error: failed to create xmlsec node set\n");
+        xmlXPathFreeNodeSet(nodes);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* each node of the covered subtree must be visited exactly once */
+    memset(&stats, 0, sizeof(stats));
+    ret = xmlSecNodeSetWalk(nset, nodesetTestWalkStatsCallback, &stats);
+    if((ret < 0) || (stats.total != 3) || (stats.elements != 2) || (stats.text != 1)) {
+        testLog("Error: walk did not visit each node exactly once "
+            "(ret=%d total=%d elem=%d text=%d)\n",
+            ret, stats.total, stats.elements, stats.text);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecNodeSetDestroy(nset);
+    xmlFreeDoc(doc);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecNodeSetWalk_visits_nested_chain_once(void) {
+    xmlDocPtr doc;
+    xmlNodePtr a;
+    xmlNodePtr b;
+    xmlNodePtr c;
+    xmlNodeSetPtr nodes;
+    xmlSecNodeSetPtr nset;
+    struct nodesetWalkStats stats;
+    int ret;
+
+    testStart("xmlSecNodeSetWalk visits each node once for a fully nested chain");
+
+    doc = nodesetTestParseDoc("<A><B><C>text</C></B></A>");
+    if(doc == NULL) {
+        testFinishedFailure();
+        return;
+    }
+
+    a = xmlDocGetRootElement(doc);
+    b = nodesetTestFindChild(a, BAD_CAST "B");
+    c = (b != NULL) ? nodesetTestFindChild(b, BAD_CAST "C") : NULL;
+    if((a == NULL) || (b == NULL) || (c == NULL)) {
+        testLog("Error: failed to prepare walk nested-chain test data\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* a Tree node set containing three nested levels */
+    nodes = xmlXPathNodeSetCreate(a);
+    if(nodes == NULL) {
+        testLog("Error: failed to create XPath node set\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    if((xmlXPathNodeSetAdd(nodes, b) < 0) || (xmlXPathNodeSetAdd(nodes, c) < 0)) {
+        testLog("Error: failed to add nested nodes to XPath node set\n");
+        xmlXPathFreeNodeSet(nodes);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    nset = xmlSecNodeSetCreate(doc, nodes, xmlSecNodeSetTree);
+    if(nset == NULL) {
+        testLog("Error: failed to create xmlsec node set\n");
+        xmlXPathFreeNodeSet(nodes);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* A, B, C and the text node must each be visited exactly once */
+    memset(&stats, 0, sizeof(stats));
+    ret = xmlSecNodeSetWalk(nset, nodesetTestWalkStatsCallback, &stats);
+    if((ret < 0) || (stats.total != 4) || (stats.elements != 3) || (stats.text != 1)) {
+        testLog("Error: walk did not visit each node exactly once "
+            "(ret=%d total=%d elem=%d text=%d)\n",
+            ret, stats.total, stats.elements, stats.text);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecNodeSetDestroy(nset);
+    xmlFreeDoc(doc);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecNodeSetWalk_combined_intersection_visits_each_node_once(void) {
+    xmlDocPtr doc;
+    xmlNodePtr root;
+    xmlNodePtr a;
+    xmlNodePtr b;
+    xmlNodeSetPtr nodesA;
+    xmlNodeSetPtr nodesB;
+    xmlSecNodeSetPtr nset;
+    xmlSecNodeSetPtr tmp;
+    xmlSecNodeSetPtr tmpNset;
+    struct nodesetWalkStats stats;
+    int ret;
+
+    testStart("xmlSecNodeSetWalk visits each node once for a combined intersection set");
+
+    doc = nodesetTestParseDoc("<Root><A><B>text</B></A></Root>");
+    if(doc == NULL) {
+        testFinishedFailure();
+        return;
+    }
+
+    root = xmlDocGetRootElement(doc);
+    a = nodesetTestFindChild(root, BAD_CAST "A");
+    b = (a != NULL) ? nodesetTestFindChild(a, BAD_CAST "B") : NULL;
+    if((root == NULL) || (a == NULL) || (b == NULL)) {
+        testLog("Error: failed to prepare combined intersection walk test data\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* first member: a Tree set containing both an ancestor (A) and a
+     * descendant (B) so that its walk roots overlap */
+    nodesA = xmlXPathNodeSetCreate(a);
+    if(nodesA == NULL) {
+        testLog("Error: failed to create XPath node set\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    if(xmlXPathNodeSetAdd(nodesA, b) < 0) {
+        testLog("Error: failed to add descendant to XPath node set\n");
+        xmlXPathFreeNodeSet(nodesA);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    nset = xmlSecNodeSetCreate(doc, nodesA, xmlSecNodeSetTree);
+    if(nset == NULL) {
+        testLog("Error: xmlSecNodeSetCreate failed\n");
+        xmlXPathFreeNodeSet(nodesA);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* second member: a Tree set containing only the descendant (B); the
+     * intersection is the subtree of B, a proper subset of the first member */
+    nodesB = xmlXPathNodeSetCreate(b);
+    if(nodesB == NULL) {
+        testLog("Error: failed to create XPath node set\n");
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    tmp = xmlSecNodeSetCreate(doc, nodesB, xmlSecNodeSetTree);
+    if(tmp == NULL) {
+        testLog("Error: xmlSecNodeSetCreate failed\n");
+        xmlXPathFreeNodeSet(nodesB);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    tmpNset = xmlSecNodeSetAdd(nset, tmp, xmlSecNodeSetIntersection);
+    if(tmpNset == NULL) {
+        testLog("Error: xmlSecNodeSetAdd failed for intersection\n");
+        xmlSecNodeSetDestroy(nset);
+        xmlSecNodeSetDestroy(tmp);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    nset = tmpNset;
+
+    /* the intersection is the subtree of B (B and its text); A is not in the
+     * set. B and the text node must each be visited exactly once even though
+     * both A and B are walk roots of the first member */
+    memset(&stats, 0, sizeof(stats));
+    ret = xmlSecNodeSetWalk(nset, nodesetTestWalkStatsCallback, &stats);
+    if((ret < 0) || (stats.total != 2) || (stats.elements != 1) || (stats.text != 1)) {
+        testLog("Error: walk did not visit each node exactly once "
+            "(ret=%d total=%d elem=%d text=%d)\n",
+            ret, stats.total, stats.elements, stats.text);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecNodeSetDestroy(nset);
+    xmlFreeDoc(doc);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecNodeSetAdd_union_head_is_absolute_set(void) {
+    xmlDocPtr doc;
+    xmlNodePtr root;
+    xmlNodePtr keep;
+    xmlNodePtr drop;
+    xmlNodeSetPtr nodes;
+    xmlSecNodeSetPtr nset;
+    xmlSecNodeSetPtr tmpNset;
+    int retKeep;
+    int retDrop;
+
+    testStart("xmlSecNodeSetAdd with a Union head treats the set as absolute");
+
+    doc = nodesetTestParseDoc("<Root><Keep/><Drop/></Root>");
+    if(doc == NULL) {
+        testFinishedFailure();
+        return;
+    }
+
+    root = xmlDocGetRootElement(doc);
+    keep = nodesetTestFindChild(root, BAD_CAST "Keep");
+    drop = nodesetTestFindChild(root, BAD_CAST "Drop");
+    if((root == NULL) || (keep == NULL) || (drop == NULL)) {
+        testLog("Error: failed to prepare union head test data\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* a node set that contains only the Keep element */
+    nodes = xmlXPathNodeSetCreate(keep);
+    if(nodes == NULL) {
+        testLog("Error: failed to create XPath node set\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* adding with a Union head used to match every node (Union is a no-op
+     * against the universal set); it must instead behave as an absolute set */
+    nset = xmlSecNodeSetCreate(doc, nodes, xmlSecNodeSetNormal);
+    if(nset == NULL) {
+        testLog("Error: xmlSecNodeSetCreate failed\n");
+        xmlXPathFreeNodeSet(nodes);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    tmpNset = xmlSecNodeSetAdd(NULL, nset, xmlSecNodeSetUnion);
+    if(tmpNset == NULL) {
+        testLog("Error: xmlSecNodeSetAdd failed for union head\n");
+        /* the original nset owns nodes, so both will be freed by destroy */
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    nset = tmpNset;
+
+    retKeep = xmlSecNodeSetContains(nset, keep, root);
+    retDrop = xmlSecNodeSetContains(nset, drop, root);
+    if((retKeep != 1) || (retDrop != 0)) {
+        testLog("Error: union head node set membership is incorrect "
+            "(keep=%d drop=%d)\n", retKeep, retDrop);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecNodeSetDestroy(nset);
+    xmlFreeDoc(doc);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecNodeSetAdd_union_after_intersection_keeps_base_set(void) {
+    xmlDocPtr doc;
+    xmlNodePtr root;
+    xmlNodePtr a;
+    xmlNodePtr b;
+    xmlNodePtr c;
+    xmlNodePtr d;
+    xmlNodeSetPtr nodesA;
+    xmlNodeSetPtr nodesB;
+    xmlNodeSetPtr nodesC;
+    xmlSecNodeSetPtr nset;
+    xmlSecNodeSetPtr tmp;
+    xmlSecNodeSetPtr tmpNset;
+    int retA;
+    int retB;
+    int retC;
+    int retD;
+
+    testStart("xmlSecNodeSetAdd with a Union after an Intersection keeps the base set");
+
+    doc = nodesetTestParseDoc("<Root><A><B><C/></B></A><D/></Root>");
+    if(doc == NULL) {
+        testFinishedFailure();
+        return;
+    }
+
+    root = xmlDocGetRootElement(doc);
+    a = nodesetTestFindChild(root, BAD_CAST "A");
+    d = nodesetTestFindChild(root, BAD_CAST "D");
+    b = (a != NULL) ? nodesetTestFindChild(a, BAD_CAST "B") : NULL;
+    c = (b != NULL) ? nodesetTestFindChild(b, BAD_CAST "C") : NULL;
+    if((root == NULL) || (a == NULL) || (b == NULL) || (c == NULL) || (d == NULL)) {
+        testLog("Error: failed to prepare union-after-intersection test data\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* build the list exactly like the xpath2 transform does:
+     * A is the Normal base set, then B is added with Subtraction,
+     * then C is added with Union. The evaluation order (the next
+     * traversal used by xmlSecNodeSetContains) is
+     * A(Normal) -> B(Subtraction) -> C(Union) */
+    nodesA = xmlXPathNodeSetCreate(a);
+    nodesB = xmlXPathNodeSetCreate(b);
+    nodesC = xmlXPathNodeSetCreate(c);
+    if((nodesA == NULL) || (nodesB == NULL) || (nodesC == NULL)) {
+        testLog("Error: failed to create XPath node sets\n");
+        if(nodesA != NULL) { xmlXPathFreeNodeSet(nodesA); }
+        if(nodesB != NULL) { xmlXPathFreeNodeSet(nodesB); }
+        if(nodesC != NULL) { xmlXPathFreeNodeSet(nodesC); }
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    nset = xmlSecNodeSetCreate(doc, nodesA, xmlSecNodeSetNormal);
+    if(nset == NULL) {
+        testLog("Error: xmlSecNodeSetCreate failed\n");
+        xmlXPathFreeNodeSet(nodesA);
+        xmlXPathFreeNodeSet(nodesB);
+        xmlXPathFreeNodeSet(nodesC);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    tmp = xmlSecNodeSetCreate(doc, nodesB, xmlSecNodeSetNormal);
+    if(tmp == NULL) {
+        testLog("Error: xmlSecNodeSetCreate failed\n");
+        xmlXPathFreeNodeSet(nodesB);
+        xmlXPathFreeNodeSet(nodesC);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    tmpNset = xmlSecNodeSetAdd(nset, tmp, xmlSecNodeSetSubtraction);
+    if(tmpNset == NULL) {
+        testLog("Error: xmlSecNodeSetAdd failed for subtraction\n");
+        xmlXPathFreeNodeSet(nodesC);
+        xmlSecNodeSetDestroy(nset);
+        xmlSecNodeSetDestroy(tmp);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    nset = tmpNset;
+
+    tmp = xmlSecNodeSetCreate(doc, nodesC, xmlSecNodeSetNormal);
+    if(tmp == NULL) {
+        testLog("Error: xmlSecNodeSetCreate failed\n");
+        xmlXPathFreeNodeSet(nodesC);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    tmpNset = xmlSecNodeSetAdd(nset, tmp, xmlSecNodeSetUnion);
+    if(tmpNset == NULL) {
+        testLog("Error: xmlSecNodeSetAdd failed for union\n");
+        xmlSecNodeSetDestroy(nset);
+        xmlSecNodeSetDestroy(tmp);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    nset = tmpNset;
+
+    /* the expected set is (A union C) minus B: A and C are members,
+     * B and D are not. A used to be lost because the Union element
+     * overwrote the Normal base set at the head */
+    retA = xmlSecNodeSetContains(nset, a, root);
+    retB = xmlSecNodeSetContains(nset, b, a);
+    retC = xmlSecNodeSetContains(nset, c, b);
+    retD = xmlSecNodeSetContains(nset, d, root);
+    if((retA != 1) || (retB != 0) || (retC != 1) || (retD != 0)) {
+        testLog("Error: union-after-intersection membership is incorrect "
+            "(a=%d b=%d c=%d d=%d)\n", retA, retB, retC, retD);
+        xmlSecNodeSetDestroy(nset);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
     xmlSecNodeSetDestroy(nset);
     xmlFreeDoc(doc);
     testFinishedSuccess();
@@ -452,6 +1078,9 @@ test_nodeset(void) {
 
     testGroupStart("xmlSecNodeSetCreate");
     test_xmlSecNodeSetCreate_destroy_doc_destroy();
+    if(testGroupFinished() != 1) { success = 0; }
+
+    testGroupStart("xmlSecNodeSetContains");
     test_xmlSecNodeSetContains_null_nodeset_allows_node();
     if(testGroupFinished() != 1) { success = 0; }
 
@@ -462,10 +1091,20 @@ test_nodeset(void) {
 
     testGroupStart("xmlSecNodeSetAdd");
     test_xmlSecNodeSetAdd_subtraction_removes_subtree();
+    test_xmlSecNodeSetAdd_union_head_is_absolute_set();
+    test_xmlSecNodeSetAdd_union_after_intersection_keeps_base_set();
     if(testGroupFinished() != 1) { success = 0; }
 
     testGroupStart("xmlSecNodeSetWalk");
     test_xmlSecNodeSetWalk_visits_elements_attributes_and_namespaces();
+    test_xmlSecNodeSetWalk_deduplicates_overlapping_subtrees();
+    test_xmlSecNodeSetWalk_normal_set_visits_each_node_once();
+    test_xmlSecNodeSetWalk_skips_descendants_listed_before_ancestors();
+    test_xmlSecNodeSetWalk_visits_nested_chain_once();
+    test_xmlSecNodeSetWalk_combined_intersection_visits_each_node_once();
+    if(testGroupFinished() != 1) { success = 0; }
+
+    testGroupStart("xmlSecNodeSetDumpTextNodes");
     test_xmlSecNodeSetDumpTextNodes_preserves_document_order();
     if(testGroupFinished() != 1) { success = 0; }
 

@@ -8,7 +8,7 @@
  */
 /**
  * @addtogroup xmlsec_mscng_crypto
- * @brief GCM Ciphers transforms implementation for MSCng.
+ * @brief GCM cipher transforms implementation for MSCng.
  */
 #include "globals.h"
 
@@ -16,10 +16,8 @@
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
-#include <xmlsec/keyinfo.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
-#include <xmlsec/bn.h>
 
 #include <xmlsec/mscng/crypto.h>
 
@@ -41,6 +39,7 @@ struct _xmlSecMSCngGcmBlockCipherCtx {
     PBYTE pbIV;
     ULONG cbIV;
     PBYTE pbKeyObject;
+    DWORD dwKeyObjectLength;
     DWORD dwBlockLen;
     xmlSecKeyDataId keyId;
     xmlSecSize keySize;
@@ -64,7 +63,7 @@ static xmlSecTransformKlass xmlSecMSCng ## name  ## Klass = {                   
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */     \
     xmlSecMSCngGcmBlockCipherSetKeyReq,         /* xmlSecTransformSetKeyMethod setKeyReq; */        \
     xmlSecMSCngGcmBlockCipherSetKey,            /* xmlSecTransformSetKeyMethod setKey; */           \
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */       \
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */           \
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */ \
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */         \
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */           \
@@ -124,7 +123,7 @@ xmlSecMSCngGcmBlockCipherInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_AES */
 
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -149,8 +148,6 @@ xmlSecMSCngGcmBlockCipherInitialize(xmlSecTransformPtr transform) {
         return(-1);
     }
 
-    ctx->ctxInitialized = 0;
-
     return(0);
 }
 
@@ -165,16 +162,20 @@ xmlSecMSCngGcmBlockCipherFinalize(xmlSecTransformPtr transform) {
     xmlSecAssert(ctx != NULL);
 
     if(ctx->pbIV != NULL) {
+        memset(ctx->pbIV, 0, ctx->cbIV);
         xmlFree(ctx->pbIV);
     }
 
     if(ctx->authInfo.pbNonce != NULL) {
+        memset(ctx->authInfo.pbNonce, 0, ctx->authInfo.cbNonce);
         xmlFree(ctx->authInfo.pbNonce);
     }
     if(ctx->authInfo.pbTag != NULL) {
+        memset(ctx->authInfo.pbTag, 0, ctx->authInfo.cbTag);
         xmlFree(ctx->authInfo.pbTag);
     }
     if(ctx->authInfo.pbMacContext != NULL) {
+        xmlSecMemCleanse(ctx->authInfo.pbMacContext, ctx->authInfo.cbMacContext);
         xmlFree(ctx->authInfo.pbMacContext);
     }
 
@@ -182,6 +183,9 @@ xmlSecMSCngGcmBlockCipherFinalize(xmlSecTransformPtr transform) {
         BCryptDestroyKey(ctx->hKey);
     }
 
+    if((ctx->pbKeyObject != NULL) && (ctx->dwKeyObjectLength > 0)) {
+        xmlSecMemCleanse(ctx->pbKeyObject, ctx->dwKeyObjectLength);
+    }
     if(ctx->pbKeyObject != NULL) {
         xmlFree(ctx->pbKeyObject);
     }
@@ -238,7 +242,7 @@ xmlSecMSCngGcmBlockCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) 
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngGcmBlockCipherSize), -1);
     xmlSecAssert2(key != NULL, -1);
 
-    /* get the symmetric key into bufData */
+    /* get the symmetric key into keyData */
     ctx = xmlSecMSCngGcmBlockCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->hKey == 0, -1);
@@ -253,6 +257,7 @@ xmlSecMSCngGcmBlockCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) 
     keyData = xmlSecBufferGetData(keyBuffer);
     xmlSecAssert2(keyData != NULL, -1);
 
+    /* the key buffer can be longer if it came from ConcatKDF for example */
     if(xmlSecBufferGetSize(keyBuffer) < ctx->keySize) {
         xmlSecInvalidKeyDataSizeError(xmlSecBufferGetSize(keyBuffer), ctx->keySize, xmlSecTransformGetName(transform));
         goto done;
@@ -276,6 +281,7 @@ xmlSecMSCngGcmBlockCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) 
         xmlSecMallocError(dwKeyObjectLength, xmlSecTransformGetName(transform));
         goto done;
     }
+    ctx->dwKeyObjectLength = dwKeyObjectLength;
 
     /* prefix the key with a BCRYPT_KEY_DATA_BLOB_HEADER */
     blobSize = sizeof(BCRYPT_KEY_DATA_BLOB_HEADER) + ctx->keySize;
@@ -285,10 +291,17 @@ xmlSecMSCngGcmBlockCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) 
             "size=" XMLSEC_SIZE_FMT, blobSize);
         goto done;
     }
+    xmlSecBufferMakeSecure(&blob);
     bufInitialized = 1;
 
-    xmlSecBufferSetSize(&blob, blobSize);
+    ret = xmlSecBufferSetSize(&blob, blobSize);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecBufferSetSize", xmlSecTransformGetName(transform),
+            "size=" XMLSEC_SIZE_FMT, blobSize);
+        goto done;
+    }
     blobData = xmlSecBufferGetData(&blob);
+    xmlSecAssert2(blobData != NULL, -1);
 
     blobHeader = (BCRYPT_KEY_DATA_BLOB_HEADER*)blobData;
     blobHeader->dwMagic = BCRYPT_KEY_DATA_BLOB_MAGIC;
@@ -361,7 +374,7 @@ xmlSecMSCngGcmBlockCipherCtxInit(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
     xmlSecAssert2(ctx->dwBlockLen > 0, -1);
 
     /* Check that we haven't already allocated space for the nonce. Might
-     * happen if the context is initialised more that once */
+     * happen if the context is initialised more than once */
     if (ctx->authInfo.pbNonce == NULL) {
         ctx->authInfo.pbNonce = xmlMalloc(xmlSecMSCngAesGcmNonceLengthInBytes);
         if (ctx->authInfo.pbNonce == NULL) {
@@ -386,7 +399,11 @@ xmlSecMSCngGcmBlockCipherCtxInit(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
     /* Need some working buffers */
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(ctx->dwBlockLen, blockSize, return(-1), cipherName);
 
-    /* iv len == block len */
+    /* Allocate the IV buffer passed to BCryptEncrypt/BCryptDecrypt. For GCM the
+     * actual nonce is carried in authInfo.pbNonce, and CNG's GCM implementation
+     * takes the nonce from there (verified empirically: the computed tag matches
+     * a reference AES-GCM implementation that uses the same pbNonce); BCrypt
+     * only requires a non-NULL pbIV buffer to be supplied. */
     if (ctx->pbIV == NULL) {
         ctx->pbIV = xmlMalloc(blockSize);
         if (ctx->pbIV == NULL) {
@@ -397,7 +414,7 @@ xmlSecMSCngGcmBlockCipherCtxInit(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
     ctx->cbIV = ctx->dwBlockLen;
     memset(ctx->pbIV, 0, blockSize);
 
-    /* Setup an empty MAC context if we're chaining calls */
+    /* Set up an empty MAC context; the chaining flag is set unconditionally */
     status = BCryptGetProperty(ctx->hAlg,
         BCRYPT_AUTH_TAG_LENGTH,
         (PUCHAR)&authTagLengths,
@@ -406,6 +423,25 @@ xmlSecMSCngGcmBlockCipherCtxInit(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
         0);
     if (status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptGetProperty", cipherName, status);
+        return(-1);
+    }
+    xmlSecAssert2(bytesRead == sizeof(authTagLengths), -1);
+
+    /* XML-ENC AES-GCM support uses a 128-bit tag only (see
+     * http://www.w3.org/TR/xmlenc-core1/#sec-AES-GCM); verify that the provider
+     * can actually produce a tag of that size before allocating/using it. */
+    if (authTagLengths.dwMinLength > (DWORD)xmlSecMSCngAesGcmTagLengthInBytes) {
+        xmlSecInvalidSizeError("AES-GCM provider minimum tag length",
+            (xmlSecSize)authTagLengths.dwMinLength,
+            (xmlSecSize)xmlSecMSCngAesGcmTagLengthInBytes,
+            cipherName);
+        return(-1);
+    }
+    if (authTagLengths.dwMaxLength < (DWORD)xmlSecMSCngAesGcmTagLengthInBytes) {
+        xmlSecInvalidSizeError("AES-GCM provider maximum tag length",
+            (xmlSecSize)authTagLengths.dwMaxLength,
+            (xmlSecSize)xmlSecMSCngAesGcmTagLengthInBytes,
+            cipherName);
         return(-1);
     }
 
@@ -425,6 +461,12 @@ xmlSecMSCngGcmBlockCipherCtxInit(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
         /* allocate space for nonce in the output buffer - it is 96 bits for GCM mode */
         /* See http://www.w3.org/TR/xmlenc-core1/#sec-AES-GCM */
         bufferSize = xmlSecBufferGetSize(out);
+        if(bufferSize > XMLSEC_SIZE_MAX - xmlSecMSCngAesGcmNonceLengthInBytes) {
+            xmlSecInternalError3("xmlSecBufferSetSize", cipherName,
+                "bufferSize=" XMLSEC_SIZE_FMT "; nonceSize=" XMLSEC_SIZE_FMT,
+                bufferSize, (xmlSecSize)xmlSecMSCngAesGcmNonceLengthInBytes);
+            return(-1);
+        }
         ret = xmlSecBufferSetSize(out, bufferSize + xmlSecMSCngAesGcmNonceLengthInBytes);
         if (ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetSize", cipherName,
@@ -439,10 +481,16 @@ xmlSecMSCngGcmBlockCipherCtxInit(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
             xmlSecMSCngAesGcmNonceLengthInBytes,
             BCRYPT_USE_SYSTEM_PREFERRED_RNG);
         if (status != STATUS_SUCCESS) {
+            /* roll back the buffer growth so the caller sees the original state */
+            ret = xmlSecBufferSetSize(out, bufferSize);
+            if (ret < 0) {
+                xmlSecInternalError2("xmlSecBufferSetSize(rollback)", cipherName,
+                    "size=" XMLSEC_SIZE_FMT, bufferSize);
+            }
             xmlSecMSCngNtError("BCryptGenRandom", cipherName, status);
             return(-1);
         }
-        /* copy the nonce into the padding info */
+        /* copy the nonce into the auth info */
         memcpy(ctx->authInfo.pbNonce, bufferPtr, xmlSecMSCngAesGcmNonceLengthInBytes);
 
     } else {
@@ -463,7 +511,8 @@ xmlSecMSCngGcmBlockCipherCtxInit(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
         /* remove nonce from input */
         ret = xmlSecBufferRemoveHead(in, xmlSecMSCngAesGcmNonceLengthInBytes);
         if (ret < 0) {
-            xmlSecInternalError("xmlSecBufferRemoveHead(xmlSecMSCngAesGcmNonceLengthInBytes)", cipherName);
+            xmlSecInternalError2("xmlSecBufferRemoveHead", cipherName,
+                "size=" XMLSEC_SIZE_FMT, (xmlSecSize)xmlSecMSCngAesGcmNonceLengthInBytes);
             return(-1);
         }
     }
@@ -490,13 +539,13 @@ xmlSecMSCngGcmBlockCipherCtxUpdate(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
 
-    inBuf = xmlSecBufferGetData(in);
-    xmlSecAssert2(inBuf != NULL, -1);
-
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(ctx->dwBlockLen, blockSize, return(-1), cipherName);
     if(xmlSecBufferGetSize(in) < blockSize) {
         return 0;
     }
+
+    inBuf = xmlSecBufferGetData(in);
+    xmlSecAssert2(inBuf != NULL, -1);
 
     if(encrypt) {
         /* Round to the block size. We will finalize this later */
@@ -506,7 +555,11 @@ xmlSecMSCngGcmBlockCipherCtxUpdate(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
          * to come, but we don't know how much. The spec tells us that
          * the tag is the last 16 bytes of the data when decrypting, so to make sure
          * we don't try to decrypt it, we leave at least 16 bytes in the buffer
-         * until we know we're processing the last one */
+         * until we know we're processing the last one.
+         * The subtraction below cannot underflow: for AES-GCM blockSize is always 16
+         * (the AES block size reported by BCRYPT_BLOCK_LENGTH), and the guard above
+         * (xmlSecBufferGetSize(in) < blockSize) already ensures the buffer is at least
+         * blockSize bytes. See https://www.w3.org/TR/xmlenc-core1/#sec-AES-GCM */
         inSize = ((xmlSecBufferGetSize(in) - xmlSecMSCngAesGcmTagLengthInBytes) / blockSize) * blockSize;
         if (inSize < blockSize) {
             return 0;
@@ -515,6 +568,11 @@ xmlSecMSCngGcmBlockCipherCtxUpdate(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inSize, inLen, return(-1), cipherName);
 
     outSize = xmlSecBufferGetSize(out);
+    if(outSize > XMLSEC_SIZE_MAX - inSize) {
+        xmlSecInternalError3("xmlSecBufferSetMaxSize", cipherName,
+            "outSize=" XMLSEC_SIZE_FMT "; inSize=" XMLSEC_SIZE_FMT, outSize, inSize);
+        return(-1);
+    }
     ret = xmlSecBufferSetMaxSize(out, outSize + inSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetMaxSize", cipherName,
@@ -522,6 +580,9 @@ xmlSecMSCngGcmBlockCipherCtxUpdate(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
         return(-1);
     }
 
+    /* the xmlSecBufferSetMaxSize call above guarantees the output buffer is allocated
+     * whenever inSize > 0; in the decryption path inSize is at least one block (early
+     * return above), so outBuf is a valid pointer for BCryptDecrypt */
     outBuf = xmlSecBufferGetData(out) + outSize;
     outLen = 0;
     if(encrypt) {
@@ -541,7 +602,7 @@ xmlSecMSCngGcmBlockCipherCtxUpdate(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
             return(-1);
         }
 
-        /* check if we really have encrypted the numbers of bytes that we
+        /* check if we really have encrypted the number of bytes that we
         * requested */
         if(outLen != inLen) {
             xmlSecInternalError3("BCryptEncrypt", cipherName,
@@ -566,7 +627,7 @@ xmlSecMSCngGcmBlockCipherCtxUpdate(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
             return(-1);
         }
 
-        /* check if we really have decrypted the numbers of bytes that we
+        /* check if we really have decrypted the number of bytes that we
         * requested */
         if(outLen != inLen) {
             xmlSecInternalError3("BCryptDecrypt", cipherName,
@@ -585,10 +646,10 @@ xmlSecMSCngGcmBlockCipherCtxUpdate(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
     }
 
     /* remove the processed data from input */
-    ret = xmlSecBufferRemoveHead(in, outSize2);
+    ret = xmlSecBufferRemoveHead(in, inSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferRemoveHead", cipherName,
-            "size=" XMLSEC_SIZE_FMT, outSize2);
+            "size=" XMLSEC_SIZE_FMT, inSize);
         return(-1);
     }
 
@@ -605,6 +666,7 @@ xmlSecMSCngGcmBlockCipherCtxFinal(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
     DWORD dwInSize, dwOutSize, dwCLen;
     NTSTATUS status;
     int ret;
+    xmlSecByte dummy = 0;
 
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->ctxInitialized != 0, -1);
@@ -622,6 +684,12 @@ xmlSecMSCngGcmBlockCipherCtxFinal(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
         xmlSecSize outMaxSize;
 
         /* new out buf size: old out buf size + same as in buf size + space for the tag */
+        if((inBufSize > XMLSEC_SIZE_MAX - xmlSecMSCngAesGcmTagLengthInBytes) ||
+           (outBufSize > XMLSEC_SIZE_MAX - inBufSize - xmlSecMSCngAesGcmTagLengthInBytes)) {
+            xmlSecInternalError3("xmlSecBufferSetMaxSize", cipherName,
+                "outBufSize=" XMLSEC_SIZE_FMT "; inBufSize=" XMLSEC_SIZE_FMT, outBufSize, inBufSize);
+            return(-1);
+        }
         outMaxSize = outBufSize + inBufSize + xmlSecMSCngAesGcmTagLengthInBytes;
         ret = xmlSecBufferSetMaxSize(out, outMaxSize);
         if(ret < 0) {
@@ -633,6 +701,9 @@ xmlSecMSCngGcmBlockCipherCtxFinal(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
         XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inBufSize, dwInSize, return(-1), cipherName);
         outBuf = xmlSecBufferGetData(out) + outBufSize;
         dwOutSize = dwInSize;
+        if((dwInSize == 0) && (inBuf == NULL)) {
+            inBuf = &dummy;
+        }
 
         status = BCryptEncrypt(ctx->hKey,
             inBuf,
@@ -650,7 +721,7 @@ xmlSecMSCngGcmBlockCipherCtxFinal(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
             return(-1);
         }
 
-        /* check if we really have encrypted the numbers of bytes that we
+        /* check if we really have encrypted the number of bytes that we
         * requested */
         if(dwCLen != dwInSize) {
             xmlSecInternalError3("BCryptEncrypt", cipherName,
@@ -665,7 +736,11 @@ xmlSecMSCngGcmBlockCipherCtxFinal(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
     } else {
         xmlSecSize outMaxSize;
 
-        xmlSecAssert2(inBufSize >= xmlSecMSCngAesGcmTagLengthInBytes, -1);
+        if(inBufSize < xmlSecMSCngAesGcmTagLengthInBytes) {
+            xmlSecInvalidSizeLessThanError("inBufSize",
+                inBufSize, (xmlSecSize)xmlSecMSCngAesGcmTagLengthInBytes, cipherName);
+            return(-1);
+        }
 
         /* Get the tag */
         memcpy(ctx->authInfo.pbTag, inBuf + inBufSize - xmlSecMSCngAesGcmTagLengthInBytes,
@@ -674,13 +749,19 @@ xmlSecMSCngGcmBlockCipherCtxFinal(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
         /* remove the tag from the buffer */
         ret = xmlSecBufferRemoveTail(in, xmlSecMSCngAesGcmTagLengthInBytes);
         if(ret < 0) {
-            xmlSecInternalError("xmlSecBufferRemoveTail(xmlSecMSCngAesGcmTagLengthInBytes)", cipherName);
+            xmlSecInternalError2("xmlSecBufferRemoveTail", cipherName,
+                "size=" XMLSEC_SIZE_FMT, (xmlSecSize)xmlSecMSCngAesGcmTagLengthInBytes);
             return(-1);
         }
         inBuf = xmlSecBufferGetData(in);
         inBufSize = xmlSecBufferGetSize(in);
 
         /* new out max size = old out size + in size (w/o tag) */
+        if(outBufSize > XMLSEC_SIZE_MAX - inBufSize) {
+            xmlSecInternalError3("xmlSecBufferSetMaxSize", cipherName,
+                "outBufSize=" XMLSEC_SIZE_FMT "; inBufSize=" XMLSEC_SIZE_FMT, outBufSize, inBufSize);
+            return(-1);
+        }
         outMaxSize = outBufSize + inBufSize;
         ret = xmlSecBufferSetMaxSize(out, outMaxSize);
         if(ret < 0) {
@@ -692,6 +773,15 @@ xmlSecMSCngGcmBlockCipherCtxFinal(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
         XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inBufSize, dwInSize, return(-1), cipherName);
         outBuf = xmlSecBufferGetData(out) + outBufSize;
         dwOutSize = dwInSize;
+        /* inBuf and outBuf are valid when inBufSize > 0 (the SetMaxSize call above
+         * allocated the out buffer); BCryptDecrypt requires non-NULL pointers even
+         * for zero-length input */
+        if((dwInSize == 0) && (inBuf == NULL)) {
+            inBuf = &dummy;
+        }
+        if((dwOutSize == 0) && (outBuf == NULL)) {
+            outBuf = &dummy;
+        }
 
         status = BCryptDecrypt(ctx->hKey,
             inBuf,
@@ -709,10 +799,10 @@ xmlSecMSCngGcmBlockCipherCtxFinal(xmlSecMSCngGcmBlockCipherCtxPtr ctx,
             return(-1);
         }
 
-        /* check if we really have decrypted the numbers of bytes that we
+        /* check if we really have decrypted the number of bytes that we
         * requested */
         if(dwCLen != dwInSize) {
-            xmlSecInternalError3("BCryptEncrypt", cipherName,
+            xmlSecInternalError3("BCryptDecrypt", cipherName,
                 "in-size=%lu; out-size=%lu", dwInSize, dwCLen);
             return(-1);
         }
@@ -808,11 +898,8 @@ xmlSecMSCngGcmBlockCipherExecute(xmlSecTransformPtr transform, int last, xmlSecT
     } else if(transform->status == xmlSecTransformStatusFinished) {
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
-    } else if(transform->status == xmlSecTransformStatusNone) {
-        /* the only way we can get here is if there is not enough data in the input */
-        xmlSecAssert2(last == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 

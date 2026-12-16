@@ -8,12 +8,12 @@
 /**
  * @brief Internal helper functions for key data implementations.
  */
-#ifndef __XMLSEC_KEYSDATA_HELPERS_H__
-#define __XMLSEC_KEYSDATA_HELPERS_H__
+#ifndef XMLSEC_KEYSDATA_HELPERS_H
+#define XMLSEC_KEYSDATA_HELPERS_H
 
 
 #ifndef XMLSEC_PRIVATE
-#error "keysdata_helpers.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "keysdata_helpers.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-crypto libraries"
 #endif /* XMLSEC_PRIVATE */
 
 #include <xmlsec/keysdata.h>
@@ -21,8 +21,10 @@
 #include <xmlsec/transforms.h>
 
 
-XMLSEC_EXPORT void          xmlSecKeyDataDebugDumpImpl(xmlSecKeyDataPtr data, FILE* output);
-XMLSEC_EXPORT void          xmlSecKeyDataDebugXmlDumpImpl(xmlSecKeyDataPtr data, FILE* output);
+XMLSEC_EXPORT void              xmlSecKeyDataDebugDumpImpl      (xmlSecKeyDataPtr data,
+                                                                 FILE* output);
+XMLSEC_EXPORT void              xmlSecKeyDataDebugXmlDumpImpl   (xmlSecKeyDataPtr data,
+                                                                 FILE* output);
 
 /******************************************************************************
  *
@@ -46,7 +48,7 @@ XMLSEC_EXPORT void          xmlSecKeyDataDebugXmlDumpImpl(xmlSecKeyDataPtr data,
  */
 typedef struct _xmlSecKeyDataBinary {
     xmlSecKeyData  keyData;  /**< the key data (xmlSecKeyData). */
-    xmlSecBuffer   buffer;  /**< the key's binary (xmlSecBuffer). */
+    xmlSecBuffer   buffer;  /**< the key's binary value (xmlSecBuffer). */
 } xmlSecKeyDataBinary;
 
 /**
@@ -84,28 +86,30 @@ XMLSEC_EXPORT void              xmlSecKeyDataBinaryValueDebugXmlDump    (xmlSecK
 
 #if !defined(XMLSEC_NO_EC)
 
-/* TODO: do we even need pub_x and pub_y? */
+/**
+ * @brief The EC key value.
+ */
 typedef struct _xmlSecKeyValueEc {
-    xmlChar* curve;
-    xmlSecBuffer pubkey;
-    xmlSecBuffer pub_x;
-    xmlSecBuffer pub_y;
+    xmlChar* curve;  /**< the curve name. */
+    xmlSecBuffer pubkey;  /**< the full public key (compressed or uncompressed). */
+    xmlSecBuffer pub_x;  /**< the public key X coordinate. */
+    xmlSecBuffer pub_y;  /**< the public key Y coordinate. */
 } xmlSecKeyValueEc, *xmlSecKeyValueEcPtr;
 
 /**
- * @brief Creates xmlSecKeyData from #ecValue.
- * @param id the key data data.
+ * @brief Creates xmlSecKeyData from #xmlSecKeyValueEc.
+ * @param id the key data ID.
  * @param ecValue the pointer to input xmlSecKeyValueEc.
- * @return the poitner to xmlSecKeyData or NULL if an error occurs.
+ * @return the pointer to xmlSecKeyData or NULL if an error occurs.
  */
 typedef xmlSecKeyDataPtr       (*xmlSecKeyDataEcRead)                   (xmlSecKeyDataId id,
                                                                          xmlSecKeyValueEcPtr ecValue);
 
 /**
  * @brief Writes xmlSecKeyData to xmlSecKeyValueEc.
- * @param id the key data data.
+ * @param id the key data ID.
  * @param data the pointer to input xmlSecKeyData.
- * @param c the pointer to input xmlSecKeyValueEc.
+ * @param ecValue the pointer to the xmlSecKeyValueEc value struct to be filled by the callback.
  * @return 0 on success or a negative value if an error occurs.
  */
 typedef int                    (*xmlSecKeyDataEcWrite)                  (xmlSecKeyDataId id,
@@ -113,7 +117,7 @@ typedef int                    (*xmlSecKeyDataEcWrite)                  (xmlSecK
                                                                          xmlSecKeyValueEcPtr ecValue);
 
 
-XMLSEC_EXPORT int               xmlSecKeyDataEcPublicKeySplitComponents (xmlSecKeyValueEcPtr ecValue);
+XMLSEC_EXPORT int               xmlSecKeyDataEcPublicKeySplitComponents   (xmlSecKeyValueEcPtr ecValue);
 XMLSEC_EXPORT int               xmlSecKeyDataEcPublicKeyCombineComponents (xmlSecKeyValueEcPtr ecValue);
 
 
@@ -138,26 +142,29 @@ XMLSEC_EXPORT int               xmlSecKeyDataEcXmlWrite                 (xmlSecK
  * Helper functions to read/write RSA keys
  *
   *****************************************************************************/
+/**
+ * @brief The RSA key value.
+ */
 typedef struct _xmlSecKeyValueRsa {
-    xmlSecBuffer   modulus;
-    xmlSecBuffer   publicExponent;
-    xmlSecBuffer   privateExponent;
+    xmlSecBuffer   modulus;  /**< the RSA modulus. */
+    xmlSecBuffer   publicExponent;  /**< the RSA public exponent. */
+    xmlSecBuffer   privateExponent;  /**< the RSA private exponent. */
 } xmlSecKeyValueRsa, *xmlSecKeyValueRsaPtr;
 
 /**
- * @brief Creates xmlSecKeyData from #rsaValue.
- * @param id the key data data.
- * @param dsaValue the pointer to input xmlSecKeyValueRsa.
- * @return the poitner to xmlSecKeyData or NULL if an error occurs.
+ * @brief Creates xmlSecKeyData from #xmlSecKeyValueRsa.
+ * @param id the key data ID.
+ * @param rsaValue the pointer to input xmlSecKeyValueRsa.
+ * @return the pointer to xmlSecKeyData or NULL if an error occurs.
  */
 typedef xmlSecKeyDataPtr       (*xmlSecKeyDataRsaRead)                  (xmlSecKeyDataId id,
                                                                          xmlSecKeyValueRsaPtr rsaValue);
 
 /**
  * @brief Writes xmlSecKeyData to xmlSecKeyValueRsa.
- * @param id the key data data.
+ * @param id the key data ID.
  * @param data the pointer to input xmlSecKeyData.
- * @param dsaValue the pointer to input xmlSecKeyValueRsa.
+ * @param rsaValue the pointer to the xmlSecKeyValueRsa value struct to be filled by the callback.
  * @param writePrivateKey the flag indicating if private key component should be output or not.
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -187,30 +194,33 @@ XMLSEC_EXPORT int               xmlSecKeyDataRsaXmlWrite                (xmlSecK
  * Helper functions to read/write DH keys
  *
   *****************************************************************************/
+/**
+ * @brief The DH key value.
+ */
 typedef struct _xmlSecKeyValueDh {
-    xmlSecBuffer p;
-    xmlSecBuffer q;
-    xmlSecBuffer generator;
-    xmlSecBuffer public;
-    xmlSecBuffer seed;
-    xmlSecBuffer pgenCounter;
+    xmlSecBuffer p;  /**< the DH prime. */
+    xmlSecBuffer q;  /**< the DH subgroup order. */
+    xmlSecBuffer generator;  /**< the DH generator. */
+    xmlSecBuffer public;  /**< the DH public value. */
+    xmlSecBuffer seed;  /**< the DH seed. */
+    xmlSecBuffer pgenCounter;  /**< the DH pgen counter. */
 } xmlSecKeyValueDh, *xmlSecKeyValueDhPtr;
 
 /**
- * @brief Creates xmlSecKeyData from #dhValue.
- * @param id the key data data.
+ * @brief Creates xmlSecKeyData from #xmlSecKeyValueDh.
+ * @param id the key data ID.
  * @param dhValue the pointer to input xmlSecKeyValueDh.
- * @return the poitner to xmlSecKeyData or NULL if an error occurs.
+ * @return the pointer to xmlSecKeyData or NULL if an error occurs.
  */
-typedef xmlSecKeyDataPtr       (*xmlSecKeyDataDhRead)                  (xmlSecKeyDataId id,
+typedef xmlSecKeyDataPtr       (*xmlSecKeyDataDhRead)                   (xmlSecKeyDataId id,
                                                                          xmlSecKeyValueDhPtr dhValue);
 
 /**
  * @brief Writes xmlSecKeyData to xmlSecKeyValueDh.
- * @param id the key data data.
+ * @param id the key data ID.
  * @param data the pointer to input xmlSecKeyData.
- * @param dhValue the pointer to input xmlSecKeyValueDh.
- * @param writePrivateKey the flag indicating if private key component should be output or not.
+ * @param dhValue the pointer to the xmlSecKeyValueDh value struct to be filled by the callback.
+ * @param writePrivateKey not used (the DH key value has no private components).
  * @return 0 on success or a negative value if an error occurs.
  */
 typedef int                    (*xmlSecKeyDataDhWrite)                  (xmlSecKeyDataId id,
@@ -239,28 +249,31 @@ XMLSEC_EXPORT int               xmlSecKeyDataDhXmlWrite                 (xmlSecK
  * Helper functions to read/write DSA keys
  *
   *****************************************************************************/
+/**
+ * @brief The DSA key value.
+ */
 typedef struct _xmlSecKeyValueDsa {
-    xmlSecBuffer p;
-    xmlSecBuffer q;
-    xmlSecBuffer g;
-    xmlSecBuffer x;
-    xmlSecBuffer y;
+    xmlSecBuffer p;  /**< the DSA prime. */
+    xmlSecBuffer q;  /**< the DSA subgroup order. */
+    xmlSecBuffer g;  /**< the DSA generator. */
+    xmlSecBuffer x;  /**< the DSA private value. */
+    xmlSecBuffer y;  /**< the DSA public value. */
 } xmlSecKeyValueDsa, *xmlSecKeyValueDsaPtr;
 
 /**
- * @brief Creates xmlSecKeyData from #dsaValue.
- * @param id the key data data.
+ * @brief Creates xmlSecKeyData from #xmlSecKeyValueDsa.
+ * @param id the key data ID.
  * @param dsaValue the pointer to input xmlSecKeyValueDsa.
- * @return the poitner to xmlSecKeyData or NULL if an error occurs.
+ * @return the pointer to xmlSecKeyData or NULL if an error occurs.
  */
 typedef xmlSecKeyDataPtr       (*xmlSecKeyDataDsaRead)                  (xmlSecKeyDataId id,
                                                                          xmlSecKeyValueDsaPtr dsaValue);
 
 /**
  * @brief Writes xmlSecKeyData to xmlSecKeyValueDsa.
- * @param id the key data data.
+ * @param id the key data ID.
  * @param data the pointer to input xmlSecKeyData.
- * @param dsaValue the pointer to input xmlSecKeyValueDsa.
+ * @param dsaValue the pointer to the xmlSecKeyValueDsa value struct to be filled by the callback.
  * @param writePrivateKey the flag indicating if private key component should be output or not.
  * @return 0 on success or a negative value if an error occurs.
  */
@@ -305,7 +318,7 @@ typedef struct _xmlSecKeyDataKAM {
 XMLSEC_EXPORT xmlSecKeyDataId   xmlSecKeyDataKAMGetKlass           (void);
 
 
-#ifndef XMLSEC_NO_MLKEM
+#if !defined(XMLSEC_NO_MLKEM)
 /**
  * @brief Key Encapsulation data cached in a key object.
  *
@@ -317,28 +330,19 @@ XMLSEC_EXPORT xmlSecKeyDataId   xmlSecKeyDataKAMGetKlass           (void);
 
  */
 typedef struct _xmlSecKeyDataKEM {
-    xmlSecKeyData   keyData;
+    xmlSecKeyData   keyData;          /**< base key data (MUST be first) */
     xmlSecKeyPtr    encapsulationKey; /**< recipient public key (encrypt) or private key (decrypt) */
-    xmlSecBuffer    ciphertext;   /**< KEM ciphertext from/to enc:CipherData/enc:CipherValue */
+    xmlSecBuffer    ciphertext;          /**< KEM ciphertext from/to enc:CipherData/enc:CipherValue */
 } xmlSecKeyDataKEM;
 
-#define xmlSecKeyDataKEMId \
-        xmlSecKeyDataKEMGetKlass()
-XMLSEC_EXPORT xmlSecKeyDataId           xmlSecKeyDataKEMGetKlass         (void);
-XMLSEC_EXPORT xmlSecKeyPtr              xmlSecKeyDataKEMGetRecipientKey  (xmlSecKeyDataPtr data);
-XMLSEC_EXPORT xmlSecBufferPtr           xmlSecKeyDataKEMGetCiphertext    (xmlSecKeyDataPtr data);
-XMLSEC_EXPORT int                       xmlSecKeyDataKEMSetCiphertext    (xmlSecKeyDataPtr data,
-                                                                          const xmlSecByte* buf,
-                                                                          xmlSecSize bufSize);
-XMLSEC_EXPORT int                       xmlSecKeyDataKEMNodeRead         (xmlSecKeyDataPtr data,
-                                                                          xmlNodePtr node,
-                                                                          xmlSecTransformPtr kemTransform,
-                                                                          xmlSecTransformCtxPtr transformCtx);
-XMLSEC_EXPORT int                       xmlSecKeyDataKEMNodeWrite        (xmlSecKeyDataPtr data,
-                                                                          xmlNodePtr node,
-                                                                          xmlSecTransformPtr kemTransform,
-                                                                          xmlSecTransformCtxPtr transformCtx);
+#define xmlSecKeyDataKEMId      xmlSecKeyDataKEMGetKlass()
+XMLSEC_EXPORT xmlSecKeyDataId   xmlSecKeyDataKEMGetKlass        (void);
+XMLSEC_EXPORT xmlSecKeyPtr      xmlSecKeyDataKEMGetRecipientKey (xmlSecKeyDataPtr data);
+XMLSEC_EXPORT xmlSecBufferPtr   xmlSecKeyDataKEMGetCiphertext   (xmlSecKeyDataPtr data);
+XMLSEC_EXPORT int               xmlSecKeyDataKEMSetCiphertext   (xmlSecKeyDataPtr data,
+                                                                 const xmlSecByte* buf,
+                                                                 xmlSecSize bufSize);
 
 #endif /* !defined(XMLSEC_NO_MLKEM) */
 
-#endif /* __XMLSEC_KEYSDATA_HELPERS_H__ */
+#endif /* XMLSEC_KEYSDATA_HELPERS_H */

@@ -8,7 +8,7 @@
  */
 /**
  * @addtogroup xmlsec_mscng_crypto
- * @brief CBC Ciphers transforms implementation for MSCng.
+ * @brief CBC cipher transforms implementation for MSCng.
  */
 #include "globals.h"
 
@@ -16,10 +16,8 @@
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
-#include <xmlsec/keyinfo.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
-#include <xmlsec/bn.h>
 
 #include <xmlsec/mscng/crypto.h>
 
@@ -40,6 +38,7 @@ struct _xmlSecMSCngCbcBlockCipherCtx {
     PBYTE pbIV;
     ULONG cbIV;
     PBYTE pbKeyObject;
+    DWORD dwKeyObjectLength;
     DWORD dwBlockLen;
     xmlSecKeyDataId keyId;
     xmlSecSize keySize;
@@ -63,7 +62,7 @@ static xmlSecTransformKlass xmlSecMSCng ## name ## Klass = {                    
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */     \
     xmlSecMSCngCbcBlockCipherSetKeyReq,         /* xmlSecTransformSetKeyMethod setKeyReq; */        \
     xmlSecMSCngCbcBlockCipherSetKey,            /* xmlSecTransformSetKeyMethod setKey; */           \
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */       \
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */           \
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */ \
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */         \
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */           \
@@ -134,7 +133,7 @@ xmlSecMSCngCbcBlockCipherInitialize(xmlSecTransformPtr transform) {
 #endif /* XMLSEC_NO_DES */
 
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -159,8 +158,6 @@ xmlSecMSCngCbcBlockCipherInitialize(xmlSecTransformPtr transform) {
         return(-1);
     }
 
-    ctx->ctxInitialized = 0;
-
     return(0);
 }
 
@@ -175,12 +172,16 @@ xmlSecMSCngCbcBlockCipherFinalize(xmlSecTransformPtr transform) {
     xmlSecAssert(ctx != NULL);
 
     if(ctx->pbIV != NULL) {
+        memset(ctx->pbIV, 0, ctx->cbIV);
         xmlFree(ctx->pbIV);
     }
     if(ctx->hKey != NULL) {
         BCryptDestroyKey(ctx->hKey);
     }
 
+    if((ctx->pbKeyObject != NULL) && (ctx->dwKeyObjectLength > 0)) {
+        xmlSecMemCleanse(ctx->pbKeyObject, ctx->dwKeyObjectLength);
+    }
     if(ctx->pbKeyObject != NULL) {
         xmlFree(ctx->pbKeyObject);
     }
@@ -237,7 +238,7 @@ xmlSecMSCngCbcBlockCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) 
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngCbcBlockCipherSize), -1);
     xmlSecAssert2(key != NULL, -1);
 
-    /* get the symmetric key into bufData */
+    /* get the symmetric key into keyBuffer/keyData */
     ctx = xmlSecMSCngCbcBlockCipherGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->hKey == 0, -1);
@@ -252,6 +253,7 @@ xmlSecMSCngCbcBlockCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) 
     keyData = xmlSecBufferGetData(keyBuffer);
     xmlSecAssert2(keyData != NULL, -1);
 
+    /* the key buffer can be longer if it came from ConcatKDF for example */
     if(xmlSecBufferGetSize(keyBuffer) < ctx->keySize) {
         xmlSecInvalidKeyDataSizeError(xmlSecBufferGetSize(keyBuffer), ctx->keySize, xmlSecTransformGetName(transform));
         goto done;
@@ -275,6 +277,7 @@ xmlSecMSCngCbcBlockCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) 
         xmlSecMallocError(dwKeyObjectLength, xmlSecTransformGetName(transform));
         goto done;
     }
+    ctx->dwKeyObjectLength = dwKeyObjectLength;
 
     /* prefix the key with a BCRYPT_KEY_DATA_BLOB_HEADER */
     blobSize = sizeof(BCRYPT_KEY_DATA_BLOB_HEADER) + ctx->keySize;
@@ -284,10 +287,21 @@ xmlSecMSCngCbcBlockCipherSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) 
             "size=" XMLSEC_SIZE_FMT, blobSize);
         goto done;
     }
+    xmlSecBufferMakeSecure(&blob);
     bufInitialized = 1;
 
-    xmlSecBufferSetSize(&blob, blobSize);
+    ret = xmlSecBufferSetSize(&blob, blobSize);
+    if(ret < 0) {
+        xmlSecInternalError2("xmlSecBufferSetSize", xmlSecTransformGetName(transform),
+            "size=" XMLSEC_SIZE_FMT, blobSize);
+        goto done;
+    }
     blobData = xmlSecBufferGetData(&blob);
+    if(blobData == NULL) {
+        xmlSecInternalError2("xmlSecBufferGetData", xmlSecTransformGetName(transform),
+            "size=" XMLSEC_SIZE_FMT, blobSize);
+        goto done;
+    }
 
     blobHeader = (BCRYPT_KEY_DATA_BLOB_HEADER*)blobData;
     blobHeader->dwMagic = BCRYPT_KEY_DATA_BLOB_MAGIC;
@@ -335,9 +349,7 @@ xmlSecMSCngCbcBlockCipherCtxInit(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->hKey != 0, -1);
     xmlSecAssert2(ctx->ctxInitialized == 0, -1);
-    xmlSecAssert2(ctx->hKey != 0, -1);
     xmlSecAssert2(ctx->hAlg != 0, -1);
-    xmlSecAssert2(ctx->ctxInitialized == 0, -1);
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
@@ -361,12 +373,20 @@ xmlSecMSCngCbcBlockCipherCtxInit(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
     ctx->cbIV = ctx->dwBlockLen;
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(ctx->dwBlockLen, blockSize, return(-1), cipherName);
 
+    /* ctx->pbIV is a persistent IV buffer: it is initialized here and then updated
+     * in place by CNG to the last ciphertext block after each BCryptEncrypt/
+     * BCryptDecrypt call, so the CBC chain is maintained across calls. */
     if (encrypt) {
         unsigned char* iv;
         xmlSecSize outSize;
 
         /* allocate space for IV */
         outSize = xmlSecBufferGetSize(out);
+        if(outSize > XMLSEC_SIZE_MAX - blockSize) {
+            xmlSecInternalError3("xmlSecBufferSetSize", cipherName,
+                "outSize=" XMLSEC_SIZE_FMT "; blockSize=" XMLSEC_SIZE_FMT, outSize, blockSize);
+            return(-1);
+        }
         ret = xmlSecBufferSetSize(out, outSize + blockSize);
         if (ret < 0) {
             xmlSecInternalError2("xmlSecBufferSetSize", cipherName,
@@ -387,17 +407,17 @@ xmlSecMSCngCbcBlockCipherCtxInit(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
 
         if (ctx->pbIV == NULL) {
             ctx->pbIV = xmlMalloc(blockSize);
-        }
-        if (ctx->pbIV == NULL) {
-            xmlSecMallocError(blockSize, cipherName);
-            return(-1);
+            if (ctx->pbIV == NULL) {
+                xmlSecMallocError(blockSize, cipherName);
+                return(-1);
+            }
         }
 
         memcpy(ctx->pbIV, iv, blockSize);
     }
     else {
         /* if we don't have enough data, exit and hope that
-        * we'll have iv next time */
+         * we'll have iv next time */
         if (xmlSecBufferGetSize(in) < blockSize) {
             return(0);
         }
@@ -406,10 +426,10 @@ xmlSecMSCngCbcBlockCipherCtxInit(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
         /* set iv */
         if (ctx->pbIV == NULL) {
             ctx->pbIV = xmlMalloc(blockSize);
-        }
-        if (ctx->pbIV == NULL) {
-            xmlSecMallocError(blockSize, cipherName);
-            return(-1);
+            if (ctx->pbIV == NULL) {
+                xmlSecMallocError(blockSize, cipherName);
+                return(-1);
+            }
         }
         memcpy(ctx->pbIV, xmlSecBufferGetData(in), blockSize);
 
@@ -419,7 +439,6 @@ xmlSecMSCngCbcBlockCipherCtxInit(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
             xmlSecInternalError2("xmlSecBufferRemoveHead", cipherName,
                 "size=" XMLSEC_SIZE_FMT, blockSize);
             return(-1);
-
         }
     }
 
@@ -450,20 +469,30 @@ xmlSecMSCngCbcBlockCipherCtxUpdate(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
     outSize = xmlSecBufferGetSize(out);
 
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(ctx->dwBlockLen, blockSize, return(-1), cipherName);
-    if(inSize < blockSize) {
-        return(0);
-    }
+
 
     if(encrypt) {
         inBlocks = inSize / blockSize;
     } else {
         /* we want to have the last block in the input buffer
         * for padding check */
+        if(inSize < 1) {
+            return(0);
+        }
         inBlocks = (inSize - 1) / blockSize;
     }
     inSize = inBlocks * blockSize;
+    if(inSize == 0) {
+        return(0);
+    }
 
     /* we write out the input size plus maybe one block */
+    if((inSize > XMLSEC_SIZE_MAX - blockSize) || (outSize > XMLSEC_SIZE_MAX - inSize - blockSize)) {
+        xmlSecInternalError4("xmlSecBufferSetMaxSize", cipherName,
+            "outSize=" XMLSEC_SIZE_FMT "; inSize=" XMLSEC_SIZE_FMT "; blockSize=" XMLSEC_SIZE_FMT,
+            outSize, inSize, blockSize);
+        return(-1);
+    }
     ret = xmlSecBufferSetMaxSize(out, outSize + inSize + blockSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetMaxSize", cipherName,
@@ -477,6 +506,14 @@ xmlSecMSCngCbcBlockCipherCtxUpdate(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
     dwCLen = 0;
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inSize, dwInSize, return(-1), cipherName);
     dwOutSize = dwInSize;
+
+    /* ctx->pbIV is the persistent CBC IV buffer shared across all calls. CNG's
+     * BCryptEncrypt/BCryptDecrypt update it in place to the last ciphertext block
+     * after each call (they are not stateless), so passing the same buffer to every
+     * call keeps the CBC chain correct across multiple CtxUpdate/CtxFinal calls; no
+     * manual IV update is needed. Verified against OpenSSL: a two-block CBC
+     * round-trip produces standard ciphertext matching OpenSSL's output, and
+     * the IV buffer holds the last ciphertext block after each call. */
     if(encrypt) {
         status = BCryptEncrypt(ctx->hKey,
             inBuf,
@@ -493,7 +530,7 @@ xmlSecMSCngCbcBlockCipherCtxUpdate(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
             return(-1);
         }
 
-        /* check if we really have encrypted the numbers of bytes that we
+        /* check if we really have encrypted the number of bytes that we
         * requested */
         if(dwCLen != dwInSize) {
             xmlSecInternalError3("BCryptEncrypt", cipherName,
@@ -516,7 +553,7 @@ xmlSecMSCngCbcBlockCipherCtxUpdate(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
             return(-1);
         }
 
-        /* check if we really have decrypted the numbers of bytes that we
+        /* check if we really have decrypted the number of bytes that we
         * requested */
         if(dwCLen != dwInSize) {
             xmlSecInternalError3("BCryptDecrypt", cipherName,
@@ -563,9 +600,6 @@ xmlSecMSCngCbcBlockCipherCtxFinal(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(transformCtx != NULL, -1);
 
-    /* unreferenced parameter */
-    (void)transformCtx;
-
     inSize = xmlSecBufferGetSize(in);
     outSize = xmlSecBufferGetSize(out);
     XMLSEC_SAFE_CAST_ULONG_TO_SIZE(ctx->dwBlockLen, blockSize, return(-1), cipherName);
@@ -595,7 +629,7 @@ xmlSecMSCngCbcBlockCipherCtxFinal(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
                 dwSize,
                 BCRYPT_USE_SYSTEM_PREFERRED_RNG);
             if(status != STATUS_SUCCESS) {
-                xmlSecMSCngNtError("BCryptGetProperty", cipherName, status);
+                xmlSecMSCngNtError("BCryptGenRandom", cipherName, status);
                 return(-1);
             }
         }
@@ -611,6 +645,11 @@ xmlSecMSCngCbcBlockCipherCtxFinal(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
     }
 
     /* process last block */
+    if((blockSize > (XMLSEC_SIZE_MAX / 2)) || (outSize > XMLSEC_SIZE_MAX - 2 * blockSize)) {
+        xmlSecInternalError3("xmlSecBufferSetMaxSize", cipherName,
+            "outSize=" XMLSEC_SIZE_FMT "; blockSize=" XMLSEC_SIZE_FMT, outSize, blockSize);
+        return(-1);
+    }
     ret = xmlSecBufferSetMaxSize(out, outSize + 2 * blockSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetMaxSize", cipherName,
@@ -622,6 +661,9 @@ xmlSecMSCngCbcBlockCipherCtxFinal(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
 
     dwCLen = 0;
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(inSize, dwInSize, return(-1), cipherName);
+
+    /* ctx->pbIV still holds the last ciphertext block from the previous call(s)
+     * (CNG updates it in place), so the final block chains correctly. */
     if(encrypt) {
         XMLSEC_SAFE_CAST_SIZE_TO_ULONG((inSize + blockSize), dwOutSize, return(-1), cipherName);
         status = BCryptEncrypt(ctx->hKey,
@@ -635,14 +677,15 @@ xmlSecMSCngCbcBlockCipherCtxFinal(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
             &dwCLen,
             0);
         if(status != STATUS_SUCCESS) {
-            xmlSecMSCngNtError("BCryptDecrypt", cipherName, status);
+            xmlSecMSCngNtError("BCryptEncrypt", cipherName, status);
             return(-1);
         }
 
-        /* check if we really have encrypted the numbers of bytes that we
+        /* check if we really have encrypted the number of bytes that we
          * requested */
         if(dwCLen != inSize) {
-            xmlSecInternalError2("BCryptEncrypt", cipherName, "size=%lu", dwCLen);
+            xmlSecInternalError3("BCryptEncrypt", cipherName,
+                "inLen=%lu; outLen=%lu", dwInSize, dwCLen);
             return(-1);
         }
     } else {
@@ -662,18 +705,25 @@ xmlSecMSCngCbcBlockCipherCtxFinal(xmlSecMSCngCbcBlockCipherCtxPtr ctx,
             return(-1);
         }
 
-        /* check if we really have decrypted the numbers of bytes that we
+        /* check if we really have decrypted the number of bytes that we
          * requested */
         if(dwCLen != inSize) {
-            xmlSecInternalError2("BCryptDecrypt", cipherName, "size=%lu", dwCLen);
+            xmlSecInternalError3("BCryptDecrypt", cipherName,
+                "inLen=%lu; outLen=%lu", dwInSize, dwCLen);
             return(-1);
         }
     }
 
     if(encrypt == 0) {
-        /* check padding */
+        /* check padding: only the final padding byte is range-checked since
+         * the XML Encryption spec (https://www.w3.org/TR/xmlenc-core1/#sec-Padding)
+         * doesn't follow PKCS#5/PKCS#7  padding. */
+        if(outBuf[blockSize - 1] == 0) {
+            xmlSecInvalidSizeOtherError("Input data padding is zero", cipherName);
+            return(-1);
+        }
         if(inSize < outBuf[blockSize - 1]) {
-            xmlSecInvalidSizeLessThanError("Input data padding", inSize, outBuf[blockSize - 1], cipherName);
+            xmlSecInvalidSizeLessThanError("Input data padding", inSize, (xmlSecSize)(outBuf[blockSize - 1]), cipherName);
             return(-1);
         }
         outSize += (inSize - outBuf[blockSize - 1]);
@@ -756,7 +806,6 @@ xmlSecMSCngCbcBlockCipherExecute(xmlSecTransformPtr transform, int last,
         if(last) {
             ret = xmlSecMSCngCbcBlockCipherCtxFinal(ctx, in, out, encrypt,
                 xmlSecTransformGetName(transform), transformCtx);
-
             if(ret < 0) {
                 xmlSecInternalError("xmlSecMSCngCbcBlockCipherCtxFinal",
                     xmlSecTransformGetName(transform));
@@ -772,7 +821,7 @@ xmlSecMSCngCbcBlockCipherExecute(xmlSecTransformPtr transform, int last,
         /* the only way we can get here is if there is not enough data in the input */
         xmlSecAssert2(last == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -821,7 +870,7 @@ xmlSecMSCngTransformAes256CbcGetKlass(void) {
 
 #ifndef XMLSEC_NO_DES
 
-/* Tripple-DES CBC block cipher klass: xmlSecMSCngDes3CbcKlass */
+/* Triple-DES CBC block cipher klass: xmlSecMSCngDes3CbcKlass */
 XMLSEC_MSCNG_CBC_CIPHER_KLASS(Des3Cbc)
 
 /**

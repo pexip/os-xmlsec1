@@ -50,7 +50,7 @@ the necessary cryptographic operations.
 </dsig:Signature>
 ```
 
-###  Example: Creating dynamic signature template
+### Example: Creating a dynamic signature template
 
 ```c
 /**
@@ -66,18 +66,22 @@ create_signature_template(xmlDocPtr doc){
 
     assert(doc);
 
-    /* create signature template for RSA-SHA1 enveloped signature */
-    signNode = xmlSecTmplSignatureCreate(doc, xmlSecTransformExclC14NId, xmlSecTransformRsaSha1Id, NULL);
+    /* create signature template for RSA-SHA256 enveloped signature */
+    signNode = xmlSecTmplSignatureCreate(doc, xmlSecTransformExclC14NId, xmlSecTransformRsaSha256Id, NULL);
     if(signNode == NULL) {
         fprintf(stderr, "Error: failed to create signature template\n");
         return(NULL);
     }
 
     /* add <dsig:Signature/> node to the doc */
-    xmlAddChild(xmlDocGetRootElement(doc), signNode);
+    if(xmlAddChild(xmlDocGetRootElement(doc), signNode) == NULL) {
+        fprintf(stderr, "Error: failed to add signature node to the document\n");
+        xmlFreeNode(signNode);
+        return(NULL);
+    }
 
     /* add <dsig:Reference/> node */
-    refNode = xmlSecTmplSignatureAddReference(signNode, xmlSecTransformSha1Id, NULL, BAD_CAST "", NULL);
+    refNode = xmlSecTmplSignatureAddReference(signNode, xmlSecTransformSha256Id, NULL, BAD_CAST "", NULL);
     if(refNode == NULL) {
         fprintf(stderr, "Error: failed to add reference to signature template\n");
         return(NULL);
@@ -116,7 +120,7 @@ difference is that some nodes (for example,
 are empty. The XML Security Library fills these nodes after performing
 the necessary cryptographic operations.
 
-### XML Encryption structure
+### XML Encryption template structure
 
 ```xml
 <enc:EncryptedData Id? Type? MimeType? Encoding?>
@@ -166,22 +170,27 @@ create_encryption_template(xmlDocPtr doc) {
     /* add <enc:CipherValue/> node */
     if(xmlSecTmplEncDataEnsureCipherValue(encDataNode) == NULL) {
         fprintf(stderr, "Error: failed to add CipherValue node\n");
-        return(NULL);
+        goto done;
     }
 
-    /* add <dsig:KeyInfo/> and <dsig:KeyName/> nodes to put key name in the signed document */
+    /* add <dsig:KeyInfo/> and <dsig:KeyName/> nodes to put key name in the encrypted document */
     keyInfoNode = xmlSecTmplEncDataEnsureKeyInfo(encDataNode, NULL);
     if(keyInfoNode == NULL) {
         fprintf(stderr, "Error: failed to add key info\n");
-        return(NULL);
+        goto done;
     }
     if(xmlSecTmplKeyInfoAddKeyName(keyInfoNode, NULL) == NULL) {
         fprintf(stderr, "Error: failed to add key name\n");
-        return(NULL);
+        goto done;
     }
 
-    /* done */
+    /* success */
     return(encDataNode);
+
+done:
+    /* free the partially created template node and its subtree */
+    xmlFreeNode(encDataNode);
+    return(NULL);
 }
 ```
 [Full program listing](../examples/encrypt2.md)

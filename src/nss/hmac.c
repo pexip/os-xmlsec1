@@ -85,18 +85,6 @@ static int      xmlSecNssHmacExecute                    (xmlSecTransformPtr tran
 static int
 xmlSecNssHmacCheckId(xmlSecTransformPtr transform) {
 
-#ifndef XMLSEC_NO_MD5
-    if(xmlSecTransformCheckId(transform, xmlSecNssTransformHmacMd5Id)) {
-        return(1);
-    }
-#endif /* XMLSEC_NO_MD5 */
-
-#ifndef XMLSEC_NO_RIPEMD160
-    if(xmlSecTransformCheckId(transform, xmlSecNssTransformHmacRipemd160Id)) {
-        return(1);
-    }
-#endif /* XMLSEC_NO_RIPEMD160 */
-
 #ifndef XMLSEC_NO_SHA1
     if(xmlSecTransformCheckId(transform, xmlSecNssTransformHmacSha1Id)) {
         return(1);
@@ -142,18 +130,6 @@ xmlSecNssHmacInitialize(xmlSecTransformPtr transform) {
     xmlSecAssert2(ctx != NULL, -1);
     memset(ctx, 0, sizeof(xmlSecNssHmacCtx));
 
-#ifndef XMLSEC_NO_MD5
-    if(xmlSecTransformCheckId(transform, xmlSecNssTransformHmacMd5Id)) {
-        ctx->digestType = CKM_MD5_HMAC;
-    } else
-#endif /* XMLSEC_NO_MD5 */
-
-#ifndef XMLSEC_NO_RIPEMD160
-    if(xmlSecTransformCheckId(transform, xmlSecNssTransformHmacRipemd160Id)) {
-        ctx->digestType = CKM_RIPEMD160_HMAC;
-    } else
-#endif /* XMLSEC_NO_RIPEMD160 */
-
 #ifndef XMLSEC_NO_SHA1
     if(xmlSecTransformCheckId(transform, xmlSecNssTransformHmacSha1Id)) {
         ctx->digestType = CKM_SHA_1_HMAC;
@@ -186,7 +162,7 @@ xmlSecNssHmacInitialize(xmlSecTransformPtr transform) {
 
     /* not found */
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
     return(0);
@@ -205,7 +181,7 @@ xmlSecNssHmacFinalize(xmlSecTransformPtr transform) {
     if(ctx->digestCtx != NULL) {
         PK11_DestroyContext(ctx->digestCtx, PR_TRUE);
     }
-    memset(ctx, 0, sizeof(xmlSecNssHmacCtx));
+    xmlSecMemCleanse(ctx, sizeof(xmlSecNssHmacCtx));
 }
 
 static int
@@ -217,7 +193,7 @@ xmlSecNssHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecNssHmacCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssHmacSize), -1);
     xmlSecAssert2(node!= NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecNssHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -228,14 +204,14 @@ xmlSecNssHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
             xmlSecTransformGetName(transform));
         return(-1);
     }
-    xmlSecAssert2(XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(ctx->dgstSizeInBits) <= XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
+    xmlSecAssert2(XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits) <= XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
 
     return(0);
 }
 
 
 static int
-xmlSecNssHmacSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecNssHmacSetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecNssHmacCtxPtr ctx;
 
     xmlSecAssert2(xmlSecNssHmacCheckId(transform), -1);
@@ -262,9 +238,10 @@ xmlSecNssHmacSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     xmlSecNssHmacCtxPtr ctx;
     xmlSecKeyDataPtr value;
     xmlSecBufferPtr buffer;
+    xmlSecByte* bufferData;
     xmlSecSize bufferSize;
     SECItem keyItem = { siBuffer, NULL, 0 };
-    SECItem ignore = { siBuffer, NULL, 0 };
+    SECItem ignore;
     PK11SlotInfo* slot;
     PK11SymKey* symKey;
 
@@ -284,16 +261,18 @@ xmlSecNssHmacSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     buffer = xmlSecKeyDataBinaryValueGetBuffer(value);
     xmlSecAssert2(buffer != NULL, -1);
 
+    bufferData = xmlSecBufferGetData(buffer);
     bufferSize = xmlSecBufferGetSize(buffer);
-    if(bufferSize <= 0) {
+    if((bufferData == NULL) || (bufferSize <= 0)) {
         xmlSecInvalidZeroKeyDataSizeError(xmlSecTransformGetName(transform));
         return(-1);
     }
 
-    memset(&ignore, 0, sizeof(ignore));
-    memset(&keyItem, 0, sizeof(keyItem));
-    keyItem.data = xmlSecBufferGetData(buffer);
+    keyItem.data = bufferData;
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(bufferSize, keyItem.len, return(-1), xmlSecTransformGetName(transform));
+
+    memset(&ignore, 0, sizeof(ignore));
+    ignore.type = siBuffer;
 
     slot = PK11_GetBestSlot(ctx->digestType, NULL);
     if(slot == NULL) {
@@ -334,7 +313,7 @@ xmlSecNssHmacVerify(xmlSecTransformPtr transform,
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecNssHmacSize), -1);
     xmlSecAssert2(transform->status == xmlSecTransformStatusFinished, -1);
     xmlSecAssert2(data != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecNssHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -425,9 +404,9 @@ xmlSecNssHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxP
             }
 
             /* HMACOutputLength can only truncate the digest, not extend it past the bytes we have */
-            if(XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(ctx->dgstSizeInBits) > dgstSize) {
+            if(XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits) > dgstSize) {
                 xmlSecInvalidSizeMoreThanError("HMAC output length",
-                    XMLSEC_TRANSFORM_HMAC_BITS_TO_BYTES(ctx->dgstSizeInBits), dgstSize,
+                    XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits), dgstSize,
                     xmlSecTransformGetName(transform));
                 return(-1);
             }
@@ -446,7 +425,7 @@ xmlSecNssHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxP
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -468,7 +447,7 @@ static xmlSecTransformKlass xmlSecNssHmac ## name ## Klass = {                  
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */         \
     xmlSecNssHmacSetKeyReq,                     /* xmlSecTransformSetKeyReqMethod setKeyReq; */         \
     xmlSecNssHmacSetKey,                        /* xmlSecTransformSetKeyMethod setKey; */               \
-    xmlSecNssHmacVerify,                        /* xmlSecTransformValidateMethod validate; */           \
+    xmlSecNssHmacVerify,                        /* xmlSecTransformVerifyMethod verify; */               \
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */     \
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */             \
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */               \
@@ -482,42 +461,6 @@ static xmlSecTransformKlass xmlSecNssHmac ## name ## Klass = {                  
 #define XMLSEC_NSS_HMAC_KLASS(name)                                                                     \
     XMLSEC_NSS_HMAC_KLASS_EX(name, xmlSecNssHmacNodeRead)
 
-
-#ifndef XMLSEC_NO_RIPEMD160
-/******************************************************************************
- *
- * HMAC Ripemd160
- *
-  *****************************************************************************/
-XMLSEC_NSS_HMAC_KLASS(Ripemd160)
-
-/**
- * @brief The HMAC-RIPEMD160 transform klass.
- * @return the HMAC-RIPEMD160 transform klass.
- */
-xmlSecTransformId
-xmlSecNssTransformHmacRipemd160GetKlass(void) {
-    return(&xmlSecNssHmacRipemd160Klass);
-}
-#endif /* XMLSEC_NO_RIPEMD160 */
-
-#ifndef XMLSEC_NO_MD5
-/******************************************************************************
- *
- * HMAC MD5
- *
-  *****************************************************************************/
-XMLSEC_NSS_HMAC_KLASS(Md5)
-
-/**
- * @brief The HMAC-MD5 transform klass.
- * @return the HMAC-MD5 transform klass.
- */
-xmlSecTransformId
-xmlSecNssTransformHmacMd5GetKlass(void) {
-    return(&xmlSecNssHmacMd5Klass);
-}
-#endif /* XMLSEC_NO_MD5 */
 
 #ifndef XMLSEC_NO_SHA1
 /******************************************************************************
@@ -608,5 +551,10 @@ xmlSecNssTransformHmacSha512GetKlass(void) {
     return(&xmlSecNssHmacSha512Klass);
 }
 #endif /* XMLSEC_NO_SHA512 */
+
+#else /* XMLSEC_NO_HMAC */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_HMAC */

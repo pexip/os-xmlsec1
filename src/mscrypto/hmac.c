@@ -12,8 +12,6 @@
 #ifndef XMLSEC_NO_HMAC
 #include "globals.h"
 
-#include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
 
 #include <xmlsec/xmlsec.h>
@@ -63,7 +61,7 @@ struct _xmlSecMSCryptoHmacCtx {
     HCRYPTHASH      mscHash;
     unsigned char   dgst[XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE];
     xmlSecSize      dgstSize;
-    xmlSecSize      dgstSizeInBits;   /* dgst size in bytes */
+    xmlSecSize      dgstSizeInBits;   /* dgst size in bits */
     int             ctxInitialized;
 };
 
@@ -196,7 +194,7 @@ xmlSecMSCryptoHmacInitialize(xmlSecTransformPtr transform) {
 
     /* not found */
     {
-        xmlSecInvalidTransfromError(transform)
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -229,16 +227,28 @@ xmlSecMSCryptoHmacFinalize(xmlSecTransformPtr transform) {
     xmlSecAssert(ctx != NULL);
 
     if(ctx->mscHash != 0) {
-        CryptDestroyHash(ctx->mscHash);
+        if (!CryptDestroyHash(ctx->mscHash)) {
+            xmlSecMSCryptoError("CryptDestroyHash", NULL);
+            /* teardown: best-effort, nothing else can be done in a void finalize */
+        }
     }
-    if (ctx->cryptKey) {
-        CryptDestroyKey(ctx->cryptKey);
+    if (ctx->cryptKey != 0) {
+        if (!CryptDestroyKey(ctx->cryptKey)) {
+            xmlSecMSCryptoError("CryptDestroyKey", NULL);
+            /* teardown: best-effort */
+        }
     }
-    if (ctx->pubPrivKey) {
-        CryptDestroyKey(ctx->pubPrivKey);
+    if (ctx->pubPrivKey != 0) {
+        if (!CryptDestroyKey(ctx->pubPrivKey)) {
+            xmlSecMSCryptoError("CryptDestroyKey", NULL);
+            /* teardown: best-effort */
+        }
     }
     if(ctx->provider != 0) {
-        CryptReleaseContext(ctx->provider, 0);
+        if (!CryptReleaseContext(ctx->provider, 0)) {
+            xmlSecMSCryptoError("CryptReleaseContext", NULL);
+            /* teardown: best-effort */
+        }
     }
 
     memset(ctx, 0, sizeof(xmlSecMSCryptoHmacCtx));
@@ -253,7 +263,7 @@ xmlSecMSCryptoHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecMSCryptoHmacCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCryptoHmacSize), -1);
     xmlSecAssert2(node!= NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCryptoHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -264,6 +274,7 @@ xmlSecMSCryptoHmacNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
             xmlSecTransformGetName(transform));
         return(-1);
     }
+    xmlSecAssert2(XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits) <= XMLSEC_TRANSFORM_HMAC_MAX_OUTPUT_SIZE, -1);
 
     return(0);
 }
@@ -328,7 +339,7 @@ xmlSecMSCryptoHmacSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
      *
      * HACK!!! HACK!!! HACK!!!
      *
-     * Using CALG_RC2 instead of CALG_HMAC for the key algorithm so we don't want to check key length
+      * Using CALG_RC2 instead of CALG_HMAC for the key algorithm so that we don't have to check the key length
      */
     if (!xmlSecMSCryptoImportPlainSessionBlob(ctx->provider,
         ctx->pubPrivKey,
@@ -383,7 +394,7 @@ xmlSecMSCryptoHmacVerify(xmlSecTransformPtr transform,
     xmlSecAssert2(transform->operation == xmlSecTransformOperationVerify, -1);
     xmlSecAssert2(transform->status == xmlSecTransformStatusFinished, -1);
     xmlSecAssert2(data != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCryptoHmacGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -464,8 +475,8 @@ xmlSecMSCryptoHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
                 0);
 
             if (ret == 0) {
-                xmlSecInternalError2("CryptGetHashParam", xmlSecTransformGetName(transform),
-                    "size=" XMLSEC_SIZE_FMT, inSize);
+                xmlSecMSCryptoError2("CryptGetHashParam", xmlSecTransformGetName(transform),
+                    "size=" XMLSEC_SIZE_FMT, (xmlSecSize)retLen);
                 return(-1);
             }
             xmlSecAssert2(retLen > 0, -1);
@@ -475,6 +486,15 @@ xmlSecMSCryptoHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
             if(ctx->dgstSizeInBits == 0) {
                 ctx->dgstSizeInBits = ctx->dgstSize * 8; /* no dgst size specified, use all we have */
             }
+
+            /* HMACOutputLength can only truncate the digest, not extend it past the bytes we have */
+            if(XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits) > ctx->dgstSize) {
+                xmlSecInvalidSizeMoreThanError("HMAC output length",
+                    XMLSEC_BITS_TO_BYTES(ctx->dgstSizeInBits), ctx->dgstSize,
+                    xmlSecTransformGetName(transform));
+                return(-1);
+            }
+
             if (transform->operation == xmlSecTransformOperationSign) {
                 ret = xmlSecTransformHmacWriteOutput(ctx->dgst, ctx->dgstSizeInBits, ctx->dgstSize, out);
                 if (ret < 0) {
@@ -488,7 +508,7 @@ xmlSecMSCryptoHmacExecute(xmlSecTransformPtr transform, int last, xmlSecTransfor
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -539,50 +559,6 @@ xmlSecMSCryptoTransformHmacMd5GetKlass(void) {
 
 #endif /* XMLSEC_NO_MD5 */
 
-
-#ifndef XMLSEC_NO_RIPEMD160
-/******************************************************************************
- *
- * HMAC RIPEMD160
- *
-  *****************************************************************************/
-static xmlSecTransformKlass xmlSecMSCryptoHmacRipemd160Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecMSCryptoHmacSize,                      /* xmlSecSize objSize */
-
-    xmlSecNameHmacRipemd160,                    /* const xmlChar* name; */
-    xmlSecHrefHmacRipemd160,                    /* const xmlChar* href; */
-    xmlSecTransformUsageSignatureMethod,        /* xmlSecTransformUsage usage; */
-
-    xmlSecMSCryptoHmacInitialize,                /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCryptoHmacFinalize,                  /* xmlSecTransformFinalizeMethod finalize; */
-    xmlSecMSCryptoHmacNodeRead,                  /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    xmlSecMSCryptoHmacSetKeyReq,                 /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    xmlSecMSCryptoHmacSetKey,                    /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCryptoHmacVerify,                    /* xmlSecTransformValidateMethod validate; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCryptoHmacExecute,                   /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
-
-/**
- * @brief The HMAC-RIPEMD160 transform klass.
- * @return the HMAC-RIPEMD160 transform klass.
- */
-xmlSecTransformId
-xmlSecMSCryptoTransformHmacRipemd160GetKlass(void) {
-    return(&xmlSecMSCryptoHmacRipemd160Klass);
-}
-#endif /* XMLSEC_NO_RIPEMD160 */
-
 #ifndef XMLSEC_NO_SHA1
 /******************************************************************************
  *
@@ -626,50 +602,6 @@ xmlSecMSCryptoTransformHmacSha1GetKlass(void) {
 }
 
 #endif /* XMLSEC_NO_SHA1 */
-
-#ifndef XMLSEC_NO_SHA224
-/******************************************************************************
- *
- * HMAC SHA224
- *
-  *****************************************************************************/
-static xmlSecTransformKlass xmlSecMSCryptoHmacSha224Klass = {
-    /* klass/object sizes */
-    sizeof(xmlSecTransformKlass),               /* xmlSecSize klassSize */
-    xmlSecMSCryptoHmacSize,                      /* xmlSecSize objSize */
-
-    xmlSecNameHmacSha224,                       /* const xmlChar* name; */
-    xmlSecHrefHmacSha224,                       /* const xmlChar* href; */
-    xmlSecTransformUsageSignatureMethod,        /* xmlSecTransformUsage usage; */
-
-    xmlSecMSCryptoHmacInitialize,                /* xmlSecTransformInitializeMethod initialize; */
-    xmlSecMSCryptoHmacFinalize,                  /* xmlSecTransformFinalizeMethod finalize; */
-    xmlSecMSCryptoHmacNodeRead,                  /* xmlSecTransformNodeReadMethod readNode; */
-    NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
-    xmlSecMSCryptoHmacSetKeyReq,                 /* xmlSecTransformSetKeyReqMethod setKeyReq; */
-    xmlSecMSCryptoHmacSetKey,                    /* xmlSecTransformSetKeyMethod setKey; */
-    xmlSecMSCryptoHmacVerify,                    /* xmlSecTransformValidateMethod validate; */
-    xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
-    xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
-    xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
-    NULL,                                       /* xmlSecTransformPushXmlMethod pushXml; */
-    NULL,                                       /* xmlSecTransformPopXmlMethod popXml; */
-    xmlSecMSCryptoHmacExecute,                   /* xmlSecTransformExecuteMethod execute; */
-
-    NULL,                                       /* void* reserved0; */
-    NULL,                                       /* void* reserved1; */
-};
-
-/**
- * @brief The HMAC-SHA224 transform klass.
- * @return the HMAC-SHA224 transform klass.
- */
-xmlSecTransformId
-xmlSecMSCryptoTransformHmacSha224GetKlass(void) {
-    return(&xmlSecMSCryptoHmacSha224Klass);
-}
-
-#endif /* XMLSEC_NO_SHA224 */
 
 #ifndef XMLSEC_NO_SHA256
 /******************************************************************************
@@ -803,5 +735,9 @@ xmlSecMSCryptoTransformHmacSha512GetKlass(void) {
 
 #endif /* XMLSEC_NO_SHA512 */
 
+#else /* XMLSEC_NO_HMAC */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_HMAC */

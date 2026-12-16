@@ -8,16 +8,26 @@
 /**
  * @brief Internal private header for OpenSSL.
  */
-#ifndef __XMLSEC_OPENSSL_PRIVATE_H__
-#define __XMLSEC_OPENSSL_PRIVATE_H__
+#ifndef XMLSEC_OPENSSL_PRIVATE_H
+#define XMLSEC_OPENSSL_PRIVATE_H
 
 #ifndef XMLSEC_PRIVATE
-#error "openssl/private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "openssl/private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-openssl libraries"
 #endif /* XMLSEC_PRIVATE */
 
 
+#include <time.h>
+
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
+#include <xmlsec/openssl/crypto.h>
+
+#include <openssl/evp.h>
+#include <openssl/x509.h>
+#include <openssl/bio.h>
+#include <openssl/asn1.h>
+
+#include "openssl_compat.h"
 
 #include "../keysdata_helpers.h"
 
@@ -53,7 +63,7 @@ typedef struct _xmlSecOpenSSLX509FindCertCtx {
 
     const xmlSecByte * digestValue; /* NOT OWNED */
     unsigned int digestLen;
-    const EVP_MD* digestMd;
+    const EVP_MD * digestMd;
 } xmlSecOpenSSLX509FindCertCtx, *xmlSecOpenSSLX509FindCertCtxPtr;
 
 int             xmlSecOpenSSLX509FindCertCtxInitialize          (xmlSecOpenSSLX509FindCertCtxPtr ctx,
@@ -78,7 +88,7 @@ X509*           xmlSecOpenSSLX509StoreFindCertByValue           (xmlSecKeyDataSt
 xmlSecKeyPtr    xmlSecOpenSSLX509FindKeyByValue                 (xmlSecPtrListPtr keysList,
                                                                  xmlSecKeyX509DataValuePtr x509Value);
 
-const EVP_MD*   xmlSecOpenSSLX509GetDigestFromAlgorithm         (const xmlChar* href);
+const EVP_MD *  xmlSecOpenSSLX509GetDigestFromAlgorithm         (const xmlChar* href);
 
 
 
@@ -87,8 +97,11 @@ X509*           xmlSecOpenSSLX509CertLoadBIO                    (BIO* bio,
 X509_CRL*       xmlSecOpenSSLX509CrlLoadBIO                     (BIO* bio,
                                                                  xmlSecKeyDataFormat format);
 
-int             xmlSecOpenSSLX509Asn1TimeToTime                 (const ASN1_TIME * t, time_t * res);
-void            xmlSecOpenSSLX509NameToString                   (XMLSEC_OPENSSL400_CONST X509_NAME* name, char* buf, int bufLen);
+int             xmlSecOpenSSLX509Asn1TimeToTime                 (const ASN1_TIME * t,
+                                                                 time_t * res);
+int             xmlSecOpenSSLX509NameToString                   (XMLSEC_OPENSSL400_CONST X509_NAME* name,
+                                                                 char* buf,
+                                                                 int bufLen);
 
 
 STACK_OF(X509)*        xmlSecOpenSSLKeyDataX509GetCerts         (xmlSecKeyDataPtr data);
@@ -103,9 +116,9 @@ STACK_OF(X509_CRL)*    xmlSecOpenSSLKeyDataX509GetCrls          (xmlSecKeyDataPt
   *****************************************************************************/
 #if defined(XMLSEC_OPENSSL_API_350)
 
-const  xmlChar* xmlSecOpenSslEvpGetProviderQuery                (EVP_PKEY_CTX* pKeyCtx,
-                                                                 xmlChar* buf,
-                                                                 int bufSize);
+const xmlChar*  xmlSecOpenSSLEvpGetProviderQuery                 (EVP_PKEY_CTX* pKeyCtx,
+                                                                  xmlChar* buf,
+                                                                  int bufSize);
 
 #endif /* defined(XMLSEC_OPENSSL_API_350) */
 
@@ -113,4 +126,4 @@ const  xmlChar* xmlSecOpenSslEvpGetProviderQuery                (EVP_PKEY_CTX* p
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_OPENSSL_PRIVATE_H__ */
+#endif /* XMLSEC_OPENSSL_PRIVATE_H */

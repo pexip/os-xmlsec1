@@ -27,6 +27,11 @@
 #include "asn1.h"
 #include "../cast_helpers.h"
 
+/* the flag that indicates whether the secure memory was initialized
+   (GCRYCTL_INIT_SECMEM can fail; the error is ignored because of
+   a known libgcrypt bug, see https://github.com/lsh123/xmlsec/issues/415) */
+static int g_xmlSecGCryptSecureMemoryInitialized = 0;
+
 /**
  * @brief Initializes the GCrypt crypto engine.
  * @details General crypto engine initialization. This function is used
@@ -41,7 +46,7 @@ xmlSecGCryptAppInit(const char* config XMLSEC_ATTRIBUTE_UNUSED) {
     gcry_error_t err;
     /* Secure memory initialisation based on documentation from:
          http://www.gnupg.org/documentation/manuals/gcrypt/Initializing-the-library.html
-       NOTE sample code don't check gcry_control(...) return code
+        NOTE sample code doesn't check gcry_control(...) return code
 
        All flags from:
          http://www.gnupg.org/documentation/manuals/gcrypt/Controlling-the-library.html
@@ -54,7 +59,7 @@ Noteworthy changes in version 1.4.3 (2008-09-18)
 
  * Try to auto-initialize Libgcrypt to minimize the effect of
    applications not doing that correctly.  This is not a perfect
-   solution but given that many applicationion would totally fail
+    solution but given that many applications would totally fail
    without such a hack, we try to help at least with the most common
    cases.  Folks, please read the manual to learn how to properly
    initialize Libgcrypt!
@@ -68,10 +73,10 @@ Noteworthy changes in version 1.4.3 (2008-09-18)
     /* Version check should be the very first call because it
        makes sure that important subsystems are initialized. */
 
-    /* NOTE configure.in defines GCRYPT_MIN_VERSION */
-    if (!gcry_check_version (GCRYPT_MIN_VERSION)) {
-        xmlSecGCryptError2("gcry_check_version", (gcry_error_t)GPG_ERR_NO_ERROR, NULL,
-                           "min_version=%s", GCRYPT_MIN_VERSION);
+    /* NOTE configure.ac defines GCRYPT_MIN_VERSION */
+    if (!gcry_check_version(GCRYPT_MIN_VERSION)) {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_CRYPTO_FAILED, NULL,
+                          "gcry_check_version failed; min_version=%s", GCRYPT_MIN_VERSION);
         return(-1);
     }
 
@@ -88,13 +93,16 @@ Noteworthy changes in version 1.4.3 (2008-09-18)
        process might still be running with increased privileges and that
        the secure memory has not been initialized.  */
 
-    /* Allocate a pool of 32k secure memory.  This make the secure memory
+    /* Allocate a pool of 32k secure memory.  This makes the secure memory
        available and also drops privileges where needed.  */
     err = gcry_control(GCRYCTL_INIT_SECMEM, 32768, 0);
     if(err != GPG_ERR_NO_ERROR) {
         xmlSecGCryptError("gcry_control(GCRYCTL_INIT_SECMEM)", err, NULL);
-        /* ignore this error because of libgrcypt bug in allocating memory,
+        /* ignore this error because of libgcrypt bug in allocating memory,
         see https://github.com/lsh123/xmlsec/issues/415 for more details */
+        g_xmlSecGCryptSecureMemoryInitialized = 0;
+    } else {
+        g_xmlSecGCryptSecureMemoryInitialized = 1;
     }
 
     /* It is now okay to let Libgcrypt complain when there was/is
@@ -130,10 +138,16 @@ int
 xmlSecGCryptAppShutdown(void) {
     gcry_error_t err;
 
-    err = gcry_control(GCRYCTL_TERM_SECMEM);
-    if(err != GPG_ERR_NO_ERROR) {
-        xmlSecGCryptError("gcry_control(GCRYCTL_TERM_SECMEM)", err, NULL);
-        return(-1);
+    /* only terminate the secure memory if it was actually initialized;
+       GCRYCTL_TERM_SECMEM can fail (e.g. GPG_ERR_CONFLICT) when the
+       secure memory was never allocated (e.g. because the ignored
+       GCRYCTL_INIT_SECMEM failure happened during initialization) */
+    if(g_xmlSecGCryptSecureMemoryInitialized) {
+        err = gcry_control(GCRYCTL_TERM_SECMEM);
+        if(err != GPG_ERR_NO_ERROR) {
+            xmlSecGCryptError("gcry_control(GCRYCTL_TERM_SECMEM)", err, NULL);
+            return(-1);
+        }
     }
 
     /* done */
@@ -142,12 +156,14 @@ xmlSecGCryptAppShutdown(void) {
 
 /**
  * @brief Reads a key from a file.
+ * @details Reads only unencrypted traditional DER key formats (PKCS#1/DSS/EC);
+ * the password parameters are not used by the GCrypt back-end.
  * @param filename the key filename.
  * @param type the expected key type.
  * @param format the key file format.
- * @param pwd the key file password.
- * @param pwdCallback the key password callback.
- * @param pwdCallbackCtx the user context for password callback.
+ * @param pwd the key file password (not used by the GCrypt back-end).
+ * @param pwdCallback the key password callback (not used by the GCrypt back-end).
+ * @param pwdCallbackCtx the user context for password callback (not used by the GCrypt back-end).
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
@@ -160,7 +176,7 @@ xmlSecGCryptAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATT
 
     xmlSecAssert2(filename != NULL, NULL);
     xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, NULL);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
 
     ret = xmlSecBufferInitialize(&buffer, 4*1024);
     if(ret < 0) {
@@ -193,12 +209,14 @@ xmlSecGCryptAppKeyLoadEx(const char *filename, xmlSecKeyDataType type XMLSEC_ATT
 
 /**
  * @brief Reads a key from the memory buffer.
+ * @details Reads only unencrypted traditional DER key formats (PKCS#1/DSS/EC);
+ * the password parameters are not used by the GCrypt back-end.
  * @param data the binary key data.
  * @param dataSize the size of binary key.
  * @param format the key file format.
- * @param pwd the key file password.
- * @param pwdCallback the key password callback.
- * @param pwdCallbackCtx the user context for password callback.
+ * @param pwd the key file password (not used by the GCrypt back-end).
+ * @param pwdCallback the key password callback (not used by the GCrypt back-end).
+ * @param pwdCallbackCtx the user context for password callback (not used by the GCrypt back-end).
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
@@ -313,9 +331,9 @@ xmlSecGCryptAppKeyCertLoadMemory(xmlSecKeyPtr key,
  * in format=xmlSecKeyDataFormatPkcs12.
  *
  * @param filename the PKCS12 key filename.
- * @param pwd the PKCS12 file password.
- * @param pwdCallback the password callback.
- * @param pwdCallbackCtx the user context for password callback.
+ * @param pwd the PKCS12 file password (not used by the GCrypt back-end).
+ * @param pwdCallback the password callback (not used by the GCrypt back-end).
+ * @param pwdCallbackCtx the user context for password callback (not used by the GCrypt back-end).
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
@@ -332,14 +350,14 @@ xmlSecGCryptAppPkcs12Load(const char *filename,
 /**
  * @brief GCrypt does not support X509 certificates.
  * @details Reads a key and all associated certificates from the PKCS12 data in the memory buffer.
- * For uniformity, call xmlSecGCryptAppKeyLoadMemory instead of this function. Pass
+ * For uniformity, call #xmlSecGCryptAppKeyLoadMemory instead of this function. Pass
  * in format=xmlSecKeyDataFormatPkcs12.
  *
  * @param data the PKCS12 binary data.
  * @param dataSize the PKCS12 binary data size.
- * @param pwd the PKCS12 file password.
- * @param pwdCallback the password callback.
- * @param pwdCallbackCtx the user context for password callback.
+ * @param pwd the PKCS12 file password (not used by the GCrypt back-end).
+ * @param pwdCallback the password callback (not used by the GCrypt back-end).
+ * @param pwdCallbackCtx the user context for password callback (not used by the GCrypt back-end).
  * @return pointer to the key or NULL if an error occurs.
  */
 xmlSecKeyPtr
@@ -362,8 +380,7 @@ xmlSecGCryptAppPkcs12LoadMemory(const xmlSecByte* data, xmlSecSize dataSize,
  * @param mngr the keys manager.
  * @param filename the certificate file.
  * @param format the certificate file format.
- * @param type the flag that indicates is the certificate in @p filename
- *                      trusted or not.
+ * @param type the flag that indicates if the certificate in @p filename is trusted or not.
  * @return 0 on success or a negative value otherwise.
  */
 int
@@ -400,11 +417,35 @@ xmlSecGCryptAppKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filename, xml
 
 /**
  * @brief GCrypt does not support X509 certificates.
+ * @details Reads crls from binary buffer @p data and adds to the list of crls in @p store.
+ *
+ * @param mngr the keys manager.
+ * @param data the CRL binary data.
+ * @param dataSize the CRL binary data size.
+ * @param format the CRL file format.
+ * @return 0 on success or a negative value otherwise.
+ */
+int
+xmlSecGCryptAppKeysMngrCrlLoadMemory(xmlSecKeysMngrPtr mngr,
+                                      const xmlSecByte* data,
+                                      xmlSecSize dataSize,
+                                      xmlSecKeyDataFormat format) {
+    xmlSecAssert2(mngr != NULL, -1);
+    xmlSecAssert2(data != NULL, -1);
+    xmlSecAssert2(dataSize > 0, -1);
+    xmlSecAssert2(format != xmlSecKeyDataFormatUnknown, -1);
+
+    xmlSecNotImplementedError("GCrypt doesn't support X509 certificates");
+    return(-1);
+}
+
+/**
+ * @brief GCrypt does not support X509 certificates.
  * @details Atomically loads and verifies a CRL from @p filename.
  *
  * @param mngr the keys manager.
  * @param filename the CRL filename.
- * @param format the CRL format (PEM or DER).
+ * @param format the CRL file format.
  * @param keyInfoCtx the key info context for verification parameters.
  * @return 0 on success or a negative value otherwise.
  */
@@ -429,7 +470,7 @@ xmlSecGCryptAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char *file
  * @param data the certificate binary data.
  * @param dataSize the certificate binary data size.
  * @param format the certificate file format.
- * @param type the flag that indicates is the certificate trusted or not.
+ * @param type the flag that indicates if the certificate trusted or not.
  * @return 0 on success or a negative value otherwise.
  */
 int
@@ -525,12 +566,12 @@ xmlSecGCryptAppDefaultKeysMngrAdoptKey(xmlSecKeysMngrPtr mngr, xmlSecKeyPtr key)
 
 /**
  * @brief Verifies @p key using the keys manager.
- * @details Verifies @p key with the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * @details Verifies @p key with the keys manager @p mngr created with #xmlSecGCryptAppDefaultKeysMngrInit
  * function:
  * - Checks that key certificate is present
  * - Checks that key certificate is valid
  *
- * Adds @p key to the keys manager @p mngr created with #xmlSecCryptoAppDefaultKeysMngrInit
+ * Adds @p key to the keys manager @p mngr created with #xmlSecGCryptAppDefaultKeysMngrInit
  * function.
  *
  * @param mngr the pointer to keys manager.
@@ -615,6 +656,8 @@ xmlSecGCryptAppDefaultKeysMngrSave(xmlSecKeysMngrPtr mngr, const char* filename,
 
 /**
  * @brief Gets default password callback.
+ * @details The GCrypt back-end does not support password callbacks, so this
+ * function always returns NULL.
  *
  * @return default password callback.
  */

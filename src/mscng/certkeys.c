@@ -39,7 +39,7 @@ struct _xmlSecMSCngKeyDataCtx {
     NCRYPT_KEY_HANDLE privkey;
     BCRYPT_KEY_HANDLE pubkey;
     BOOL privkeyNeedsFree;
-    BCRYPT_KEY_HANDLE bcryptPrivkey; /* BCrypt DH private key (loaded from DER/PKCS8) */
+    BCRYPT_KEY_HANDLE bcryptPrivkey; /* BCrypt DH/XDH private key (loaded from DER/PKCS8) */
     xmlSecBuffer dhQ;
 };
 
@@ -51,13 +51,12 @@ xmlSecMSCngKeyDataCertGetPubkey(PCERT_PUBLIC_KEY_INFO spki, BCRYPT_KEY_HANDLE* k
     xmlSecAssert2(spki != NULL, -1);
     xmlSecAssert2(key != NULL, -1);
 
+    /* make sure the output handle is clean on all failure paths */
+    (*key) = NULL;
+
     /* Try the standard API first: works for RSA, EC, and DSA up to 1024-bit.
      * For DSA > 1024-bit it fails (E_INVALIDARG) due to legacy CryptoAPI limits. */
-    if(CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING,
-            spki,
-            0,
-            NULL,
-            key)) {
+    if(CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING, spki, 0, NULL, key)) {
         return(0);
     }
 
@@ -85,17 +84,19 @@ xmlSecMSCngKeyDataCertGetPubkey(PCERT_PUBLIC_KEY_INFO spki, BCRYPT_KEY_HANDLE* k
 static int
 xmlSecMSCngKeyDataCertGetPrivkey(PCCERT_CONTEXT cert, NCRYPT_KEY_HANDLE* key, BOOL* needsFree) {
     int ret;
+    CERT_KEY_CONTEXT ckc;
+    DWORD dwCkcLen = sizeof(ckc);
+    BOOL res;
 
     xmlSecAssert2(cert != NULL, -1);
     xmlSecAssert2(key != NULL, -1);
     xmlSecAssert2(needsFree != NULL, -1);
 
     /* try non persistent key */
-    CERT_KEY_CONTEXT ckc;
-    DWORD dwCkcLen = sizeof(ckc);
-    if (CertGetCertificateContextProperty(cert, CERT_KEY_CONTEXT_PROP_ID, &ckc, &dwCkcLen)) {
+    res = CertGetCertificateContextProperty(cert, CERT_KEY_CONTEXT_PROP_ID, &ckc, &dwCkcLen);
+    if (res && (ckc.hNCryptKey != 0)) {
         (*key) = ckc.hNCryptKey;
-        (*needsFree) = FALSE; /* this key doesnt need NCryptFreeObject */
+        (*needsFree) = FALSE; /* this key doesn't need NCryptFreeObject */
         return(0);
     }
 
@@ -116,13 +117,13 @@ xmlSecMSCngKeyDataCertGetPrivkey(PCCERT_CONTEXT cert, NCRYPT_KEY_HANDLE* key, BO
             xmlSecMSCngLastError("CryptAcquireCertificatePrivateKey", NULL);
             return(-1);
         }
-        (*needsFree) = TRUE;
+        (*needsFree) = fCallerFreeProvOrNCryptKey;
         return(0);
     }
 
 
-    /* no luck */
-    xmlSecMSCngLastError("CertGetCertificateContextProperty(): cert doesn't have private key", NULL);
+    /* no luck: the certificate doesn't have a private key */
+    xmlSecOtherError(XMLSEC_ERRORS_R_KEY_NOT_FOUND, NULL, "the certificate doesn't have a private key");
     return(-1);
 }
 
@@ -262,6 +263,8 @@ xmlSecMSCngKeyDataSetDhQ(xmlSecKeyDataPtr data, const xmlSecByte* q, DWORD qLen)
 }
 #endif /* XMLSEC_NO_DH */
 
+/* pszObjId is always ANSI (LPSTR) per CAPI design, even in UNICODE builds,
+ * and the szOID_* constants are ANSI literals; hence LPSTR and strcmp. */
 xmlSecKeyDataPtr
 xmlSecMSCngKeyDataFromAlgorithm(LPSTR pszObjId) {
     xmlSecKeyDataPtr data = NULL;
@@ -335,7 +338,12 @@ xmlSecMSCngKeyDataFromAlgorithm(LPSTR pszObjId) {
  * @brief Creates key data value from the cert.
  * @param pCert the pointer to cert.
  * @param type the expected key type.
- * @return pointer to newly created xmlsec key or NULL if an error occurs.
+ *
+ * @details On success, the function takes ownership of the certificate context; the caller
+ * must not free it afterwards.
+ *
+ * @return the newly created key data on success or NULL if an error occurs.
+ * The returned key data must be destroyed by the caller.
  */
 xmlSecKeyDataPtr
 xmlSecMSCngCertAdopt(PCCERT_CONTEXT pCert, xmlSecKeyDataType type) {
@@ -348,7 +356,7 @@ xmlSecMSCngCertAdopt(PCCERT_CONTEXT pCert, xmlSecKeyDataType type) {
 
     data = xmlSecMSCngKeyDataFromAlgorithm(pCert->pCertInfo->SubjectPublicKeyInfo.Algorithm.pszObjId);
     if (data == NULL) {
-        xmlSecInternalError("xmlSecMSCngKeyDataAdoptCert", NULL);
+        xmlSecInternalError("xmlSecMSCngKeyDataFromAlgorithm", NULL);
         return(NULL);
     }
 
@@ -363,15 +371,13 @@ xmlSecMSCngCertAdopt(PCCERT_CONTEXT pCert, xmlSecKeyDataType type) {
 }
 
 /**
- * @brief Native MSCng public key retrieval from xmlsec keydata. The returned key must
- * @param data the key data to retrieve certificate from.
- *
- * not be destroyed by the caller.
+ * @brief Native MSCng public key retrieval from xmlsec keydata. The returned key must not be destroyed by the caller.
+ * @param data the key data to retrieve public key from.
  *
  * @return key on success or 0 otherwise.
  */
 BCRYPT_KEY_HANDLE
-xmlSecMSCngKeyDataGetPubKey(xmlSecKeyDataPtr data) {
+xmlSecMSCngKeyDataGetPubkey(xmlSecKeyDataPtr data) {
     xmlSecMSCngKeyDataCtxPtr ctx;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), 0);
@@ -384,15 +390,17 @@ xmlSecMSCngKeyDataGetPubKey(xmlSecKeyDataPtr data) {
 }
 
 /**
- * @brief Native MSCng private key retrieval from xmlsec keydata. The returned key
- * @param data the key data to retrieve certificate from.
+ * @brief Gets the native MSCng private key from the key data.
+ * @param data the key data to retrieve the private key from.
  *
- * must not be destroyed by the caller.
- *
- * @return key on success or 0 otherwise.
+ * @return the private key on success or 0 otherwise. The returned key is
+ * owned by the key data; the caller must not destroy it. Note that DH and
+ * X25519 private keys are stored as a BCRYPT_KEY_HANDLE (not an
+ * NCRYPT_KEY_HANDLE) and are not accessible via this function; it returns 0
+ * for such keys.
  */
 NCRYPT_KEY_HANDLE
-xmlSecMSCngKeyDataGetPrivKey(xmlSecKeyDataPtr data) {
+xmlSecMSCngKeyDataGetPrivkey(xmlSecKeyDataPtr data) {
     xmlSecMSCngKeyDataCtxPtr ctx;
 
     xmlSecAssert2(xmlSecKeyDataIsValid(data), 0);
@@ -402,6 +410,73 @@ xmlSecMSCngKeyDataGetPrivKey(xmlSecKeyDataPtr data) {
     xmlSecAssert2(ctx != NULL, 0);
 
     return(ctx->privkey);
+}
+
+/**
+ * @brief Imports the private key material of a BCrypt key pair as a new NCRYPT key.
+ * @param hKey the BCrypt key pair handle that contains the private key material.
+ * @param hNcryptKey receives the new NCRYPT key handle; the caller must free it
+ * with NCryptFreeObject() when it is no longer needed.
+ *
+ * @return 0 on success or a negative value otherwise.
+ */
+static int
+xmlSecMSCngKeyDataImportNcryptPrivkey(BCRYPT_KEY_HANDLE hKey, NCRYPT_KEY_HANDLE* hNcryptKey) {
+    NCRYPT_PROV_HANDLE hProv = 0;
+    PUCHAR pbBlob = NULL;
+    DWORD cbBlob = 0;
+    NTSTATUS status;
+    int res = -1;
+
+    xmlSecAssert2(hKey != NULL, -1);
+    xmlSecAssert2(hNcryptKey != NULL, -1);
+    *hNcryptKey = 0;
+
+    /* export the private key blob; the first call queries the size */
+    status = BCryptExportKey(hKey, NULL, BCRYPT_PRIVATE_KEY_BLOB, NULL, 0, &cbBlob, 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptExportKey(size)", NULL, status);
+        goto done;
+    }
+
+    pbBlob = (PUCHAR)xmlMalloc(cbBlob);
+    if(pbBlob == NULL) {
+        xmlSecMallocError(cbBlob, NULL);
+        goto done;
+    }
+
+    status = BCryptExportKey(hKey, NULL, BCRYPT_PRIVATE_KEY_BLOB, pbBlob, cbBlob, &cbBlob, 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptExportKey", NULL, status);
+        goto done;
+    }
+
+    status = NCryptOpenStorageProvider(&hProv, MS_KEY_STORAGE_PROVIDER, 0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("NCryptOpenStorageProvider", NULL, status);
+        goto done;
+    }
+
+    status = NCryptImportKey(hProv, 0, BCRYPT_PRIVATE_KEY_BLOB, NULL, hNcryptKey, pbBlob, cbBlob, 0);
+    if((status != STATUS_SUCCESS) || (*hNcryptKey == 0)) {
+        xmlSecMSCngNtError("NCryptImportKey", NULL, status);
+        goto done;
+    }
+
+    /* success */
+    res = 0;
+
+done:
+    if(pbBlob != NULL) {
+        /* the blob contains the private key material */
+        xmlSecMemCleanse(pbBlob, cbBlob);
+        xmlFree(pbBlob);
+    }
+    if(hProv != 0) {
+        NCryptFreeObject(hProv);
+    }
+
+    return(res);
 }
 
 static int
@@ -440,7 +515,7 @@ xmlSecMSCngCertKeyDataFinalize(xmlSecKeyDataPtr data) {
     if((ctx->privkey != 0) && (ctx->privkeyNeedsFree == TRUE)) {
         status = NCryptFreeObject(ctx->privkey);
         if(status != STATUS_SUCCESS) {
-            xmlSecMSCngNtError("BCryptDestroyKey", NULL, status);
+            xmlSecMSCngNtError("NCryptFreeObject", NULL, status);
             /* ignore error */
         }
     }
@@ -507,23 +582,36 @@ xmlSecMSCngCertKeyDataDuplicate(xmlSecKeyDataPtr dst, xmlSecKeyDataPtr src) {
     }
 
     if(srcCtx->privkey != 0) {
-        ret = xmlSecMSCngKeyDataCertGetPrivkey(dstCtx->cert, &dstCtx->privkey, &dstCtx->privkeyNeedsFree);
-        if(ret < 0) {
-            xmlSecInternalError("xmlSecMSCngKeyDataCertGetPrivkey", NULL);
-            return(-1);
+        if(srcCtx->cert != NULL) {
+            ret = xmlSecMSCngKeyDataCertGetPrivkey(dstCtx->cert, &dstCtx->privkey, &dstCtx->privkeyNeedsFree);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecMSCngKeyDataCertGetPrivkey", NULL);
+                return(-1);
+            }
+        } else {
+            /* a key without a certificate can only have a private key if it was
+             * generated, in which case the BCrypt key pair (srcCtx->pubkey)
+             * contains the private key material; re-import it as a new NCRYPT key */
+            xmlSecAssert2(srcCtx->pubkey != NULL, -1);
+            ret = xmlSecMSCngKeyDataImportNcryptPrivkey(srcCtx->pubkey, &dstCtx->privkey);
+            if(ret < 0) {
+                xmlSecInternalError("xmlSecMSCngKeyDataImportNcryptPrivkey", NULL);
+                return(-1);
+            }
+            dstCtx->privkeyNeedsFree = TRUE;
         }
     }
 
     if(dstCtx->cert != NULL) {
-        /* avoid BCryptDuplicateKey() here as that works for symmetric keys only */
+        /* re-derive the public key from the certificate SPKI (the certificate is the source of truth) */
         ret = xmlSecMSCngKeyDataCertGetPubkey(&(dstCtx->cert->pCertInfo->SubjectPublicKeyInfo), &dstCtx->pubkey);
         if(ret < 0) {
             xmlSecInternalError("xmlSecMSCngKeyDataCertGetPubkey", NULL);
             return(-1);
         }
     } else if(srcCtx->pubkey != NULL) {
-        /* BCryptDuplicateKey() works with symmetric keys only, so go with
-         * export + import instead */
+        /* re-import the public key under a fresh algorithm provider; the algorithm
+         * is determined from the exported blob magic */
         status = BCryptExportKey(srcCtx->pubkey,
             NULL,
             BCRYPT_PUBLIC_KEY_BLOB,
@@ -707,9 +795,38 @@ xmlSecMSCngCertKeyDataGetType(xmlSecKeyDataPtr data) {
     return(xmlSecKeyDataTypePublic);
 }
 
-xmlSecSize
-xmlSecMSCngCertKeyDataGetSize(xmlSecKeyDataPtr data) {
+/**
+ * @brief Gets the key strength (in bits) of a CNG public key handle.
+ * @param hKey the CNG public key handle.
+ * @return the key strength in bits, or 0 on failure.
+ */
+static xmlSecSize
+xmlSecMSCngGetPubkeyStrengthInBits(BCRYPT_KEY_HANDLE hKey) {
     NTSTATUS status;
+    DWORD length = 0;
+    DWORD lenlen = sizeof(length);
+    xmlSecSize res;
+
+    /* Returns the number of bits in the key
+     * https://learn.microsoft.com/en-us/windows/win32/seccng/cng-property-identifiers */
+    status = BCryptGetProperty(hKey,
+        BCRYPT_KEY_STRENGTH,
+        (PUCHAR)&length,
+        lenlen,
+        &lenlen,
+        0);
+    if(status != STATUS_SUCCESS) {
+        xmlSecMSCngNtError("BCryptGetProperty", NULL, status);
+        return(0);
+    }
+    xmlSecAssert2(lenlen == sizeof(length), 0);
+
+    XMLSEC_SAFE_CAST_ULONG_TO_SIZE(length, res, return(0), NULL);
+    return(res);
+}
+
+xmlSecSize
+xmlSecMSCngCertKeyDataGetSizeInBits(xmlSecKeyDataPtr data) {
     xmlSecMSCngKeyDataCtxPtr ctx;
     DWORD length = 0;
     xmlSecSize res;
@@ -722,28 +839,34 @@ xmlSecMSCngCertKeyDataGetSize(xmlSecKeyDataPtr data) {
 
     if(ctx->cert != NULL) {
         xmlSecAssert2(ctx->cert->pCertInfo != NULL, 0);
+        /* Returns the length of the public/private keys in bits
+         * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certgetpublickeylength */
         length = CertGetPublicKeyLength(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
             &ctx->cert->pCertInfo->SubjectPublicKeyInfo);
-    } else if(ctx->pubkey != 0) {
-        DWORD lenlen = sizeof(length);
-        status = BCryptGetProperty(ctx->pubkey,
-            BCRYPT_KEY_STRENGTH,
-            (PUCHAR)&length,
-            lenlen,
-            &lenlen,
-            0);
-        if(status != STATUS_SUCCESS) {
-            xmlSecMSCngNtError("BCryptGetproperty", NULL, status);
-            return(0);
+        if(length != 0) {
+            XMLSEC_SAFE_CAST_ULONG_TO_SIZE(length, res, return(0), NULL);
+            return(res);
         }
-        xmlSecAssert2(lenlen == sizeof(length), 0);
-    } else if(ctx->privkey != 0) {
+        /* CertGetPublicKeyLength only understands RSA and some legacy EC/DSA
+         * encodings; it fails for X25519, DH (X9.42) and DSA > 1024.
+         * Fall back to the CNG key strength when the public key handle is available. */
+        if(ctx->pubkey != 0) {
+            return(xmlSecMSCngGetPubkeyStrengthInBits(ctx->pubkey));
+        }
+        xmlSecMSCngLastError("CertGetPublicKeyLength", NULL);
+        return(0);
+    }
+
+    if(ctx->pubkey != 0) {
+        return(xmlSecMSCngGetPubkeyStrengthInBits(ctx->pubkey));
+    }
+
+    if(ctx->privkey != 0) {
         xmlSecNotImplementedError("MSCNG doesn't support getting key length from private key");
         return(0);
     }
 
-    XMLSEC_SAFE_CAST_ULONG_TO_SIZE(length, res, return(0), NULL);
-    return(res);
+    return(0);
 }
 
 #define XMLSEC_MSCNG_CERTKEY_KLASS_EX(klassName, xmlName, usage, dataNodeName, dataNodeNs, generate, xmlRead, xmlWrite) \
@@ -759,14 +882,14 @@ static xmlSecKeyDataKlass xmlSecMSCngKeyData ## klassName ## Klass = {          
     dataNodeNs,                                 /* const xmlChar* dataNodeNs; */                         \
                                                                                                          \
     /* constructors/destructor */                                                                        \
-    xmlSecMSCngCertKeyDataInitialize,           /* xmlSecKeyDataInitializeMethod initialize; */          \
+    xmlSecMSCngCertKeyDataInitialize,           /* xmlSecKeyDataInitMethod initialize; */          \
     xmlSecMSCngCertKeyDataDuplicate,            /* xmlSecKeyDataDuplicateMethod duplicate; */            \
     xmlSecMSCngCertKeyDataFinalize,             /* xmlSecKeyDataFinalizeMethod finalize; */              \
     generate,                                   /* xmlSecKeyDataGenerateMethod generate; */              \
                                                                                                          \
     /* get info */                                                                                       \
     xmlSecMSCngCertKeyDataGetType,              /* xmlSecKeyDataGetTypeMethod getType; */                \
-    xmlSecMSCngCertKeyDataGetSize,              /* xmlSecKeyDataGetSizeMethod getSize; */                \
+    xmlSecMSCngCertKeyDataGetSizeInBits,        /* xmlSecKeyDataGetSizeMethod getSize; */                \
     NULL,                                       /* DEPRECATED xmlSecKeyDataGetIdentifier getIdentifier; */ \
                                                                                                          \
     /* read/write */                                                                                     \
@@ -800,7 +923,7 @@ xmlSecMSCngKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCngKeyDataDsaId), -1);
     xmlSecAssert2(dsaValue != NULL, -1);
-    UNREFERENCED_PARAMETER(writePrivateKey);
+    XMLSEC_UNREFERENCED(writePrivateKey);
 
     ctx = xmlSecMSCngKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
@@ -808,7 +931,7 @@ xmlSecMSCngKeyDataDsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
 
     ret = xmlSecMSCngKeyDataDsaPubkeyWrite(ctx->pubkey, dsaValue);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCngKeyDataDsaPubkeyWrite", xmlSecKeyDataGetName(data));
+        xmlSecInternalError("xmlSecMSCngKeyDataDsaPubkeyWrite", xmlSecKeyDataKlassGetName(id));
         return(-1);
     }
     return(0);
@@ -834,7 +957,7 @@ xmlSecMSCngKeyDataDsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 static int
 xmlSecMSCngKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
         xmlSecKeyDataType type) {
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
     xmlSecMSCngKeyDataCtxPtr ctx;
     BCRYPT_ALG_HANDLE hAlg = 0;
     BCRYPT_KEY_HANDLE hKey = 0;
@@ -843,8 +966,8 @@ xmlSecMSCngKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
     int ret;
     int res = -1;
 
-    xmlSecAssert2(xmlSecKeyDataIsValid(data), xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCngKeyDataSize), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), -1);
+    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCngKeyDataSize), -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCngKeyDataDsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
 
@@ -880,6 +1003,16 @@ xmlSecMSCngKeyDataDsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
         goto done;
     }
     hKey = 0;
+
+    /* the generated key pair contains the private key material; import it
+     * as a new NCRYPT key so that the key can be used for signing */
+    ret = xmlSecMSCngKeyDataImportNcryptPrivkey(ctx->pubkey, &ctx->privkey);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMSCngKeyDataImportNcryptPrivkey",
+            xmlSecKeyDataGetName(data));
+        goto done;
+    }
+    ctx->privkeyNeedsFree = TRUE;
 
     /* success */
     res = 0;
@@ -927,7 +1060,6 @@ xmlSecMSCngKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
     BCRYPT_RSAKEY_BLOB* rsakey;
     BCRYPT_ALG_HANDLE hAlg = NULL;
     BCRYPT_KEY_HANDLE hKey = 0;
-    size_t size;
     NTSTATUS status;
     int ret;
 
@@ -936,7 +1068,7 @@ xmlSecMSCngKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
     xmlSecAssert2(xmlSecBufferGetData(&(rsaValue->modulus)) != NULL, NULL);
     xmlSecAssert2(xmlSecBufferGetData(&(rsaValue->publicExponent)) != NULL, NULL);
 
-    /* dont reverse blobs as both the XML and CNG works with big-endian */
+    /* don't reverse blobs as both the XML and CNG work with big-endian */
     mSize = xmlSecBufferGetSize(&(rsaValue->modulus));
     peSize = xmlSecBufferGetSize(&(rsaValue->publicExponent));
     xmlSecAssert2(mSize > 0, NULL);
@@ -945,8 +1077,7 @@ xmlSecMSCngKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
     /* turn the read data into a public key blob, as documented at
      * <https://msdn.microsoft.com/en-us/library/windows/desktop/aa375531(v=vs.85).aspx>:
      * need to write exponent and modulus after the struct */
-    size = sizeof(BCRYPT_RSAKEY_BLOB) + mSize + peSize;
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(size, blobBufferSize, goto done, xmlSecKeyDataKlassGetName(id));
+    blobBufferSize = sizeof(BCRYPT_RSAKEY_BLOB) + mSize + peSize;
 
     ret = xmlSecBufferInitialize(&blob, blobBufferSize);
     if (ret < 0) {
@@ -963,8 +1094,13 @@ xmlSecMSCngKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
         goto done;
     }
     blobData = xmlSecBufferGetData(&blob);
-    xmlSecAssert2(blobData != NULL, NULL);
-    memset(blobData, 0, blobBufferSize); // ensure all padding with 0s work
+    if (blobData == NULL) {
+        xmlSecInternalError2("xmlSecBufferGetData", xmlSecKeyDataKlassGetName(id),
+            "size=" XMLSEC_SIZE_FMT, blobBufferSize);
+        goto done;
+    }
+    /* zero out the buffer so that all padding bytes are 0 */
+    memset(blobData, 0, blobBufferSize);
 
     rsakey = (BCRYPT_RSAKEY_BLOB*)blobData;
     rsakey->Magic = BCRYPT_RSAPUBLIC_MAGIC;
@@ -982,16 +1118,13 @@ xmlSecMSCngKeyDataRsaRead(xmlSecKeyDataId id, xmlSecKeyValueRsaPtr rsaValue) {
     memcpy(blobData + offset, xmlSecBufferGetData(&(rsaValue->modulus)), mSize);
     offset += mSize;
 
-    /* PrivateExponent is REQUIRED for private key but MSCng does not support it,
-     * so we just ignore it */
-
     /* Now that we have the blob, import */
     status = BCryptOpenAlgorithmProvider(
         &hAlg,
         BCRYPT_RSA_ALGORITHM,
         NULL,
         0);
-    if (status != STATUS_SUCCESS) {
+    if(status != STATUS_SUCCESS) {
         xmlSecMSCngNtError("BCryptOpenAlgorithmProvider", xmlSecKeyDataKlassGetName(id), status);
         goto done;
     }
@@ -1062,7 +1195,7 @@ xmlSecMSCngKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     xmlSecAssert2(data != NULL, -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCngKeyDataRsaId), -1);
     xmlSecAssert2(rsaValue != NULL, -1);
-    UNREFERENCED_PARAMETER(writePrivateKey);
+    XMLSEC_UNREFERENCED(writePrivateKey);
 
     ctx = xmlSecMSCngKeyDataGetCtx(data);
     xmlSecAssert2(ctx != NULL, -1);
@@ -1091,7 +1224,10 @@ xmlSecMSCngKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     bufInitialized = 1;
 
     bufData = xmlSecBufferGetData(&buf);
-    xmlSecAssert2(bufData != NULL, -1);
+    if (bufData == NULL) {
+        xmlSecInternalError("xmlSecBufferGetData", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
 
     status = BCryptExportKey(ctx->pubkey,
         NULL,
@@ -1123,8 +1259,8 @@ xmlSecMSCngKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
 
     /* check sizes */
     if (bufLen < (sizeof(BCRYPT_RSAKEY_BLOB) + rsakey->cbPublicExp + rsakey->cbModulus)) {
-        xmlSecMSCngNtError3("CryptExportKey", xmlSecKeyDataKlassGetName(id),
-            STATUS_SUCCESS, "dwBlobLen: %lu; keyLen: %lu", bufLen, rsakey->cbPublicExp);
+        xmlSecMSCngNtError3("BCryptExportKey", xmlSecKeyDataKlassGetName(id),
+            STATUS_SUCCESS, "dwBlobLen: %lu; keyLen: %lu", bufLen, rsakey->cbModulus);
         goto done;
 
     }
@@ -1148,9 +1284,9 @@ xmlSecMSCngKeyDataRsaWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     }
     bufData += rsakey->cbModulus;
 
-    /* next is PrivateExponent node: not supported in MSCrypto */
+    /* next is PrivateExponent node: not supported in MSCng */
 
-    /* dont reverse blobs as both the XML and CNG works with big-endian */
+    /* don't reverse blobs as both the XML and CNG work with big-endian */
     /* success */
     res = 0;
 
@@ -1181,7 +1317,7 @@ xmlSecMSCngKeyDataRsaXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 static int
 xmlSecMSCngKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
         xmlSecKeyDataType type) {
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(type);
     xmlSecMSCngKeyDataCtxPtr ctx;
     BCRYPT_ALG_HANDLE hAlg = 0;
     BCRYPT_KEY_HANDLE hKey = 0;
@@ -1190,8 +1326,8 @@ xmlSecMSCngKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
     int ret;
     int res = -1;
 
-    xmlSecAssert2(xmlSecKeyDataIsValid(data), xmlSecKeyDataTypeUnknown);
-    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCngKeyDataSize), xmlSecKeyDataTypeUnknown);
+    xmlSecAssert2(xmlSecKeyDataIsValid(data), -1);
+    xmlSecAssert2(xmlSecKeyDataCheckSize(data, xmlSecMSCngKeyDataSize), -1);
     xmlSecAssert2(xmlSecKeyDataCheckId(data, xmlSecMSCngKeyDataRsaId), -1);
     xmlSecAssert2(sizeBits > 0, -1);
 
@@ -1230,6 +1366,16 @@ xmlSecMSCngKeyDataRsaGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
     /* hKey is owned by data now */
     hKey = 0;
 
+    /* the generated key pair contains the private key material; import it
+     * as a new NCRYPT key so that the key can be used for signing */
+    ret = xmlSecMSCngKeyDataImportNcryptPrivkey(ctx->pubkey, &ctx->privkey);
+    if(ret < 0) {
+        xmlSecInternalError("xmlSecMSCngKeyDataImportNcryptPrivkey",
+            xmlSecKeyDataGetName(data));
+        goto done;
+    }
+    ctx->privkeyNeedsFree = TRUE;
+
     /* success */
     res = 0;
 
@@ -1263,7 +1409,7 @@ xmlSecMSCngKeyDataRsaGetKlass(void) {
 #ifndef XMLSEC_NO_EC
 typedef struct _xmlSecMSCngKeyDataEccCurveNameAndMagic {
     ULONG magic;
-    LPCWSTR blobType;
+    LPCWSTR algId;
     xmlChar oid[128];
 } xmlSecMSCngKeyDataEccCurveNameAndMagic;
 
@@ -1276,7 +1422,7 @@ static const xmlSecMSCngKeyDataEccCurveNameAndMagic g_xmlSecMSCngKeyDataEccCurve
 
 
 static const xmlChar*
-xmlSecOpenSSLKeyDataEcGetOidFromMagic(ULONG magic) {
+xmlSecMSCngKeyDataEcGetOidFromMagic(ULONG magic) {
     xmlSecSize size = sizeof(g_xmlSecMSCngKeyDataEccCurveNameAndMagic) / sizeof(g_xmlSecMSCngKeyDataEccCurveNameAndMagic[0]);
 
     xmlSecAssert2(magic != 0, NULL);
@@ -1299,7 +1445,7 @@ xmlSecMSCngKeyDataEcGetTypeAndMagicFromOid(const xmlChar* oid, ULONG * magic) {
     for (xmlSecSize ii = 0; ii < size; ++ii) {
         if (xmlStrcmp(oid, g_xmlSecMSCngKeyDataEccCurveNameAndMagic[ii].oid) == 0) {
             (*magic) = g_xmlSecMSCngKeyDataEccCurveNameAndMagic[ii].magic;
-            return(g_xmlSecMSCngKeyDataEccCurveNameAndMagic[ii].blobType);
+            return(g_xmlSecMSCngKeyDataEccCurveNameAndMagic[ii].algId);
         }
     }
     return(0);
@@ -1327,18 +1473,23 @@ xmlSecMSCngKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
     xmlSecAssert2(ecValue != NULL, NULL);
     xmlSecAssert2(ecValue->curve != NULL, NULL);
 
-    /* first byte in ecValue->pubkey is the magical byte, we don't need it */
+    /* first byte in ecValue->pubkey is the uncompressed point marker (0x04), we don't need it */
     pubkeyData = xmlSecBufferGetData(&(ecValue->pubkey));
     pubkeySize = xmlSecBufferGetSize(&(ecValue->pubkey));
     xmlSecAssert2(pubkeyData != NULL, NULL);
     xmlSecAssert2(pubkeySize > 1, NULL);
+    if(pubkeyData[0] != 0x04) {
+        xmlSecInvalidIntegerDataError("EC public key point marker", (int)pubkeyData[0],
+            "0x04 (uncompressed point)", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
     pubkeyData += 1;
     pubkeySize -= 1;
 
     /* turn the read data into a public key blob, as documented at
-     * https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_ecckey_blob>
+     * https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_ecckey_blob
      *
-     * dont reverse blobs as both the XML and CNG works with big-endian
+     * don't reverse blobs as both the XML and CNG work with big-endian
      *
      */
     offset = sizeof(BCRYPT_ECCKEY_BLOB);
@@ -1346,7 +1497,7 @@ xmlSecMSCngKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
 
     ret = xmlSecBufferInitialize(&blob, blobSize);
     if (ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize", xmlSecKeyDataKlassGetName(id),
+        xmlSecInternalError2("xmlSecBufferInitialize", xmlSecKeyDataKlassGetName(id),
             "size=" XMLSEC_SIZE_FMT, blobSize);
         goto done;
     }
@@ -1358,14 +1509,24 @@ xmlSecMSCngKeyDataEcRead(xmlSecKeyDataId id, xmlSecKeyValueEcPtr ecValue) {
             "size=" XMLSEC_SIZE_FMT, blobSize);
         goto done;
     }
-    memset(xmlSecBufferGetData(&blob), 0, blobSize); // ensure all padding with 0s work
-
     blobData = xmlSecBufferGetData(&blob);
+    if (blobData == NULL) {
+        xmlSecInternalError2("xmlSecBufferGetData", xmlSecKeyDataKlassGetName(id),
+            "size=" XMLSEC_SIZE_FMT, blobSize);
+        goto done;
+    }
+    /* zero out the buffer so that all padding bytes are 0 */
+    memset(blobData, 0, blobSize);
+
     eckey = (BCRYPT_ECCKEY_BLOB*)blobData;
     blobType = xmlSecMSCngKeyDataEcGetTypeAndMagicFromOid(ecValue->curve, &(eckey->dwMagic));
     if ((blobType == NULL) || (eckey->dwMagic == 0)) {
-        xmlSecInternalError2("xmlSecOpenSSLKeyDataEcGetOidFromNid", xmlSecKeyDataKlassGetName(id),
+        xmlSecInternalError2("xmlSecMSCngKeyDataEcGetTypeAndMagicFromOid", xmlSecKeyDataKlassGetName(id),
             "curve=%s", xmlSecErrorsSafeString(ecValue->curve));
+        goto done;
+    }
+    if((pubkeySize % 2) != 0) {
+        xmlSecInvalidSizeNotMultipleOfError("EC public key size", pubkeySize, (xmlSecSize)2, xmlSecKeyDataKlassGetName(id));
         goto done;
     }
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(pubkeySize / 2, eckey->cbKey, goto done, xmlSecKeyDataKlassGetName(id));
@@ -1477,7 +1638,10 @@ xmlSecMSCngKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKeyVa
     bufInitialized = 1;
 
     bufData = xmlSecBufferGetData(&buf);
-    xmlSecAssert2(bufData != NULL, -1);
+    if (bufData == NULL) {
+        xmlSecInternalError("xmlSecBufferGetData", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
 
     status = BCryptExportKey(ctx->pubkey,
         NULL,
@@ -1507,9 +1671,9 @@ xmlSecMSCngKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKeyVa
         goto done;
     }
     /* curve */
-    curve = xmlSecOpenSSLKeyDataEcGetOidFromMagic(eckey->dwMagic);
+    curve = xmlSecMSCngKeyDataEcGetOidFromMagic(eckey->dwMagic);
     if (curve == NULL) {
-        xmlSecInternalError2("xmlSecOpenSSLKeyDataEcGetOidFromMagic", xmlSecKeyDataKlassGetName(id),
+        xmlSecInternalError2("xmlSecMSCngKeyDataEcGetOidFromMagic", xmlSecKeyDataKlassGetName(id),
             "magic=%lu", eckey->dwMagic);
         goto done;
     }
@@ -1534,7 +1698,7 @@ xmlSecMSCngKeyDataEcWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data, xmlSecKeyVa
         goto done;
     }
 
-    /* dont reverse blobs as both the XML and CNG works with big-endian */
+    /* don't reverse blobs as both the XML and CNG work with big-endian */
 
     /* success */
     res = 0;
@@ -1596,7 +1760,7 @@ xmlSecMSCngKeyDataDhWrite(xmlSecKeyDataId id, xmlSecKeyDataPtr data,
     xmlSecMSCngKeyDataCtxPtr ctx;
     int ret;
 
-    UNREFERENCED_PARAMETER(writePrivateKey);
+    XMLSEC_UNREFERENCED(writePrivateKey);
 
     xmlSecAssert2(id == xmlSecMSCngKeyDataDhId, -1);
     xmlSecAssert2(data != NULL, -1);
@@ -1862,7 +2026,7 @@ static int
 xmlSecMSCngDhValidatePublicSubgroup(xmlSecBufferPtr p, xmlSecBufferPtr g,
     xmlSecBufferPtr q, BCRYPT_KEY_HANDLE publicKey) {
     DWORD cbKey;
-    DWORD cbPrivBlob;
+    DWORD cbPrivBlob = 0;
     BCRYPT_DH_KEY_BLOB* dhPriv;
     BCRYPT_ALG_HANDLE hAlg = NULL;
     BCRYPT_KEY_HANDLE hQPrivKey = NULL;
@@ -1870,6 +2034,7 @@ xmlSecMSCngDhValidatePublicSubgroup(xmlSecBufferPtr p, xmlSecBufferPtr g,
     PUCHAR pbPrivBlob = NULL;
     PUCHAR pbSecret = NULL;
     DWORD cbSecret = 0;
+    DWORD cbSecretAlloc = 0;
     NTSTATUS status;
     int ret = -1;
 
@@ -1882,8 +2047,8 @@ xmlSecMSCngDhValidatePublicSubgroup(xmlSecBufferPtr p, xmlSecBufferPtr g,
     xmlSecAssert2(xmlSecBufferGetSize(q) > 0, -1);
 
     XMLSEC_SAFE_CAST_SIZE_TO_UINT(xmlSecBufferGetSize(p), cbKey, return(-1), NULL);
-    if(cbKey > XMLSEC_MSCNG_DSA_MAX_P_SIZE) {
-        xmlSecInvalidSizeMoreThanError("DSA P size", (xmlSecSize)cbKey, (xmlSecSize)XMLSEC_MSCNG_DSA_MAX_P_SIZE, NULL);
+    if(cbKey > XMLSEC_MSCNG_DH_MAX_P_SIZE) {
+        xmlSecInvalidSizeMoreThanError("DH P size", (xmlSecSize)cbKey, (xmlSecSize)XMLSEC_MSCNG_DH_MAX_P_SIZE, NULL);
         goto done;
     }
     cbPrivBlob = (DWORD)sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 4U;
@@ -1895,6 +2060,10 @@ xmlSecMSCngDhValidatePublicSubgroup(xmlSecBufferPtr p, xmlSecBufferPtr g,
     }
     memset(pbPrivBlob, 0, cbPrivBlob);
 
+    /* BCRYPT_DH_PRIVATE_BLOB layout is P, G, Y, X; the self-agreement below
+     * uses q as the private exponent, so the shared secret is the peer's
+     * public key raised to q mod p, which is 1 only if the peer's public
+     * key belongs to the subgroup */
     dhPriv = (BCRYPT_DH_KEY_BLOB*)pbPrivBlob;
     dhPriv->dwMagic = BCRYPT_DH_PRIVATE_MAGIC;
     dhPriv->cbKey = cbKey;
@@ -1920,7 +2089,7 @@ xmlSecMSCngDhValidatePublicSubgroup(xmlSecBufferPtr p, xmlSecBufferPtr g,
     ret = xmlSecMSCngDhBlobCopy(pbPrivBlob + sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 3, cbKey,
         xmlSecBufferGetData(q), xmlSecBufferGetSize(q));
     if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCngDhBlobCopy(Q)", NULL);
+        xmlSecInternalError("xmlSecMSCngDhBlobCopy(X)", NULL);
         goto done;
     }
 
@@ -1954,6 +2123,7 @@ xmlSecMSCngDhValidatePublicSubgroup(xmlSecBufferPtr p, xmlSecBufferPtr g,
         xmlSecMallocError(cbSecret, NULL);
         goto done;
     }
+    cbSecretAlloc = cbSecret;
 
     status = BCryptDeriveKey(hSecret, BCRYPT_KDF_RAW_SECRET, NULL,
         pbSecret, cbSecret, &cbSecret, 0);
@@ -1962,6 +2132,8 @@ xmlSecMSCngDhValidatePublicSubgroup(xmlSecBufferPtr p, xmlSecBufferPtr g,
         goto done;
     }
 
+    /* BCryptDeriveKey with BCRYPT_KDF_RAW_SECRET returns the DH shared secret in
+     * little-endian (LSB-first) order, so the value 1 is 0x01 followed by zero bytes */
     if(pbSecret[0] != 0x01) {
         xmlSecInvalidDataError("DH public key is not in the expected subgroup", NULL);
         goto done;
@@ -1978,6 +2150,7 @@ xmlSecMSCngDhValidatePublicSubgroup(xmlSecBufferPtr p, xmlSecBufferPtr g,
 
 done:
     if(pbSecret != NULL) {
+        xmlSecMemCleanse(pbSecret, cbSecretAlloc);
         xmlFree(pbSecret);
     }
     if(hSecret != NULL) {
@@ -1990,6 +2163,7 @@ done:
         BCryptCloseAlgorithmProvider(hAlg, 0);
     }
     if(pbPrivBlob != NULL) {
+        xmlSecMemCleanse(pbPrivBlob, cbPrivBlob);
         xmlFree(pbPrivBlob);
     }
     return(ret);
@@ -2099,7 +2273,7 @@ done:
  * @return 0 on success or a negative value if an error occurs.
  */
 int
-xmlSecMSCngCreateDerForBcryptPubkey(xmlSecKeyDataPtr data, LPVOID* ppDer, DWORD* pcbDer) {
+xmlSecMSCngCreateDerForBCryptPubkey(xmlSecKeyDataPtr data, LPVOID* ppDer, DWORD* pcbDer) {
     BCRYPT_KEY_HANDLE hPubkey;
     PUCHAR pInfo = NULL;
     DWORD cbInfo = 0;
@@ -2110,14 +2284,35 @@ xmlSecMSCngCreateDerForBcryptPubkey(xmlSecKeyDataPtr data, LPVOID* ppDer, DWORD*
     xmlSecAssert2(ppDer != NULL, -1);
     xmlSecAssert2(pcbDer != NULL, -1);
 
-    hPubkey = xmlSecMSCngKeyDataGetPubKey(data);
+    /* just in case, initialize output parameters */
+    (*ppDer) = NULL;
+    (*pcbDer) = 0;
+
+
+    hPubkey = xmlSecMSCngKeyDataGetPubkey(data);
     if(hPubkey == 0) {
-        xmlSecInternalError("xmlSecMSCngKeyDataGetPubKey", NULL);
+        xmlSecInternalError("xmlSecMSCngKeyDataGetPubkey", NULL);
         return(-1);
     }
 
-    *ppDer = NULL;
-    *pcbDer = 0;
+
+#ifndef XMLSEC_NO_XDH
+    /* CryptExportPublicKeyInfoFromBCryptKeyHandle does not support the X25519 OID and
+     * would emit an incorrect (generic EC) SPKI, so reject XDH keys explicitly. */
+    if(xmlSecKeyDataCheckId(data, xmlSecMSCngKeyDataXdhId)) {
+        xmlSecNotImplementedError("MSCNG doesn't support DER export of X25519 (XDH) public keys");
+        return(-1);
+    }
+#endif /* XMLSEC_NO_XDH */
+
+#ifndef XMLSEC_NO_DH
+    /* CryptExportPublicKeyInfoFromBCryptKeyHandle does not support X9.42 DH keys
+     * (it returns ERROR_NOT_SUPPORTED), so reject DH keys explicitly. */
+    if(xmlSecKeyDataCheckId(data, xmlSecMSCngKeyDataDhId)) {
+        xmlSecNotImplementedError("MSCNG doesn't support DER export of DH public keys");
+        return(-1);
+    }
+#endif /* XMLSEC_NO_DH */
 
 #ifndef XMLSEC_NO_DSA
     ret = xmlSecMSCngIsDsaBcryptKey(hPubkey);
@@ -2126,7 +2321,7 @@ xmlSecMSCngCreateDerForBcryptPubkey(xmlSecKeyDataPtr data, LPVOID* ppDer, DWORD*
         return(-1);
     }
     if(ret == 1) {
-         return xmlSecMSCngDsaBuildSubjectPublicKeyInfoDer(hPubkey, ppDer, pcbDer);
+        return(xmlSecMSCngDsaBuildSubjectPublicKeyInfoDer(hPubkey, ppDer, pcbDer));
     }
 
 #endif /* XMLSEC_NO_DSA */
@@ -2141,7 +2336,7 @@ xmlSecMSCngCreateDerForBcryptPubkey(xmlSecKeyDataPtr data, LPVOID* ppDer, DWORD*
         &cbInfo
     );
     if((status != TRUE) || (cbInfo <= 0)) {
-        xmlSecMSCngNtError("CryptExportPublicKeyInfoFromBCryptKeyHandle", NULL, STATUS_SUCCESS);
+        xmlSecMSCngLastError("CryptExportPublicKeyInfoFromBCryptKeyHandle", NULL);
         goto done;
     }
 
@@ -2161,7 +2356,7 @@ xmlSecMSCngCreateDerForBcryptPubkey(xmlSecKeyDataPtr data, LPVOID* ppDer, DWORD*
         &cbInfo
     );
     if((status != TRUE) || (cbInfo <= 0)) {
-        xmlSecMSCngNtError("CryptExportPublicKeyInfoFromBCryptKeyHandle", NULL, STATUS_SUCCESS);
+        xmlSecMSCngLastError("CryptExportPublicKeyInfoFromBCryptKeyHandle", NULL);
         goto done;
     }
 
@@ -2175,7 +2370,7 @@ xmlSecMSCngCreateDerForBcryptPubkey(xmlSecKeyDataPtr data, LPVOID* ppDer, DWORD*
         pcbDer
     );
     if((status != TRUE) || (*ppDer == NULL) || (*pcbDer <= 0)) {
-        xmlSecMSCngNtError("CryptEncodeObjectEx", NULL, STATUS_SUCCESS);
+        xmlSecMSCngLastError("CryptEncodeObjectEx", NULL);
         goto done;
     }
 
@@ -2196,29 +2391,30 @@ done:
 
 
 /**
- * @brief Loads a public key of any supported type (RSA, DSA, EC, DH) from a raw
+ * @brief Loads a public key of any supported type (RSA, DSA, EC, DH) from a raw SubjectPublicKeyInfo DER blob.
  * @param derData DER-encoded SubjectPublicKeyInfo.
- * @param derDataLen length of @p derData.
- *
- * SubjectPublicKeyInfo DER blob.
+ * @param derDataSize length of @p derData.
  *
  * @return new key data or NULL on failure.
  */
 xmlSecKeyDataPtr
-xmlSecMSCngAppKeyReadPubKeyFromDer(const xmlSecByte* derData, DWORD derDataLen) {
+xmlSecMSCngAppKeyReadPubKeyFromDer(const xmlSecByte* derData, xmlSecSize derDataSize) {
     xmlSecKeyDataPtr data = NULL;
     xmlSecKeyDataPtr res = NULL;
     CERT_PUBLIC_KEY_INFO* spki = NULL;
+    DWORD dwDerDataSize = 0;
     DWORD spkiLen = 0;
     BCRYPT_KEY_HANDLE hPubKey = NULL;
     int ret;
 
     xmlSecAssert2(derData != NULL, NULL);
-    xmlSecAssert2(derDataLen > 0, NULL);
+    xmlSecAssert2(derDataSize > 0, NULL);
+
+    XMLSEC_SAFE_CAST_SIZE_TO_ULONG(derDataSize, dwDerDataSize, return(NULL), NULL);
 
     /* Decode SubjectPublicKeyInfo */
     if(!CryptDecodeObjectEx(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
-            X509_PUBLIC_KEY_INFO, derData, derDataLen,
+            X509_PUBLIC_KEY_INFO, derData, dwDerDataSize,
             CRYPT_DECODE_ALLOC_FLAG | CRYPT_DECODE_NOCOPY_FLAG,
             NULL, &spki, &spkiLen)) {
         xmlSecMSCngLastError("CryptDecodeObjectEx(SPKI)", NULL);
@@ -2279,6 +2475,10 @@ xmlSecMSCngAppKeyReadPubKeyFromDer(const xmlSecByte* derData, DWORD derDataLen) 
         }
 
         cbKey = pPLen;
+        if(cbKey > XMLSEC_MSCNG_DH_MAX_P_SIZE) {
+            xmlSecInvalidSizeMoreThanError("DH P size", (xmlSecSize)cbKey, (xmlSecSize)XMLSEC_MSCNG_DH_MAX_P_SIZE, NULL);
+            goto done;
+        }
         cbPubBlob = sizeof(BCRYPT_DH_KEY_BLOB) + cbKey * 3;
         pbPubBlob = (PUCHAR)xmlMalloc(cbPubBlob);
         if(pbPubBlob == NULL) {
@@ -2387,33 +2587,58 @@ done:
  * @param data DER-encoded PKCS8 PrivateKeyInfo blob.
  * @param dataSize length of @p data.
  *
- * Currently only DH private keys are supported.
+ * Currently only DH and XDH (X25519) private keys are supported.
  *
  * @return new key data or NULL on failure.
  */
 xmlSecKeyDataPtr
-xmlSecMSCngAppKeyReadPrivKeyFromDer(const xmlSecByte* data, DWORD dataSize) {
+xmlSecMSCngAppKeyReadPrivKeyFromDer(const xmlSecByte* data, xmlSecSize dataSize) {
+    DWORD dwDataSize = 0;
+    xmlSecKeyDataPtr res = NULL;
+    CRYPT_PRIVATE_KEY_INFO* pki = NULL;
+    DWORD pkiLen = 0;
+
     xmlSecAssert2(data != NULL, NULL);
     xmlSecAssert2(dataSize > 0, NULL);
 
+    XMLSEC_SAFE_CAST_SIZE_TO_ULONG(dataSize, dwDataSize, return(NULL), NULL);
+
+    /* Decode the PKCS8 PrivateKeyInfo once so that we can dispatch on the OID. */
+    if(!CryptDecodeObjectEx(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+            PKCS_PRIVATE_KEY_INFO,
+            data, dwDataSize,
+            CRYPT_DECODE_ALLOC_FLAG | CRYPT_DECODE_NOCOPY_FLAG,
+            NULL, &pki, &pkiLen)) {
+        xmlSecMSCngLastError("CryptDecodeObjectEx(PKCS8)", NULL);
+        goto done;
+    }
+    if(pki == NULL || pki->Algorithm.pszObjId == NULL) {
+        xmlSecInternalError("CryptDecodeObjectEx returned NULL or no OID", NULL);
+        goto done;
+    }
+
+    if(strcmp(pki->Algorithm.pszObjId, szOID_X942_DH) == 0) {
 #ifndef XMLSEC_NO_DH
-{
-        xmlSecKeyDataPtr res;
-        res = xmlSecMSCngKeyDataDhReadFromPkcs8Der(data, dataSize);
-        if(res != NULL) { return(res); }
-    }
+        res = xmlSecMSCngKeyDataDhReadFromPkcs8Der(data, dwDataSize);
+#else /* XMLSEC_NO_DH */
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "DH private keys are not supported in this build");
 #endif /* XMLSEC_NO_DH */
-
+    } else if(strcmp(pki->Algorithm.pszObjId, szOID_X25519) == 0) {
 #ifndef XMLSEC_NO_XDH
-    {
-        xmlSecKeyDataPtr res;
-        res = xmlSecMSCngKeyDataXdhReadFromPkcs8Der(data, dataSize);
-        if(res != NULL) { return(res); }
-    }
+        res = xmlSecMSCngKeyDataXdhReadFromPkcs8Der(data, dwDataSize);
+#else /* XMLSEC_NO_XDH */
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "XDH private keys are not supported in this build");
 #endif /* XMLSEC_NO_XDH */
+    } else {
+        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_DATA, NULL, "Unsupported private key algorithm: %s", pki->Algorithm.pszObjId);
+    }
 
-    xmlSecNotImplementedError("Only DH and XDH private keys are supported in DER format");
-    return(NULL);
+done:
+    if(pki != NULL) {
+        SecureZeroMemory(pki, pkiLen);
+        LocalFree(pki);
+    }
+    return(res);
 }
 
 /******************************************************************************

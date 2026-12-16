@@ -6,18 +6,19 @@
  * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
  */
-#ifndef __XMLSEC_MSCRYPTO_KEYSSTORE_H__
-#define __XMLSEC_MSCRYPTO_KEYSSTORE_H__
+#ifndef XMLSEC_MSCRYPTO_KEYSSTORE_H
+#define XMLSEC_MSCRYPTO_KEYSSTORE_H
 
 /**
- * @defgroup xmlsec_mscrypto_keysstore MsCrypto Keys Store
+ * @defgroup xmlsec_mscrypto_keysstore MSCrypto Keys Store
  * @ingroup xmlsec_mscrypto
- * @brief MsCrypto-specific key store implementation.
+ * @brief MSCrypto-specific key store implementation.
  * @{
  */
 
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
+#include <xmlsec/keysmngr.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,9 +30,10 @@ extern "C" {
  *
   *****************************************************************************/
 /**
- * @brief A MSCrypto keys store klass id.
+ * @brief An MSCrypto keys store klass id.
  */
 #define xmlSecMSCryptoKeysStoreId       xmlSecMSCryptoKeysStoreGetKlass()
+
 XMLSEC_CRYPTO_EXPORT xmlSecKeyStoreId   xmlSecMSCryptoKeysStoreGetKlass (void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoKeysStoreAdoptKey (xmlSecKeyStorePtr store,
                                                                          xmlSecKeyPtr key);
@@ -48,6 +50,6 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoKeysStoreSave     (xmlSecK
 }
 #endif /* __cplusplus */
 
-/** @} */ /** xmlsec_mscrypto_keysstore */
+/** @} */ /* xmlsec_mscrypto_keysstore */
 
-#endif /* __XMLSEC_MSCRYPTO_KEYSSTORE_H__ */
+#endif /* XMLSEC_MSCRYPTO_KEYSSTORE_H */

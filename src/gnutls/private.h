@@ -8,12 +8,26 @@
 /**
  * @brief Internal private header for GnuTLS.
  */
-#ifndef __XMLSEC_GNUTLS_PRIVATE_H__
-#define __XMLSEC_GNUTLS_PRIVATE_H__
+#ifndef XMLSEC_GNUTLS_PRIVATE_H
+#define XMLSEC_GNUTLS_PRIVATE_H
 
 #ifndef XMLSEC_PRIVATE
-#error "gnutls/private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "gnutls/private.h file contains private xmlsec-gnutls definitions and should not be used outside xmlsec or xmlsec-gnutls libraries"
 #endif /* XMLSEC_PRIVATE */
+
+
+#include <stdio.h>
+
+#include <gnutls/gnutls.h>
+#include <gnutls/x509.h>
+
+#include <xmlsec/exports.h>
+#include <xmlsec/xmlsec.h>
+#include <xmlsec/buffer.h>
+#include <xmlsec/keys.h>
+#include <xmlsec/list.h>
+#include <xmlsec/x509.h>
+
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,12 +48,13 @@ gnutls_pubkey_t         xmlSecGnuTLSAsymKeyDataGetPublicKey     (xmlSecKeyDataPt
 gnutls_privkey_t        xmlSecGnuTLSAsymKeyDataGetPrivateKey    (xmlSecKeyDataPtr data);
 xmlSecKeyDataType       xmlSecGnuTLSAsymKeyDataGetType          (xmlSecKeyDataPtr data);
 xmlSecSize              xmlSecGnuTLSAsymKeyDataGetSize          (xmlSecKeyDataPtr data);
+int                     xmlSecGnuTLSAsymKeyDataIsValidId        (xmlSecKeyDataId id);
 
 #ifndef XMLSEC_NO_X509
 
 /******************************************************************************
  *
- * X509 certs list
+ * x509 certs list
  *
   *****************************************************************************/
 #define xmlSecGnuTLSX509CrtListId   \
@@ -48,7 +63,7 @@ xmlSecPtrListId         xmlSecGnuTLSX509CrtListGetKlass         (void);
 
 /******************************************************************************
  *
- * X509 crls list
+ * x509 crls list
  *
   *****************************************************************************/
 #define xmlSecGnuTLSX509CrlListId   \
@@ -69,13 +84,12 @@ int                     xmlSecGnuTLSX509CertIsSelfSigned        (gnutls_x509_crt
 xmlChar *               xmlSecGnuTLSX509CertGetSubjectDN        (gnutls_x509_crt_t cert);
 xmlChar *               xmlSecGnuTLSX509CertGetIssuerDN         (gnutls_x509_crt_t cert);
 xmlChar *               xmlSecGnuTLSX509CertGetIssuerSerial     (gnutls_x509_crt_t cert);
-xmlChar *               xmlSecGnuTLSX509CertGetSKI              (gnutls_x509_crt_t cert);
 
 int                     xmlSecGnuTLSX509DigestWrite             (gnutls_x509_crt_t cert,
-                                                                 const xmlChar* algorithm,
+                                                                 const xmlChar * algorithm,
                                                                  xmlSecBufferPtr buf);
 
-gnutls_x509_crt_t       xmlSecGnuTLSX509CertRead                (const xmlSecByte* buf,
+gnutls_x509_crt_t       xmlSecGnuTLSX509CertRead                (const xmlSecByte * buf,
                                                                  xmlSecSize size,
                                                                  xmlSecKeyDataFormat format);
 int                     xmlSecGnuTLSX509CertDerWrite            (gnutls_x509_crt_t cert,
@@ -90,8 +104,11 @@ gnutls_x509_crt_t       xmlSecGnuTLSX509StoreFindCertByValue    (xmlSecKeyDataSt
                                                                  xmlSecKeyX509DataValuePtr x509Value);
 xmlSecKeyPtr            xmlSecGnuTLSX509FindKeyByValue          (xmlSecPtrListPtr keysList,
                                                                  xmlSecKeyX509DataValuePtr x509Value);
+int                     xmlSecGnuTLSX509StoreVerifyKey          (xmlSecKeyDataStorePtr store,
+                                                                 xmlSecKeyPtr key,
+                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
 
-gnutls_digest_algorithm_t  xmlSecGnuTLSX509GetDigestFromAlgorithm(const xmlChar* href);
+gnutls_digest_algorithm_t xmlSecGnuTLSX509GetDigestFromAlgorithm(const xmlChar * href);
 
 /******************************************************************************
  *
@@ -108,7 +125,7 @@ typedef struct _xmlSecGnuTLSX509FindCertCtx {
     xmlSecSize skiSize;
 
     const xmlSecByte * digestValue;     /* NOT OWNED */
-    size_t digestLen;
+    xmlSecSize digestLen;
     gnutls_digest_algorithm_t digestAlgo;
 } xmlSecGnuTLSX509FindCertCtx, *xmlSecGnuTLSX509FindCertCtxPtr;
 
@@ -125,10 +142,6 @@ void       xmlSecGnuTLSX509FindCertCtxFinalize              (xmlSecGnuTLSX509Fin
 int        xmlSecGnuTLSX509FindCertCtxMatch                 (xmlSecGnuTLSX509FindCertCtxPtr ctx,
                                                              gnutls_x509_crt_t cert);
 
-int         xmlSecGnuTLSX509StoreVerifyKey                  (xmlSecKeyDataStorePtr store,
-                                                             xmlSecKeyPtr key,
-                                                             xmlSecKeyInfoCtxPtr keyInfoCtx);
-
 /******************************************************************************
  *
  * x509 crls utils/helpers
@@ -136,7 +149,7 @@ int         xmlSecGnuTLSX509StoreVerifyKey                  (xmlSecKeyDataStoreP
   *****************************************************************************/
 gnutls_x509_crl_t       xmlSecGnuTLSX509CrlDup                  (gnutls_x509_crl_t src);
 xmlChar *               xmlSecGnuTLSX509CrlGetIssuerDN          (gnutls_x509_crl_t crl);
-gnutls_x509_crl_t       xmlSecGnuTLSX509CrlRead                 (const xmlSecByte* buf,
+gnutls_x509_crl_t       xmlSecGnuTLSX509CrlRead                 (const xmlSecByte * buf,
                                                                  xmlSecSize size,
                                                                  xmlSecKeyDataFormat format);
 int                     xmlSecGnuTLSX509CrlDerWrite             (gnutls_x509_crl_t crl,
@@ -152,8 +165,8 @@ void                    xmlSecGnuTLSX509CrlDebugXmlDump         (gnutls_x509_crl
  * Misc. utils/helpers
  *
   *****************************************************************************/
-int                     xmlSecGnuTLSX509DnsEqual                (const xmlChar * ll,
-                                                                 const xmlChar * rr);
+int                     xmlSecGnuTLSX509DnsEqual                (const xmlChar * left,
+                                                                  const xmlChar * right);
 int                     xmlSecGnuTLSX509CertCompareSKI          (gnutls_x509_crt_t cert,
                                                                  const xmlSecByte * ski,
                                                                   xmlSecSize skiSize);
@@ -163,7 +176,7 @@ int                     xmlSecGnuTLSX509CertCompareSKI          (gnutls_x509_crt
  * pkcs12 utils/helpers
  *
   *****************************************************************************/
-int                     xmlSecGnuTLSPkcs12LoadMemory            (const xmlSecByte* data,
+int                     xmlSecGnuTLSPkcs12LoadMemory            (const xmlSecByte * data,
                                                                  xmlSecSize dataSize,
                                                                  const char *pwd,
                                                                  gnutls_x509_privkey_t * priv_key,
@@ -185,13 +198,13 @@ void                    xmlSecGnuTLSDnAttrsInitialize           (xmlSecGnuTLSDnA
                                                                  xmlSecSize attrsSize);
 void                    xmlSecGnuTLSDnAttrsDeinitialize         (xmlSecGnuTLSDnAttr * attrs,
                                                                  xmlSecSize attrsSize);
-const xmlSecGnuTLSDnAttr * xmlSecGnuTLSDnAttrrsFind             (const xmlSecGnuTLSDnAttr * attrs,
+const xmlSecGnuTLSDnAttr * xmlSecGnuTLSDnAttrsFind              (const xmlSecGnuTLSDnAttr * attrs,
                                                                  xmlSecSize attrsSize,
                                                                  const xmlChar * key);
-int                     xmlSecGnuTLSDnAttrsEqual                (const xmlSecGnuTLSDnAttr * ll,
-                                                                 xmlSecSize llSize,
-                                                                 const xmlSecGnuTLSDnAttr * rr,
-                                                                 xmlSecSize rrSize);
+int                     xmlSecGnuTLSDnAttrsEqual                (const xmlSecGnuTLSDnAttr * left,
+                                                                  xmlSecSize leftSize,
+                                                                  const xmlSecGnuTLSDnAttr * right,
+                                                                  xmlSecSize rightSize);
 int                     xmlSecGnuTLSDnAttrsParse                (const xmlChar * dn,
                                                                  xmlSecGnuTLSDnAttr * attrs,
                                                                  xmlSecSize attrsSize);
@@ -201,4 +214,4 @@ int                     xmlSecGnuTLSDnAttrsParse                (const xmlChar *
 }
 #endif /* __cplusplus */
 
-#endif /* ! __XMLSEC_GNUTLS_PRIVATE_H__ */
+#endif /* XMLSEC_GNUTLS_PRIVATE_H */

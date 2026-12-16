@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_OPENSSL_CRYPTO_H__
-#define __XMLSEC_OPENSSL_CRYPTO_H__
+#ifndef XMLSEC_OPENSSL_CRYPTO_H
+#define XMLSEC_OPENSSL_CRYPTO_H
 
 /**
  * @defgroup xmlsec_openssl XML Security Library for OpenSSL
@@ -27,14 +27,16 @@
 #include <xmlsec/dl.h>
 
 /* \cond Exclude from Doxygen */
+
+#include <openssl/opensslv.h>
+#include <openssl/bio.h>
+
 /******************************************************************************
  *
  * What version of the OpenSSL API do we have? (also see configure.ac)
  *
  *****************************************************************************/
-#include <openssl/opensslv.h>
-
-#if defined(LIBRESSL_VERSION_NUMBER) && LIBRESSL_VERSION_NUMBER >= 0x30900000L
+#if defined(LIBRESSL_VERSION_NUMBER)
 /* LibreSSL implements (most of) OpenSSL 1.1 API */
 #define XMLSEC_OPENSSL_API_111      1
 #elif OPENSSL_VERSION_NUMBER >= 0x40000000L
@@ -59,12 +61,21 @@
  *
 *****************************************************************************/
 #if defined(OPENSSL_IS_BORINGSSL) || defined(OPENSSL_IS_AWSLC)
+/*
+ * BoringSSL and AWS-LC do not provide a usable opensslconf.h, so the
+ * OPENSSL_NO_* capability mappings below are not available for them and the
+ * missing features have to be listed here explicitly (their opensslconf.h
+ * defines OPENSSL_NO_CAMELLIA, OPENSSL_NO_GOST and OPENSSL_NO_RMD160).
+ */
 #define XMLSEC_NO_RSA_OAEP              1
 #define XMLSEC_NO_DH                    1
 #define XMLSEC_NO_DSA                   1
 #define XMLSEC_NO_SHA3                  1
 #define XMLSEC_NO_CAMELLIA              1
 #define XMLSEC_NO_CHACHA20              1
+#define XMLSEC_NO_GOST                  1
+#define XMLSEC_NO_GOST2012              1
+#define XMLSEC_NO_RIPEMD160             1
 #endif /* defined(OPENSSL_IS_BORINGSSL) || defined(OPENSSL_IS_AWSLC) */
 
 #if defined(LIBRESSL_VERSION_NUMBER)
@@ -78,7 +89,6 @@
 #define XMLSEC_NO_MLKEM                 1
 #define XMLSEC_NO_SLHDSA                1
 #define XMLSEC_NO_EDDSA                 1
-#define XMLSEC_NO_XDH                   1
 #endif /* !defined(XMLSEC_OPENSSL_API_350) */
 
 #if !defined(XMLSEC_OPENSSL_API_300)
@@ -114,6 +124,10 @@
 #include <openssl/rsa.h>
 #include <openssl/evp.h>
 #endif /* XMLSEC_NO_RSA */
+
+#ifndef XMLSEC_NO_DH
+#include <openssl/evp.h>
+#endif /* XMLSEC_NO_DH */
 
 #ifndef XMLSEC_NO_MLDSA
 #include <openssl/evp.h>
@@ -175,12 +189,20 @@ XMLSEC_CRYPTO_EXPORT BIO*               xmlSecOpenSSLCreateMemBufBio   (const xm
 XMLSEC_CRYPTO_EXPORT BIO*               xmlSecOpenSSLCreateReadFileBio (const char* path);
 /******************************************************************************
  *
- * What is supported by the openssl?
+ * What is supported by the OpenSSL build?
  *
   *****************************************************************************/
 #ifdef OPENSSL_NO_AES
 #define XMLSEC_NO_AES       1
 #endif /* OPENSSL_NO_AES */
+
+#ifdef OPENSSL_NO_CAMELLIA
+#define XMLSEC_NO_CAMELLIA  1
+#endif /* OPENSSL_NO_CAMELLIA */
+
+#ifdef OPENSSL_NO_CHACHA
+#define XMLSEC_NO_CHACHA20  1
+#endif /* OPENSSL_NO_CHACHA */
 
 #ifdef OPENSSL_NO_KDF
 #define XMLSEC_NO_CONCATKDF  1
@@ -192,13 +214,17 @@ XMLSEC_CRYPTO_EXPORT BIO*               xmlSecOpenSSLCreateReadFileBio (const ch
 #define XMLSEC_NO_DES       1
 #endif /* OPENSSL_NO_DES */
 
+#ifdef OPENSSL_NO_DH
+#define XMLSEC_NO_DH        1
+#endif /* OPENSSL_NO_DH */
+
 #ifdef OPENSSL_NO_DSA
 #define XMLSEC_NO_DSA       1
 #endif /* OPENSSL_NO_DSA */
 
-#ifdef OPENSSL_NO_ECDSA
+#ifdef OPENSSL_NO_EC
 #define XMLSEC_NO_EC     1
-#endif /* OPENSSL_NO_ECDSA */
+#endif /* OPENSSL_NO_EC */
 
 #ifdef OPENSSL_NO_GOST
 #define XMLSEC_NO_GOST      1
@@ -230,11 +256,12 @@ XMLSEC_CRYPTO_EXPORT BIO*               xmlSecOpenSSLCreateReadFileBio (const ch
 #endif /* OPENSSL_NO_ML_KEM */
 
 #ifdef OPENSSL_NO_SLH_DSA
-#define XMLSEC_NO_SLHDSA      1
+#define XMLSEC_NO_SLHDSA 1
 #endif /* OPENSSL_NO_SLH_DSA */
 
 #ifdef OPENSSL_NO_ECX
 #define XMLSEC_NO_EDDSA       1
+#define XMLSEC_NO_XDH         1
 #endif /* OPENSSL_NO_ECX */
 
 #ifdef OPENSSL_NO_SHA1
@@ -251,9 +278,9 @@ XMLSEC_CRYPTO_EXPORT BIO*               xmlSecOpenSSLCreateReadFileBio (const ch
 #define XMLSEC_NO_SHA512    1
 #endif /* OPENSSL_NO_SHA512 */
 
-#if defined(OPENSSL_NO_X509) || defined(OPENSSL_NO_X509_VERIFY)
+#ifdef OPENSSL_NO_X509
 #define XMLSEC_NO_X509      1
-#endif /* defined(OPENSSL_NO_X509) || defined(OPENSSL_NO_X509_VERIFY) */
+#endif /* OPENSSL_NO_X509 */
 
 
 /******************************************************************************
@@ -263,11 +290,11 @@ XMLSEC_CRYPTO_EXPORT BIO*               xmlSecOpenSSLCreateReadFileBio (const ch
   *****************************************************************************/
 #ifndef XMLSEC_NO_AES
 /**
- * @brief The AES key klass.
+ * @brief The AES key data klass.
  */
 #define xmlSecOpenSSLKeyDataAesId \
         xmlSecOpenSSLKeyDataAesGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataAesGetKlass (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataAesGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataAesSet      (xmlSecKeyDataPtr data,
                                                                          const xmlSecByte* buf,
                                                                          xmlSecSize bufSize);
@@ -276,64 +303,64 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataAesSet      (xmlSecK
  */
 #define xmlSecOpenSSLTransformAes128CbcId \
         xmlSecOpenSSLTransformAes128CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformAes128CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformAes128CbcGetKlass(void);
 
 /**
  * @brief The AES192 CBC cipher transform klass.
  */
 #define xmlSecOpenSSLTransformAes192CbcId \
         xmlSecOpenSSLTransformAes192CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformAes192CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformAes192CbcGetKlass(void);
 
 /**
  * @brief The AES256 CBC cipher transform klass.
  */
 #define xmlSecOpenSSLTransformAes256CbcId \
         xmlSecOpenSSLTransformAes256CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformAes256CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformAes256CbcGetKlass(void);
 
 /**
  * @brief The AES128 GCM cipher transform klass.
  */
 #define xmlSecOpenSSLTransformAes128GcmId \
         xmlSecOpenSSLTransformAes128GcmGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformAes128GcmGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformAes128GcmGetKlass(void);
 
 /**
  * @brief The AES192 GCM cipher transform klass.
  */
 #define xmlSecOpenSSLTransformAes192GcmId \
         xmlSecOpenSSLTransformAes192GcmGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformAes192GcmGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformAes192GcmGetKlass(void);
 
 /**
  * @brief The AES256 GCM cipher transform klass.
  */
 #define xmlSecOpenSSLTransformAes256GcmId \
         xmlSecOpenSSLTransformAes256GcmGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformAes256GcmGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformAes256GcmGetKlass(void);
 
 
 /**
- * @brief The AES 128 key wrap transform klass.
+ * @brief The AES128 key wrap transform klass.
  */
 #define xmlSecOpenSSLTransformKWAes128Id \
         xmlSecOpenSSLTransformKWAes128GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformKWAes128GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformKWAes128GetKlass(void);
 
 /**
- * @brief The AES 192 key wrap transform klass.
+ * @brief The AES192 key wrap transform klass.
  */
 #define xmlSecOpenSSLTransformKWAes192Id \
         xmlSecOpenSSLTransformKWAes192GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformKWAes192GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformKWAes192GetKlass(void);
 
 /**
- * @brief The AES 256 key wrap transform klass.
+ * @brief The AES256 key wrap transform klass.
  */
 #define xmlSecOpenSSLTransformKWAes256Id \
         xmlSecOpenSSLTransformKWAes256GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformKWAes256GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformKWAes256GetKlass(void);
 
 #endif /* XMLSEC_NO_AES */
 
@@ -344,7 +371,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformKWAes256GetKlass(v
   *****************************************************************************/
 #ifndef XMLSEC_NO_CAMELLIA
 /**
- * @brief The Camellia key klass.
+ * @brief The Camellia key data klass.
  */
 #define xmlSecOpenSSLKeyDataCamelliaId \
         xmlSecOpenSSLKeyDataCamelliaGetKlass()
@@ -357,42 +384,42 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataCamelliaSet     (xml
  */
 #define xmlSecOpenSSLTransformCamellia128CbcId \
         xmlSecOpenSSLTransformCamellia128CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformCamellia128CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformCamellia128CbcGetKlass(void);
 
 /**
  * @brief The Camellia192 CBC cipher transform klass.
  */
 #define xmlSecOpenSSLTransformCamellia192CbcId \
         xmlSecOpenSSLTransformCamellia192CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformCamellia192CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformCamellia192CbcGetKlass(void);
 
 /**
  * @brief The Camellia256 CBC cipher transform klass.
  */
 #define xmlSecOpenSSLTransformCamellia256CbcId \
         xmlSecOpenSSLTransformCamellia256CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformCamellia256CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformCamellia256CbcGetKlass(void);
 
 /**
- * @brief The Camellia 128 key wrap transform klass.
+ * @brief The Camellia128 key wrap transform klass.
  */
 #define xmlSecOpenSSLTransformKWCamellia128Id \
         xmlSecOpenSSLTransformKWCamellia128GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformKWCamellia128GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformKWCamellia128GetKlass(void);
 
 /**
- * @brief The Camellia 192 key wrap transform klass.
+ * @brief The Camellia192 key wrap transform klass.
  */
 #define xmlSecOpenSSLTransformKWCamellia192Id \
         xmlSecOpenSSLTransformKWCamellia192GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformKWCamellia192GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformKWCamellia192GetKlass(void);
 
 /**
- * @brief The Camellia 256 key wrap transform klass.
+ * @brief The Camellia256 key wrap transform klass.
  */
 #define xmlSecOpenSSLTransformKWCamellia256Id \
         xmlSecOpenSSLTransformKWCamellia256GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformKWCamellia256GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformKWCamellia256GetKlass(void);
 
 #endif /* XMLSEC_NO_CAMELLIA */
 
@@ -408,14 +435,14 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformKWCamellia256GetKl
  */
 #define xmlSecOpenSSLTransformChaCha20Id \
         xmlSecOpenSSLTransformChaCha20GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformChaCha20GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformChaCha20GetKlass(void);
 
 /**
  * @brief The ChaCha20-Poly1305 AEAD transform klass.
  */
 #define xmlSecOpenSSLTransformChaCha20Poly1305Id \
         xmlSecOpenSSLTransformChaCha20Poly1305GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecOpenSSLTransformChaCha20Poly1305GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformChaCha20Poly1305GetKlass(void);
 
 #endif /* XMLSEC_NO_CHACHA20 */
 
@@ -446,21 +473,20 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataChaCha20Set     (xml
 #ifndef XMLSEC_NO_CONCATKDF
 
 /**
- * @brief The ConcatKDF key derivation key klass.
+ * @brief The ConcatKDF key data klass.
  */
 #define xmlSecOpenSSLKeyDataConcatKdfId \
         xmlSecOpenSSLKeyDataConcatKdfGetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataConcatKdfGetKlass(void);
-XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataConcatKdfSet(xmlSecKeyDataPtr data,
-                                                                         const xmlSecByte* buf,
-                                                                         xmlSecSize bufSize);
+XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataConcatKdfSet     (xmlSecKeyDataPtr data,
+                                                                              const xmlSecByte* buf,
+                                                                              xmlSecSize bufSize);
 
 /**
  * @brief The ConcatKDF key derivation transform klass.
  */
 #define xmlSecOpenSSLTransformConcatKdfId \
         xmlSecOpenSSLTransformConcatKdfGetKlass()
-/** @brief The ConcatKDF key derivation transform klass. @return the ConcatKDF transform klass. */
 XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformConcatKdfGetKlass(void);
 
 #endif /* XMLSEC_NO_CONCATKDF */
@@ -473,11 +499,11 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformConcatKdfGetKlass(v
   *****************************************************************************/
 #ifndef XMLSEC_NO_DES
 /**
- * @brief The DES key klass.
+ * @brief The DES key data klass.
  */
 #define xmlSecOpenSSLKeyDataDesId \
         xmlSecOpenSSLKeyDataDesGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataDesGetKlass (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataDesGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataDesSet      (xmlSecKeyDataPtr data,
                                                                          const xmlSecByte* buf,
                                                                          xmlSecSize bufSize);
@@ -505,11 +531,11 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformKWDes3GetKlass(void
 #ifndef XMLSEC_NO_DSA
 
 /**
- * @brief The DSA key klass.
+ * @brief The DSA key data klass.
  */
 #define xmlSecOpenSSLKeyDataDsaId \
         xmlSecOpenSSLKeyDataDsaGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataDsaGetKlass (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataDsaGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataDsaAdoptEvp (xmlSecKeyDataPtr data,
                                                                          EVP_PKEY* pKey);
 XMLSEC_CRYPTO_EXPORT EVP_PKEY*          xmlSecOpenSSLKeyDataDsaGetEvp   (xmlSecKeyDataPtr data);
@@ -544,11 +570,11 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformDsaSha256GetKlass(v
 #ifndef XMLSEC_NO_DH
 
 /**
- * @brief The DH key klass.
+ * @brief The DH key data klass.
  */
 #define xmlSecOpenSSLKeyDataDhId \
         xmlSecOpenSSLKeyDataDhGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataDhGetKlass (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataDhGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataDhAdoptEvp (xmlSecKeyDataPtr data,
                                                                          EVP_PKEY* pKey);
 XMLSEC_CRYPTO_EXPORT EVP_PKEY*          xmlSecOpenSSLKeyDataDhGetEvp   (xmlSecKeyDataPtr data);
@@ -564,6 +590,19 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformDhEsGetKlass(void);
 
 #endif /* XMLSEC_NO_DH */
 
+/******************************************************************************
+ *
+ * DEREncodedKeyValue data klass.
+ *
+  *****************************************************************************/
+
+/**
+ * @brief The OpenSSL DEREncodedKeyValue data klass.
+ */
+#define xmlSecOpenSSLKeyDataDEREncodedKeyValueId \
+xmlSecOpenSSLKeyDataDEREncodedKeyValueGetKlass()
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId xmlSecOpenSSLKeyDataDEREncodedKeyValueGetKlass(void);
+
 
 /******************************************************************************
  *
@@ -573,9 +612,10 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformDhEsGetKlass(void);
 #ifndef XMLSEC_NO_EC
 
 /**
- * @brief The EC key klass.
+ * @brief The EC key data klass.
  */
-#define xmlSecOpenSSLKeyDataEcId        xmlSecOpenSSLKeyDataEcGetKlass()
+#define xmlSecOpenSSLKeyDataEcId \
+        xmlSecOpenSSLKeyDataEcGetKlass()
 
 XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataEcGetKlass      (void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataEcAdoptEvp      (xmlSecKeyDataPtr data,
@@ -683,7 +723,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformEcdhGetKlass(void);
 
 /******************************************************************************
  *
- * GOST 2001 keys and ransforms
+ * GOST 2001 keys and transforms
  *
   *****************************************************************************/
 
@@ -692,7 +732,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformEcdhGetKlass(void);
  */
 #define xmlSecOpenSSLKeyDataGost2001Id \
         xmlSecOpenSSLKeyDataGost2001GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataGost2001GetKlass   (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataGost2001GetKlass(void);
 
 /**
  * @brief The GOSTR3411_94 digest transform klass.
@@ -702,8 +742,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataGost2001GetKlass   (
 XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformGostR3411_94GetKlass(void);
 
 /**
- * @brief The GOST-2001 GOSTR3411-94 signature transform klass.
- * @details The GOST2001 GOSTR3411_94 signature transform klass.
+ * @brief The GOST-2001 GOSTR3411_94 signature transform klass.
  */
 #define xmlSecOpenSSLTransformGost2001GostR3411_94Id \
         xmlSecOpenSSLTransformGost2001GostR3411_94GetKlass()
@@ -715,7 +754,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformGost2001GostR3411_9
 #ifndef XMLSEC_NO_GOST2012
 /******************************************************************************
  *
- * GOST R 34.10-2012  transform
+ * GOST R 34.10-2012 keys and transforms
  *
   *****************************************************************************/
 
@@ -737,7 +776,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataGostR3410_2012_512Ge
 
 /**
  * @brief The GOST-2012 256-bit signature transform klass.
- * @details The GOST R 34.10-2012 - GOST R 3411-2012 256 bit signature transform klass.
+ * @details The GOST R 34.10-2012 - GOST R 34.11-2012 256 bit signature transform klass.
  */
 #define xmlSecOpenSSLTransformGostR3410_2012GostR3411_2012_256Id \
         xmlSecOpenSSLTransformGostR3410_2012GostR3411_2012_256GetKlass()
@@ -746,7 +785,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformGostR3410_2012GostR
 
 /**
  * @brief The GOST-2012 512-bit signature transform klass.
- * @details The GOST R 34.10-2012 - GOST R 3411-2012 512 bit signature transform klass.
+ * @details The GOST R 34.10-2012 - GOST R 34.11-2012 512 bit signature transform klass.
  */
 #define xmlSecOpenSSLTransformGostR3410_2012GostR3411_2012_512Id \
         xmlSecOpenSSLTransformGostR3410_2012GostR3411_2012_512GetKlass()
@@ -754,20 +793,20 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformGostR3410_2012GostR
 
 
 /**
- * @brief The GOST R 34.11-2012/256 hash transform klass.
+ * @brief The GOST R 34.11-2012 256 bit hash transform klass.
  * @details The GOST R 34.11-2012 256 bit hash transform klass.
  */
 #define xmlSecOpenSSLTransformGostR3411_2012_256Id \
-    xmlSecOpenSSLTransformGostR3411_2012_256GetKlass()
+        xmlSecOpenSSLTransformGostR3411_2012_256GetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformGostR3411_2012_256GetKlass(void);
 
 
 /**
- * @brief The GOST R 34.11-2012/512 hash transform klass.
+ * @brief The GOST R 34.11-2012 512 bit hash transform klass.
  * @details The GOST R 34.11-2012 512 bit hash transform klass.
  */
 #define xmlSecOpenSSLTransformGostR3411_2012_512Id \
-    xmlSecOpenSSLTransformGostR3411_2012_512GetKlass()
+        xmlSecOpenSSLTransformGostR3411_2012_512GetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformGostR3411_2012_512GetKlass(void);
 
 #endif /* XMLSEC_NO_GOST2012 */
@@ -780,7 +819,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformGostR3411_2012_512G
 #ifndef XMLSEC_NO_HMAC
 
 /**
- * @brief The HMAC key klass.
+ * @brief The HMAC key data klass.
  */
 #define xmlSecOpenSSLKeyDataHmacId \
         xmlSecOpenSSLKeyDataHmacGetKlass()
@@ -800,7 +839,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformHmacMd5GetKlass(voi
 
 #ifndef XMLSEC_NO_RIPEMD160
 /**
- * @brief The HMAC with RipeMD160 signature transform klass.
+ * @brief The HMAC with RIPEMD160 signature transform klass.
  */
 #define xmlSecOpenSSLTransformHmacRipemd160Id \
         xmlSecOpenSSLTransformHmacRipemd160GetKlass()
@@ -856,7 +895,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformHmacSha512GetKlass(
 
 /******************************************************************************
  *
- * Md5 transforms
+ * MD5 transforms
  *
   *****************************************************************************/
 #ifndef XMLSEC_NO_MD5
@@ -876,7 +915,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformMd5GetKlass(void);
 #ifndef XMLSEC_NO_PBKDF2
 
 /**
- * @brief The PBKDF2 key derivation key klass.
+ * @brief The PBKDF2 key data klass.
  */
 #define xmlSecOpenSSLKeyDataPbkdf2Id \
         xmlSecOpenSSLKeyDataPbkdf2GetKlass()
@@ -890,7 +929,6 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataPbkdf2Set(xmlSecKeyD
  */
 #define xmlSecOpenSSLTransformPbkdf2Id \
         xmlSecOpenSSLTransformPbkdf2GetKlass()
-/** @brief The PBKDF2 key derivation transform klass. @return the PBKDF2 transform klass. */
 XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformPbkdf2GetKlass(void);
 
 #endif /* XMLSEC_NO_PBKDF2 */
@@ -903,7 +941,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformPbkdf2GetKlass(void
 #ifndef XMLSEC_NO_HKDF
 
 /**
- * @brief The HKDF key derivation key klass.
+ * @brief The HKDF key data klass.
  */
 #define xmlSecOpenSSLKeyDataHkdfId \
         xmlSecOpenSSLKeyDataHkdfGetKlass()
@@ -917,14 +955,13 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataHkdfSet(xmlSecKeyDat
  */
 #define xmlSecOpenSSLTransformHkdfId \
         xmlSecOpenSSLTransformHkdfGetKlass()
-/** @brief The HKDF key derivation transform klass. @return the HKDF transform klass. */
 XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformHkdfGetKlass(void);
 
 #endif /* XMLSEC_NO_HKDF */
 
 /******************************************************************************
  *
- * RipeMD160 transforms
+ * RIPEMD160 transforms
  *
   *****************************************************************************/
 #ifndef XMLSEC_NO_RIPEMD160
@@ -944,11 +981,11 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformRipemd160GetKlass(v
 #ifndef XMLSEC_NO_RSA
 
 /**
- * @brief The RSA key klass.
+ * @brief The RSA key data klass.
  */
 #define xmlSecOpenSSLKeyDataRsaId \
         xmlSecOpenSSLKeyDataRsaGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataRsaGetKlass (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataRsaGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataRsaAdoptEvp (xmlSecKeyDataPtr data,
                                                                          EVP_PKEY* pKey);
 XMLSEC_CRYPTO_EXPORT EVP_PKEY*          xmlSecOpenSSLKeyDataRsaGetEvp   (xmlSecKeyDataPtr data);
@@ -1028,7 +1065,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformRsaPkcs1GetKlass(vo
 #ifndef XMLSEC_NO_RSA_OAEP
 /**
  * @brief The RSA OAEP key transport transform klass.
- * @details The RSA PKCS1 key transport transform klass (XMLEnc 1.0).
+ * @details The RSA OAEP key transport transform klass (XMLEnc 1.0).
  */
 #define xmlSecOpenSSLTransformRsaOaepId \
         xmlSecOpenSSLTransformRsaOaepGetKlass()
@@ -1036,7 +1073,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformRsaOaepGetKlass(voi
 
 /**
  * @brief The RSA OAEP-Enc11 key transport transform klass.
- * @details The RSA PKCS1 key transport transform klass (XMLEnc 1.1).
+ * @details The RSA OAEP key transport transform klass (XMLEnc 1.1).
  */
 #define xmlSecOpenSSLTransformRsaOaepEnc11Id \
         xmlSecOpenSSLTransformRsaOaepEnc11GetKlass()
@@ -1132,7 +1169,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformRsaPssSha3_512GetKl
 
 /******************************************************************************
  *
- * ML DSA key and transforms (EXPERIMENTAL)
+ * ML-DSA key and transforms (EXPERIMENTAL)
  *
   *****************************************************************************/
 #ifndef XMLSEC_NO_MLDSA
@@ -1142,7 +1179,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformRsaPssSha3_512GetKl
  */
 #define xmlSecOpenSSLKeyDataMLDSAId \
         xmlSecOpenSSLKeyDataMLDSAGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataMLDSAGetKlass   (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataMLDSAGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataMLDSAAdoptEvp   (xmlSecKeyDataPtr data,
                                                                              EVP_PKEY* pKey);
 XMLSEC_CRYPTO_EXPORT EVP_PKEY*          xmlSecOpenSSLKeyDataMLDSAGetEvp     (xmlSecKeyDataPtr data);
@@ -1187,7 +1224,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformMLDSA87GetKlass(voi
  */
 #define xmlSecOpenSSLKeyDataMLKEMId \
         xmlSecOpenSSLKeyDataMLKEMGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataMLKEMGetKlass   (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataMLKEMGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataMLKEMAdoptEvp   (xmlSecKeyDataPtr data,
                                                                              EVP_PKEY* pKey);
 XMLSEC_CRYPTO_EXPORT EVP_PKEY*          xmlSecOpenSSLKeyDataMLKEMGetEvp     (xmlSecKeyDataPtr data);
@@ -1232,7 +1269,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformMLKEM1024GetKlass(v
  */
 #define xmlSecOpenSSLKeyDataSLHDSAId \
         xmlSecOpenSSLKeyDataSLHDSAGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataSLHDSAGetKlass   (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataSLHDSAGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataSLHDSAAdoptEvp   (xmlSecKeyDataPtr data,
                                                                              EVP_PKEY* pKey);
 XMLSEC_CRYPTO_EXPORT EVP_PKEY*          xmlSecOpenSSLKeyDataSLHDSAGetEvp     (xmlSecKeyDataPtr data);
@@ -1291,7 +1328,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformSLHDSA_SHA2_256sGet
  */
 #define xmlSecOpenSSLKeyDataEdDSAId \
         xmlSecOpenSSLKeyDataEdDSAGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataEdDSAGetKlass   (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataEdDSAGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataEdDSAAdoptEvp   (xmlSecKeyDataPtr data,
                                                                              EVP_PKEY* pKey);
 XMLSEC_CRYPTO_EXPORT EVP_PKEY*          xmlSecOpenSSLKeyDataEdDSAGetEvp     (xmlSecKeyDataPtr data);
@@ -1344,7 +1381,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecOpenSSLTransformEdDSAEd448phGetKlas
  */
 #define xmlSecOpenSSLKeyDataXdhId \
         xmlSecOpenSSLKeyDataXdhGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataXdhGetKlass     (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecOpenSSLKeyDataXdhGetKlass(void);
 XMLSEC_CRYPTO_EXPORT int                xmlSecOpenSSLKeyDataXdhAdoptEvp     (xmlSecKeyDataPtr data,
                                                                              EVP_PKEY* pKey);
 XMLSEC_CRYPTO_EXPORT EVP_PKEY*          xmlSecOpenSSLKeyDataXdhGetEvp       (xmlSecKeyDataPtr data);
@@ -1488,6 +1525,6 @@ XMLSEC_CRYPTO_EXPORT void       xmlSecOpenSSLErrorsDefaultCallback      (const c
 }
 #endif /* __cplusplus */
 
-/** @} */ /** xmlsec_openssl_crypto */
+/** @} */ /* xmlsec_openssl_crypto */
 
-#endif /* __XMLSEC_OPENSSL_CRYPTO_H__ */
+#endif /* XMLSEC_OPENSSL_CRYPTO_H */

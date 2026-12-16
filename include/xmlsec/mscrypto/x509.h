@@ -6,13 +6,13 @@
  * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
  */
-#ifndef __XMLSEC_MSCRYPTO_X509_H__
-#define __XMLSEC_MSCRYPTO_X509_H__
+#ifndef XMLSEC_MSCRYPTO_X509_H
+#define XMLSEC_MSCRYPTO_X509_H
 
 /**
- * @defgroup xmlsec_mscrypto_x509 MsCrypto X.509 Support
+ * @defgroup xmlsec_mscrypto_x509 MSCrypto X.509 Support
  * @ingroup xmlsec_mscrypto
- * @brief X.509 certificate handling for the MsCrypto back-end.
+ * @brief X.509 certificate handling for the MSCrypto back-end.
  * @{
  */
 
@@ -21,7 +21,6 @@
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
-#include <xmlsec/transforms.h>
 
 #include <windows.h>
 #include <wincrypt.h>
@@ -37,20 +36,21 @@ extern "C" {
         xmlSecMSCryptoKeyDataX509GetKlass()
 XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataX509GetKlass(void);
 
+
 XMLSEC_CRYPTO_EXPORT PCCERT_CONTEXT     xmlSecMSCryptoKeyDataX509GetKeyCert     (xmlSecKeyDataPtr data);
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoKeyDataX509AdoptKeyCert   (xmlSecKeyDataPtr data,
-                                                                                PCCERT_CONTEXT cert);
+                                                                                 PCCERT_CONTEXT cert);
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoKeyDataX509AdoptCert      (xmlSecKeyDataPtr data,
                                                                                  PCCERT_CONTEXT cert);
-XMLSEC_CRYPTO_EXPORT PCCERT_CONTEXT     xmlSecMSCryptoKeyDataX509GetCert        (xmlSecKeyDataPtr data,
-                                                                                 xmlSecSize pos);
-XMLSEC_CRYPTO_EXPORT xmlSecSize         xmlSecMSCryptoKeyDataX509GetCertsSize   (xmlSecKeyDataPtr data);
-
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoKeyDataX509AdoptCrl       (xmlSecKeyDataPtr data,
                                                                                  PCCRL_CONTEXT crl);
-XMLSEC_CRYPTO_EXPORT PCCRL_CONTEXT      xmlSecMSCryptoKeyDataX509GetCrl         (xmlSecKeyDataPtr data,
-                                                                                 xmlSecSize pos);
-XMLSEC_CRYPTO_EXPORT xmlSecSize         xmlSecMSCryptoKeyDataX509GetCrlsSize    (xmlSecKeyDataPtr data);
+
+XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED xmlSecSize         xmlSecMSCryptoKeyDataX509GetCertsSize (xmlSecKeyDataPtr data);
+XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED PCCERT_CONTEXT     xmlSecMSCryptoKeyDataX509GetCert      (xmlSecKeyDataPtr data,
+                                                                                                 xmlSecSize pos);
+XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED xmlSecSize         xmlSecMSCryptoKeyDataX509GetCrlsSize  (xmlSecKeyDataPtr data);
+XMLSEC_CRYPTO_EXPORT XMLSEC_DEPRECATED PCCRL_CONTEXT      xmlSecMSCryptoKeyDataX509GetCrl       (xmlSecKeyDataPtr data,
+                                                                                                 xmlSecSize pos);
 
 
 /**
@@ -73,7 +73,6 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoX509StoreAdoptCert        
 
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoX509StoreAdoptKeyStore    (xmlSecKeyDataStorePtr store,
                                                                                  HCERTSTORE keyStore);
-
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoX509StoreAdoptTrustedStore(xmlSecKeyDataStorePtr store,
                                                                                  HCERTSTORE trustedStore);
 
@@ -81,8 +80,7 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoX509StoreAdoptUntrustedSto
                                                                                  HCERTSTORE untrustedStore);
 
 XMLSEC_CRYPTO_EXPORT void               xmlSecMSCryptoX509StoreEnableSystemTrustedCerts(xmlSecKeyDataStorePtr store,
-                                                                                 int val);
-
+                                                                                  int val);
 
 
 #ifdef __cplusplus
@@ -91,6 +89,6 @@ XMLSEC_CRYPTO_EXPORT void               xmlSecMSCryptoX509StoreEnableSystemTrust
 
 #endif /* XMLSEC_NO_X509 */
 
-/** @} */ /** xmlsec_mscrypto_x509 */
+/** @} */ /* xmlsec_mscrypto_x509 */
 
-#endif /* __XMLSEC_MSCRYPTO_X509_H__ */
+#endif /* XMLSEC_MSCRYPTO_X509_H */

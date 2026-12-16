@@ -13,13 +13,9 @@
 
 #include "globals.h"
 
-#include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/base64.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/xmltree.h>
@@ -31,16 +27,17 @@
 #include "../keysdata_helpers.h"
 #include "../transform_helpers.h"
 
-/* Mingw has old version of bcrypt.h file */
-#if !defined(KDF_GENERIC_PARAMETER)
-#define KDF_GENERIC_PARAMETER 0x11
-#endif /* !defined(KDF_GENERIC_PARAMETER) */
+/* SHA224 algorithm identifier is not defined in the Windows SDK bcrypt.h;
+ * provide a fallback so the code compiles. */
+#ifndef BCRYPT_SHA224_ALGORITHM
+#define BCRYPT_SHA224_ALGORITHM             L"SHA224"
+#endif /* BCRYPT_SHA224_ALGORITHM */
 
 /******************************************************************************
  *
- * CONCATKDF2 transform
+ * ConcatKDF transform
  *
-  *****************************************************************************/
+ *****************************************************************************/
 #define XMLSEC_MSCNG_KDF_DEFAULT_BUF_SIZE 64
 
 typedef struct _xmlSecMSCngConcatKdfCtx    xmlSecMSCngConcatKdfCtx, *xmlSecMSCngConcatKdfCtxPtr;
@@ -65,18 +62,16 @@ static int      xmlSecMSCngConcatKdfNodeRead            (xmlSecTransformPtr tran
                                                          xmlNodePtr node,
                                                          xmlSecTransformCtxPtr transformCtx);
 
-static int      xmlSecMSCngConcatKdfExecute              (xmlSecTransformPtr transform,
-                                                          int last,
-                                                          xmlSecTransformCtxPtr transformCtx);
+static int      xmlSecMSCngConcatKdfExecute             (xmlSecTransformPtr transform,
+                                                         int last,
+                                                         xmlSecTransformCtxPtr transformCtx);
 
 
 static int
 xmlSecMSCngConcatKdfCheckId(xmlSecTransformPtr transform) {
-#ifndef XMLSEC_NO_CONCATKDF
     if(xmlSecTransformCheckId(transform, xmlSecMSCngTransformConcatKdfId)) {
         return(1);
     }
-#endif /* XMLSEC_NO_CONCATKDF */
 
     /* not found */
     return(0);
@@ -102,12 +97,16 @@ xmlSecMSCngConcatKdfInitialize(xmlSecTransformPtr transform) {
         xmlSecMSCngConcatKdfFinalize(transform);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(ctx->key));
+
     ret = xmlSecBufferInitialize(&(ctx->fixedInfo), XMLSEC_MSCNG_KDF_DEFAULT_BUF_SIZE);
     if (ret < 0) {
         xmlSecInternalError("xmlSecBufferInitialize(fixedInfo)", NULL);
         xmlSecMSCngConcatKdfFinalize(transform);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(ctx->fixedInfo));
+
     ret = xmlSecTransformConcatKdfParamsInitialize(&(ctx->params));
     if(ret < 0) {
         xmlSecInternalError("xmlSecTransformConcatKdfParamsInitialize", NULL);
@@ -138,7 +137,7 @@ xmlSecMSCngConcatKdfFinalize(xmlSecTransformPtr transform) {
 
 
 static int
-xmlSecMSCngConcatKdfSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecMSCngConcatKdfSetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecAssert2(xmlSecMSCngConcatKdfCheckId(transform), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngConcatKdfCtxSize), -1);
     xmlSecAssert2(keyReq != NULL, -1);
@@ -190,25 +189,23 @@ xmlSecMSCngConcatKdfSetKey(xmlSecTransformPtr transform, xmlSecKeyPtr key) {
     return(0);
 }
 
-/* convert algorithm href to MSCng mac algo */
+/* convert digest href to MSCng hash algo */
 static LPCWSTR
 xmlSecMSCngConcatKdfGetDigestFromHref(const xmlChar* href) {
-    /* use SHA256 by default */
-    if(href == NULL) {
-#ifndef XMLSEC_NO_SHA256
-        return(BCRYPT_SHA256_ALGORITHM);
-#else  /* XMLSEC_NO_SHA256 */
-        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
-            "SHA256 is disabled; href=%s", xmlSecErrorsSafeString(href));
-        return(NULL);
-#endif /* XMLSEC_NO_SHA256 */
-    } else
+    /* xmlSecTransformConcatKdfParamsRead requires a non-NULL DigestMethod href */
+    xmlSecAssert2(href != NULL, NULL);
 
 #ifndef XMLSEC_NO_SHA1
     if(xmlStrcmp(href, xmlSecHrefSha1) == 0) {
         return(BCRYPT_SHA1_ALGORITHM);
     } else
 #endif /* XMLSEC_NO_SHA1 */
+
+#ifndef XMLSEC_NO_SHA224
+    if(xmlStrcmp(href, xmlSecHrefSha224) == 0) {
+        return(BCRYPT_SHA224_ALGORITHM);
+    } else
+#endif /* XMLSEC_NO_SHA224 */
 
 #ifndef XMLSEC_NO_SHA256
     if(xmlStrcmp(href, xmlSecHrefSha256) == 0) {
@@ -256,8 +253,8 @@ xmlSecMSCngConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecMSCngTransformConcatKdfId), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecMSCngConcatKdfCtxSize), -1);
-    xmlSecAssert2(node!= NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    xmlSecAssert2(node != NULL, -1);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecMSCngConcatKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -277,11 +274,11 @@ xmlSecMSCngConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     /* if we have something else then it's an error */
     cur = xmlSecGetNextElementNode(cur->next);
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
-    /* set mac */
+    /* set the hash algorithm ID */
     ctx->pszAlgId = xmlSecMSCngConcatKdfGetDigestFromHref(ctx->params.digestMethod);
     if(ctx->pszAlgId == NULL) {
         xmlSecInternalError("xmlSecMSCngConcatKdfGetDigestFromHref", xmlSecTransformGetName(transform));
@@ -293,7 +290,7 @@ xmlSecMSCngConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 }
 
 static int
-xmlSecMSCngConcatKdfPeformKeyDerivation(
+xmlSecMSCngConcatKdfPerformKeyDerivation(
     LPCWSTR pszHashAlgo,
     PBYTE pbSecret, ULONG cbSecret,
     PBYTE pbFixedInfo, ULONG cbFixedInfo,
@@ -301,30 +298,33 @@ xmlSecMSCngConcatKdfPeformKeyDerivation(
 ) {
     NTSTATUS status;
     BCRYPT_ALG_HANDLE hKdfAlg = NULL;
-    BCRYPT_KEY_HANDLE hKey= NULL;
+    BCRYPT_KEY_HANDLE hKey = NULL;
     DWORD cbResultLength = 0;
-    BCryptBuffer paramBufferCONCATKDF2[2];
-    BCryptBufferDesc paramsCONCATKDF2;
+    BCryptBuffer paramBufferCONCATKDF[2];
+    BCryptBufferDesc paramsCONCATKDF;
+    static const BYTE dummyFixedInfo = 0; /* valid pointer for an empty KDF_GENERIC_PARAMETER buffer */
     int res = -1;
 
     xmlSecAssert2(pszHashAlgo != NULL, -1);
     xmlSecAssert2(pbSecret != NULL, -1);
     xmlSecAssert2(cbSecret > 0, -1);
-    xmlSecAssert2(pbFixedInfo != NULL, -1);
-    xmlSecAssert2(cbFixedInfo > 0, -1);
+    xmlSecAssert2((cbFixedInfo == 0) || (pbFixedInfo != NULL), -1);
     xmlSecAssert2(pbOut != NULL, -1);
     xmlSecAssert2(cbOut > 0, -1);
 
-    paramBufferCONCATKDF2[0].cbBuffer = cbFixedInfo;
-    paramBufferCONCATKDF2[0].BufferType = KDF_GENERIC_PARAMETER;
-    paramBufferCONCATKDF2[0].pvBuffer = pbFixedInfo;
-    paramBufferCONCATKDF2[1].cbBuffer = ((ULONG)wcslen(pszHashAlgo) + 1) * sizeof(WCHAR);
-    paramBufferCONCATKDF2[1].BufferType = KDF_HASH_ALGORITHM;
-    paramBufferCONCATKDF2[1].pvBuffer = (LPWSTR)pszHashAlgo;
-
-    paramsCONCATKDF2.ulVersion = BCRYPTBUFFER_VERSION;
-    paramsCONCATKDF2.cBuffers = 2;
-    paramsCONCATKDF2.pBuffers = paramBufferCONCATKDF2;
+    /* build params: fixedInfo (the packed KDF_GENERIC_PARAMETER) and hash algorithm.
+     * Per the SDK, KDF_ALGORITHMID, KDF_PARTYUINFO and KDF_PARTYVINFO are required for
+     * BCRYPT_SP80056A_CONCAT_ALGORITHM, so the KDF_GENERIC_PARAMETER buffer is always
+     * provided; when the FixedInfo is empty it is a zero-length buffer. */
+    paramsCONCATKDF.ulVersion = BCRYPTBUFFER_VERSION;
+    paramBufferCONCATKDF[0].cbBuffer = cbFixedInfo;
+    paramBufferCONCATKDF[0].BufferType = KDF_GENERIC_PARAMETER;
+    paramBufferCONCATKDF[0].pvBuffer = (cbFixedInfo > 0) ? (PVOID)pbFixedInfo : (PVOID)&dummyFixedInfo;
+    paramBufferCONCATKDF[1].cbBuffer = ((ULONG)wcslen(pszHashAlgo) + 1) * sizeof(WCHAR);
+    paramBufferCONCATKDF[1].BufferType = KDF_HASH_ALGORITHM;
+    paramBufferCONCATKDF[1].pvBuffer = (LPWSTR)pszHashAlgo;
+    paramsCONCATKDF.cBuffers = 2;
+    paramsCONCATKDF.pBuffers = paramBufferCONCATKDF;
 
     /* get algo provider */
     status = BCryptOpenAlgorithmProvider(
@@ -354,7 +354,7 @@ xmlSecMSCngConcatKdfPeformKeyDerivation(
     /* generate the output key */
     status = BCryptKeyDerivation(
         hKey,
-        &paramsCONCATKDF2,
+        &paramsCONCATKDF,
         pbOut,
         cbOut,
         &cbResultLength,
@@ -364,7 +364,7 @@ xmlSecMSCngConcatKdfPeformKeyDerivation(
         goto done;
     }
     if (cbResultLength != cbOut) {
-        xmlSecInvalidSizeError("Derived key length doesn't match requested",
+        xmlSecInvalidSizeError("Derived key length doesn't match the requested length",
             (xmlSecSize)cbResultLength, (xmlSecSize)cbOut, NULL);
         goto done;
     }
@@ -412,13 +412,15 @@ xmlSecMSCngConcatKdfDerive(xmlSecMSCngConcatKdfCtxPtr ctx, xmlSecBufferPtr out, 
         xmlSecInternalError("xmlSecTransformConcatKdfParamsGetFixedInfo", NULL);
         return(-1);
     }
+    /* fixedInfo is optional per NIST SP 800-56A and may be empty */
     fixedInfoData = xmlSecBufferGetData(&(ctx->fixedInfo));
     fixedInfoSize = xmlSecBufferGetSize(&(ctx->fixedInfo));
-    if ((fixedInfoData == NULL) || (fixedInfoSize == 0)) {
-        xmlSecInvalidSizeDataError("fixedInfoSize", fixedInfoSize, "> 0", NULL);
-        return(-1);
+    if((fixedInfoData != NULL) && (fixedInfoSize > 0)) {
+        XMLSEC_SAFE_CAST_SIZE_TO_ULONG(fixedInfoSize, fixedInfoLen, return(-1), NULL);
+    } else {
+        fixedInfoData = NULL;
+        fixedInfoLen = 0;
     }
-    XMLSEC_SAFE_CAST_SIZE_TO_ULONG(fixedInfoSize, fixedInfoLen, return(-1), NULL);
 
     /* allocate output buffer */
     ret = xmlSecBufferSetSize(out, outSize);
@@ -431,14 +433,14 @@ xmlSecMSCngConcatKdfDerive(xmlSecMSCngConcatKdfCtxPtr ctx, xmlSecBufferPtr out, 
     xmlSecAssert2(outData != NULL, -1);
     XMLSEC_SAFE_CAST_SIZE_TO_ULONG(outSize, outLen, return(-1), NULL);
 
-    ret = xmlSecMSCngConcatKdfPeformKeyDerivation(
+    ret = xmlSecMSCngConcatKdfPerformKeyDerivation(
         ctx->pszAlgId,
         passData, passLen,
         fixedInfoData, fixedInfoLen,
         outData, outLen
     );
     if (ret < 0) {
-        xmlSecInternalError2("xmlSecMSCngConcatKdfPeformKeyDerivation", NULL,
+        xmlSecInternalError2("xmlSecMSCngConcatKdfPerformKeyDerivation", NULL,
             "size=" XMLSEC_SIZE_FMT, outSize);
         return(-1);
     }
@@ -492,7 +494,7 @@ xmlSecMSCngConcatKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransf
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -501,7 +503,7 @@ xmlSecMSCngConcatKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransf
 
 /******************************************************************************
  *
- * CONCATKDF2 key derivation algorithm
+ * ConcatKDF key derivation algorithm
  *
   *****************************************************************************/
 static xmlSecTransformKlass xmlSecMSCngConcatKdfKlass = {
@@ -520,7 +522,7 @@ static xmlSecTransformKlass xmlSecMSCngConcatKdfKlass = {
     NULL,                                           /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecMSCngConcatKdfSetKeyReq,                    /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     xmlSecMSCngConcatKdfSetKey,                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                           /* xmlSecTransformValidateMethod validate; */
+    NULL,                                           /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,              /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,                  /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,                   /* xmlSecTransformPopBinMethod popBin; */
@@ -533,8 +535,8 @@ static xmlSecTransformKlass xmlSecMSCngConcatKdfKlass = {
 };
 
 /**
- * @brief The CONCATKDF2 key derivation transform klass.
- * @return the CONCATKDF2 key derivation transform klass.
+ * @brief The ConcatKDF key derivation transform klass.
+ * @return the ConcatKDF key derivation transform klass.
  */
 xmlSecTransformId
 xmlSecMSCngTransformConcatKdfGetKlass(void) {

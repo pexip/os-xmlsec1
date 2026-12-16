@@ -8,23 +8,26 @@
 /**
  * @brief XML Security Library command line utility tools.
  */
-#if defined(_MSC_VER) && _MSC_VER < 1900
-#define snprintf _snprintf
-#endif
-
 #include <string.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <limits.h>
 
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
+#include <xmlsec/crypto.h>
 
 #include "crypto.h"
 
-#ifndef UNREFERENCED_PARAMETER
-#define UNREFERENCED_PARAMETER(param)   ((void)(param))
-#endif /* UNREFERENCED_PARAMETER */
+/**
+ * @brief Macro used to signal unused function parameters or unused variables (see xmlsec/private.h).
+ * @param param the parameter or variable without references.
+ */
+#ifndef XMLSEC_UNREFERENCED
+#define XMLSEC_UNREFERENCED(param)   ((void)(param))
+#endif /* XMLSEC_UNREFERENCED */
 
 int
 xmlSecAppCryptoInit(const char* config) {
@@ -34,6 +37,12 @@ xmlSecAppCryptoInit(const char* config) {
     }
     if(xmlSecCryptoInit() < 0) {
         fprintf(stderr, "Error: xmlSecCryptoInit failed\n");
+        /* Do not call xmlSecCryptoAppShutdown() here: on failure the caller
+         * (xmlSecAppExecute done:) runs xmlSecAppShutdown() even when
+         * xmlSecAppInit() failed (initialized is set before the crypto init),
+         * which calls xmlSecAppCryptoShutdown() -> xmlSecCryptoAppShutdown().
+         * Shutting the crypto down here as well would run the backend
+         * shutdown (e.g. NSS PK11_LogoutAll()/NSS_Shutdown()) twice. */
         return(-1);
     }
 
@@ -42,16 +51,18 @@ xmlSecAppCryptoInit(const char* config) {
 
 int
 xmlSecAppCryptoShutdown(void) {
+    int ret = 0;
+
     if(xmlSecCryptoShutdown() < 0) {
         fprintf(stderr, "Error: xmlSecCryptoShutdown failed\n");
-        return(-1);
+        ret = -1;
     }
 
     if(xmlSecCryptoAppShutdown() < 0) {
         fprintf(stderr, "Error: xmlSecCryptoAppShutdown failed\n");
-        return(-1);
+        ret = -1;
     }
-    return(0);
+    return(ret);
 }
 
 int
@@ -89,8 +100,8 @@ xmlSecAppCryptoSimpleKeysMngrCertLoad(xmlSecKeysMngrPtr mngr, const char *filena
 
 #else /* XMLSEC_NO_X509 */
 
-    UNREFERENCED_PARAMETER(format);
-    UNREFERENCED_PARAMETER(type);
+    XMLSEC_UNREFERENCED(format);
+    XMLSEC_UNREFERENCED(type);
 
     fprintf(stderr, "Error: X509 support is disabled\n");
     return(-1);
@@ -109,7 +120,7 @@ xmlSecAppCryptoSimpleKeysMngrCrlLoad(xmlSecKeysMngrPtr mngr, const char *filenam
 
 #else /* XMLSEC_NO_X509 */
 
-    UNREFERENCED_PARAMETER(format);
+    XMLSEC_UNREFERENCED(format);
     fprintf(stderr, "Error: X509 support is disabled\n");
     return(-1);
 
@@ -129,7 +140,7 @@ xmlSecAppCryptoSimpleKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr, const char
 
 #else /* XMLSEC_NO_X509 */
 
-    UNREFERENCED_PARAMETER(format);
+    XMLSEC_UNREFERENCED(format);
     fprintf(stderr, "Error: X509 support is disabled\n");
     return(-1);
 
@@ -169,6 +180,9 @@ xmlSecAppCryptoSimpleKeysMngrKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
     }
 
 #ifndef XMLSEC_NO_X509
+    /* the caller (apps/cmdline.c) validates the comma-separated list and
+     * rejects empty entries, so this walk always stops at the extra trailing
+     * NUL after the last file */
     for(cert_file = files + strlen(files) + 1; (cert_file[0] != '\0'); cert_file += strlen(cert_file) + 1) {
         ret = xmlSecCryptoAppKeyCertLoad(key, cert_file, format);
         if(ret < 0) {
@@ -221,6 +235,7 @@ xmlSecAppCryptoSimpleKeysMngrEngineKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
     xmlSecKeyInfoCtxPtr keyInfoCtx, int verifyKey
 ) {
     xmlSecKeyPtr key;
+    const char *file;
     int ret;
 
     xmlSecAssert2(mngr != NULL, -1);
@@ -249,7 +264,10 @@ xmlSecAppCryptoSimpleKeysMngrEngineKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
 
     /* load certs (if any) */
 #ifndef XMLSEC_NO_X509
-    for(const char *file = certFiles; (file[0] != '\0'); file += strlen(file) + 1) {
+    /* the caller (apps/cmdline.c) validates the comma-separated list and
+     * rejects empty entries, so this walk always stops at the extra trailing
+     * NUL after the last file */
+    for(file = certFiles; (file[0] != '\0'); file += strlen(file) + 1) {
         ret = xmlSecCryptoAppKeyCertLoad(key, file, certFormat);
         if(ret < 0) {
             fprintf(stderr, "Error: xmlSecCryptoAppKeyCertLoad failed: file=%s\n",
@@ -259,9 +277,10 @@ xmlSecAppCryptoSimpleKeysMngrEngineKeyAndCertsLoad(xmlSecKeysMngrPtr mngr,
         }
     }
 #else /* XMLSEC_NO_X509 */
-    UNREFERENCED_PARAMETER(certFormat);
+    XMLSEC_UNREFERENCED(certFormat);
 
-    if(certFiles[0] != '\0') {
+    file = certFiles;
+    if(file[0] != '\0') {
         fprintf(stderr, "Error: X509 support is disabled\n");
         xmlSecKeyDestroy(key);
         return(-1);
@@ -352,9 +371,9 @@ xmlSecAppCryptoSimpleKeysMngrPkcs12KeyLoad(xmlSecKeysMngrPtr mngr, const char *f
     xmlSecAssert2(filename != NULL, -1);
     xmlSecAssert2(keyInfoCtx != NULL, -1);
 
-    UNREFERENCED_PARAMETER(pwd);
-    UNREFERENCED_PARAMETER(name);
-    UNREFERENCED_PARAMETER(verifyKey);
+    XMLSEC_UNREFERENCED(pwd);
+    XMLSEC_UNREFERENCED(name);
+    XMLSEC_UNREFERENCED(verifyKey);
 
     fprintf(stderr, "Error: X509 support is disabled\n");
     return(-1);
@@ -374,14 +393,14 @@ xmlSecAppCryptoSimpleKeysMngrBinaryKeyLoad(xmlSecKeysMngrPtr mngr, const char* k
     /* find requested data */
     dataId = xmlSecKeyDataIdListFindByName(xmlSecKeyDataIdsGet(), BAD_CAST keyKlass, xmlSecKeyDataUsageReadFromFile);
     if(dataId == xmlSecKeyDataIdUnknown) {
-        fprintf(stderr, "Error: xmlSecKeyDataIdListFindByName failed keyKlass=%s\n",
+        fprintf(stderr, "Error: xmlSecKeyDataIdListFindByName failed: keyKlass=%s\n",
                 xmlSecErrorsSafeString(keyKlass));
         return(-1);
     }
 
     key = xmlSecKeyReadBinaryFile(dataId, filename);
     if(key == NULL) {
-        fprintf(stderr, "Error: xmlSecKeyReadBinaryFile failed filename=%s\n",
+        fprintf(stderr, "Error: xmlSecKeyReadBinaryFile failed: filename=%s\n",
                 xmlSecErrorsSafeString(filename));
         return(-1);
     }
@@ -416,8 +435,8 @@ xmlSecAppCryptoSimpleKeysMngrKeyGenerate(xmlSecKeysMngrPtr mngr, const char* key
 
     key = xmlSecAppCryptoKeyGenerate(keyKlassAndSize, name, xmlSecKeyDataTypePermanent);
     if(key == NULL) {
-        fprintf(stderr, "Error: xmlSecAppCryptoSimpleKeysMngrKeyGenerate failed: name=%s\n",
-                xmlSecErrorsSafeString(name));
+        fprintf(stderr, "Error: xmlSecAppCryptoKeyGenerate failed: keyKlassAndSize=%s\n",
+                xmlSecErrorsSafeString(keyKlassAndSize));
         return(-1);
     }
 
@@ -435,6 +454,8 @@ xmlSecAppCryptoKeyGenerate(const char* keyKlassAndSize, const char* name, xmlSec
     xmlSecKeyPtr key;
     char* buf;
     char* p;
+    char* end = NULL;
+    long v;
     int size;
     int ret;
 
@@ -442,7 +463,7 @@ xmlSecAppCryptoKeyGenerate(const char* keyKlassAndSize, const char* name, xmlSec
 
     buf = (char*) xmlStrdup(BAD_CAST keyKlassAndSize);
     if(buf == NULL) {
-        fprintf(stderr, "Error: xmlSecStrdupError(keyKlassAndSize) failed\n");
+        fprintf(stderr, "Error: xmlStrdup(keyKlassAndSize) failed\n");
         return(NULL);
     }
 
@@ -455,18 +476,27 @@ xmlSecAppCryptoKeyGenerate(const char* keyKlassAndSize, const char* name, xmlSec
         return(NULL);
     }
     *(p++) = '\0';
-    size = atoi(p);
+    errno = 0;
+    v = strtol(p, &end, 10);
+    if((end == p) || (*end != '\0') || (errno == ERANGE) ||
+       (v < INT_MIN) || (v > INT_MAX)) {
+        fprintf(stderr, "Error: key size is not a valid integer in the key definition \"%s\"\n",
+                    xmlSecErrorsSafeString(keyKlassAndSize));
+        xmlFree(buf);
+        return(NULL);
+    }
+    size = (int)v;
     if(size <= 0) {
-       fprintf(stderr, "Error: key size should be greater than zero \"%s\"\n",
-                    xmlSecErrorsSafeString(buf));
+        fprintf(stderr, "Error: key size should be greater than zero \"%s\"\n",
+                    xmlSecErrorsSafeString(keyKlassAndSize));
         xmlFree(buf);
         return(NULL);
     }
 
     key = xmlSecKeyGenerateByName(BAD_CAST buf, (xmlSecSize)size, type);
     if(key == NULL) {
-        fprintf(stderr, "Error: xmlSecKeyGenerateByName() failed: name=%s;size=%d;type=%u\n",
-                xmlSecErrorsSafeString(buf), size, type);
+        fprintf(stderr, "Error: xmlSecKeyGenerateByName() failed: name=%s;size=%d;type=%d\n",
+                xmlSecErrorsSafeString(buf), size, (int)type);
         xmlFree(buf);
         return(NULL);
     }

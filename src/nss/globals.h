@@ -8,8 +8,8 @@
 /**
  * @brief Internal global header for NSS used during compilation.
  */
-#ifndef __XMLSEC_GLOBALS_H__
-#define __XMLSEC_GLOBALS_H__
+#ifndef XMLSEC_NSS_GLOBALS_H
+#define XMLSEC_NSS_GLOBALS_H
 
 /**
  * Use autoconf defines if present.
@@ -18,73 +18,81 @@
 #include "config.h"
 #endif /* HAVE_CONFIG_H */
 
+#include <nspr.h>
+
+#ifndef IN_XMLSEC_CRYPTO
 #define IN_XMLSEC_CRYPTO
+#endif /* IN_XMLSEC_CRYPTO */
+
+#ifndef XMLSEC_PRIVATE
 #define XMLSEC_PRIVATE
+#endif /* XMLSEC_PRIVATE */
+
+#include <xmlsec/errors.h>
 
 /* Include common error helper macros. */
 #include "../errors_helpers.h"
 
 /**
  * @brief Macro. Reports NSS crypto errors.
- * @details Macro. The XMLSec library macro for reporting NSS crypro errors.
+ * @details Macro. The XMLSec library macro for reporting NSS crypto errors.
  * @param errorFunction the failed function name.
- * @param errorObject the error specific error object (e.g. transform, key data, etc).
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
  */
 #define xmlSecNssError(errorFunction, errorObject) \
-    {                                                       \
-        PRInt32 error_code = PR_GetError();                 \
-        xmlSecError(XMLSEC_ERRORS_HERE,                     \
-                    (const char*)(errorObject),             \
-                    (errorFunction),                        \
-                    XMLSEC_ERRORS_R_CRYPTO_FAILED,          \
-                    "NSS error: %ld",                       \
-                    (long)(error_code)                      \
-        );                                                  \
-    }
+    do {                                                      \
+        PRInt32 _nss_error_code = PR_GetError();              \
+        xmlSecError(XMLSEC_ERRORS_HERE,                       \
+                    (const char*)(errorObject),               \
+                    (errorFunction),                          \
+                    XMLSEC_ERRORS_R_CRYPTO_FAILED,            \
+                    "NSS error: %ld",                         \
+                    (long)(_nss_error_code)                   \
+        );                                                    \
+    } while(0)
 
 /**
  * @brief Macro. Reports NSS crypto errors.
- * @details Macro. The XMLSec library macro for reporting NSS crypro errors.
+ * @details Macro. The XMLSec library macro for reporting NSS crypto errors.
  * @param errorFunction the failed function name.
- * @param errorObject the error specific error object (e.g. transform, key data, etc).
- * @param msg the extra message.
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
+ * @param msg the extra message (must be a string literal).
  * @param param the extra message param.
  */
 #define xmlSecNssError2(errorFunction, errorObject, msg, param) \
-    {                                                       \
-        PRInt32 error_code = PR_GetError();                 \
-        xmlSecError(XMLSEC_ERRORS_HERE,                     \
-                    (const char*)(errorObject),             \
-                    (errorFunction),                        \
-                    XMLSEC_ERRORS_R_CRYPTO_FAILED,          \
-                    msg "; NSS error: %ld",                 \
-                    (param),                                \
-                    (long)(error_code)                      \
-        );                                                  \
-    }
-
+    do {                                                          \
+        PRInt32 _nss_error_code = PR_GetError();                  \
+        xmlSecError(XMLSEC_ERRORS_HERE,                           \
+                    (const char*)(errorObject),                   \
+                    (errorFunction),                              \
+                    XMLSEC_ERRORS_R_CRYPTO_FAILED,                \
+                    msg "; NSS error: %ld",                       \
+                    (param),                                      \
+                    (long)(_nss_error_code)                       \
+        );                                                        \
+    } while(0)
 
 /**
  * @brief Macro. Reports NSS crypto errors.
- * @details Macro. The XMLSec library macro for reporting NSS crypro errors.
+ * @details Macro. The XMLSec library macro for reporting NSS crypto errors.
  * @param errorFunction the failed function name.
- * @param errorObject the error specific error object (e.g. transform, key data, etc).
- * @param msg the extra message.
+ * @param errorObject the specific error object (e.g. transform, key data, etc).
+ * @param msg the extra message (must be a string literal).
  * @param param1 the extra message param1.
  * @param param2 the extra message param2.
  */
 #define xmlSecNssError3(errorFunction, errorObject, msg, param1, param2) \
-    {                                                       \
-        PRInt32 error_code = PR_GetError();                 \
-        xmlSecError(XMLSEC_ERRORS_HERE,                     \
-                    (const char*)(errorObject),             \
-                    (errorFunction),                        \
-                    XMLSEC_ERRORS_R_CRYPTO_FAILED,          \
-                    msg "; NSS error: %ld",                 \
-                    (param1),                               \
-                    (param2),                               \
-                    (long)(error_code)                      \
-        );                                                  \
-    }
+    do {                                                                   \
+        PRInt32 _nss_error_code = PR_GetError();                           \
+        xmlSecError(XMLSEC_ERRORS_HERE,                                    \
+                    (const char*)(errorObject),                            \
+                    (errorFunction),                                       \
+                    XMLSEC_ERRORS_R_CRYPTO_FAILED,                         \
+                    msg "; NSS error: %ld",                                \
+                    (param1),                                              \
+                    (param2),                                              \
+                    (long)(_nss_error_code)                                \
+        );                                                                 \
+    } while(0)
 
-#endif /* ! __XMLSEC_GLOBALS_H__ */
+#endif /* XMLSEC_NSS_GLOBALS_H */

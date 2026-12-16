@@ -7,7 +7,7 @@
  */
 /**
  * @addtogroup xmlsec_openssl_crypto
- * @brief DES Key Transport transforms implementation for OpenSSL.
+ * @brief DES Key Wrap transforms implementation for OpenSSL.
  */
 #include "globals.h"
 
@@ -134,7 +134,7 @@ static xmlSecTransformKlass xmlSecOpenSSLKWDes3Klass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     xmlSecOpenSSLKWDes3SetKeyReq,               /* xmlSecTransformSetKeyMethod setKeyReq; */
     xmlSecOpenSSLKWDes3SetKey,                  /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     xmlSecTransformDefaultPushBin,              /* xmlSecTransformPushBinMethod pushBin; */
     xmlSecTransformDefaultPopBin,               /* xmlSecTransformPopBinMethod popBin; */
@@ -187,7 +187,7 @@ xmlSecOpenSSLKWDes3Finalize(xmlSecTransformPtr transform) {
     xmlSecAssert(ctx != NULL);
 
     xmlSecTransformKWDes3Finalize(transform, ctx);
-    memset(ctx, 0, sizeof(xmlSecOpenSSLKWDes3Ctx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLKWDes3Ctx));
 }
 
 static int
@@ -236,7 +236,7 @@ xmlSecOpenSSLKWDes3Execute(xmlSecTransformPtr transform, int last,
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecOpenSSLTransformKWDes3Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLKWDes3Size), -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecOpenSSLKWDes3GetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -261,7 +261,7 @@ xmlSecOpenSSLKWDes3Sha1(xmlSecTransformPtr transform XMLSEC_ATTRIBUTE_UNUSED,
                        const xmlSecByte * in, xmlSecSize inSize,
                        xmlSecByte * out, xmlSecSize outSize,
                        xmlSecSize * outWritten) {
-    UNREFERENCED_PARAMETER(transform);
+    XMLSEC_UNREFERENCED(transform);
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(inSize > 0, -1);
     xmlSecAssert2(out != NULL, -1);
@@ -285,26 +285,23 @@ xmlSecOpenSSLKWDes3Sha1(xmlSecTransformPtr transform XMLSEC_ATTRIBUTE_UNUSED,
                        const xmlSecByte * in, xmlSecSize inSize,
                        xmlSecByte * out, xmlSecSize outSize,
                        xmlSecSize * outWritten) {
-    size_t outSizeT;
     int ret;
 
-    UNREFERENCED_PARAMETER(transform);
+    XMLSEC_UNREFERENCED(transform);
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(inSize > 0, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize >= SHA_DIGEST_LENGTH, -1);
     xmlSecAssert2(outWritten != NULL, -1);
 
-    outSizeT = outSize;
-    ret = EVP_Q_digest(xmlSecOpenSSLGetLibCtx(), OSSL_DIGEST_NAME_SHA1, NULL,
-                       in, inSize, out, &outSizeT);
+    (*outWritten) = outSize;
+    ret = EVP_Q_digest(xmlSecOpenSSLGetLibCtx(), OSSL_DIGEST_NAME_SHA1, NULL, in, inSize, out, outWritten);
     if(ret != 1) {
         xmlSecOpenSSLError("EVP_Q_digest(SHA1)", NULL);
         return(-1);
     }
 
     /* success */
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(outSizeT, (*outWritten), return(-1), NULL);
     return(0);
 }
 
@@ -317,9 +314,10 @@ xmlSecOpenSSLKWDes3GenerateRandom(xmlSecTransformPtr transform XMLSEC_ATTRIBUTE_
                                  xmlSecSize * outWritten) {
     int ret;
 
-    UNREFERENCED_PARAMETER(transform);
+    XMLSEC_UNREFERENCED(transform);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize > 0, -1);
+    xmlSecAssert2(outWritten != NULL, -1);
 
     ret = xmlSecOpenSSLGenerateRandomBytes(out, outSize);
     if(ret < 0) {
@@ -356,7 +354,7 @@ xmlSecOpenSSLKWDes3BlockEncrypt(xmlSecTransformPtr transform,
     xmlSecAssert2(xmlSecBufferGetSize(&(ctx->keyBuffer)) >= XMLSEC_KW_DES3_KEY_LENGTH, -1);
 
     ret = xmlSecOpenSSLKWDes3Encrypt(
-            xmlSecBufferGetData(&(ctx->keyBuffer)),XMLSEC_KW_DES3_KEY_LENGTH,
+            xmlSecBufferGetData(&(ctx->keyBuffer)), XMLSEC_KW_DES3_KEY_LENGTH,
             iv, XMLSEC_KW_DES3_IV_LENGTH,
             in, inSize,
             out, outSize, outWritten,
@@ -436,32 +434,41 @@ xmlSecOpenSSLKWDes3Encrypt(const xmlSecByte* key, xmlSecSize keySize,
     xmlSecAssert2(outSize >= inSize, -1);
     xmlSecAssert2(outWritten != NULL, -1);
 
-    len = EVP_CIPHER_key_length(EVP_des_ede3_cbc());
-    if(len <= 0) {
-        xmlSecOpenSSLError("EVP_CIPHER_key_length(EVP_des_ede3_cbc)", NULL);
-        goto done;
-    }
-    XMLSEC_OPENSSL_SAFE_CAST_UINT_TO_SIZE(len, size, goto done, NULL);
-    xmlSecAssert2(keySize == size, -1);
-
-    len = EVP_CIPHER_iv_length(EVP_des_ede3_cbc());
-    if (len <= 0) {
-        xmlSecOpenSSLError("EVP_CIPHER_iv_length(EVP_des_ede3_cbc)", NULL);
-        goto done;
-    }
-    XMLSEC_OPENSSL_SAFE_CAST_UINT_TO_SIZE(len, size, goto done, NULL);
-    xmlSecAssert2(ivSize == size, -1);
-
 #ifndef XMLSEC_OPENSSL_API_300
     cipher = EVP_des_ede3_cbc();
+    if(cipher == NULL) {
+        xmlSecOpenSSLError("EVP_des_ede3_cbc", NULL);
+        goto done;
+    }
 #else /* XMLSEC_OPENSSL_API_300 */
     cipher = EVP_CIPHER_fetch(xmlSecOpenSSLGetLibCtx(), XMLSEC_OPENSSL_CIPHER_NAME_DES3_EDE, NULL);
     if(cipher == NULL) {
-        xmlSecOpenSSLError("EVP_CIPHER_fetch(DES3_EDE)", NULL);
+        xmlSecOpenSSLError("EVP_CIPHER_fetch(des3)", NULL);
+        goto done;
+    }
+#endif /* XMLSEC_OPENSSL_API_300 */
+
+    len = EVP_CIPHER_key_length(cipher);
+    if(len <= 0) {
+        xmlSecOpenSSLError("EVP_CIPHER_key_length", NULL);
+        goto done;
+    }
+    XMLSEC_OPENSSL_SAFE_CAST_UINT_TO_SIZE(len, size, goto done, NULL);
+    if(keySize != size) {
+        xmlSecInvalidSizeError("key size", keySize, size, NULL);
         goto done;
     }
 
-#endif /* XMLSEC_OPENSSL_API_300 */
+    len = EVP_CIPHER_iv_length(cipher);
+    if (len <= 0) {
+        xmlSecOpenSSLError("EVP_CIPHER_iv_length", NULL);
+        goto done;
+    }
+    XMLSEC_OPENSSL_SAFE_CAST_UINT_TO_SIZE(len, size, goto done, NULL);
+    if(ivSize != size) {
+        xmlSecInvalidSizeError("iv size", ivSize, size, NULL);
+        goto done;
+    }
 
     cipherCtx = EVP_CIPHER_CTX_new();
     if(cipherCtx == NULL) {
@@ -475,7 +482,10 @@ xmlSecOpenSSLKWDes3Encrypt(const xmlSecByte* key, xmlSecSize keySize,
         goto done;
     }
 
-    EVP_CIPHER_CTX_set_padding(cipherCtx, 0);
+    if(EVP_CIPHER_CTX_set_padding(cipherCtx, 0) != 1) {
+        xmlSecOpenSSLError("EVP_CIPHER_CTX_set_padding", NULL);
+        goto done;
+    }
 
     XMLSEC_SAFE_CAST_SIZE_TO_INT(inSize, inLen, goto done, NULL);
     ret = EVP_CipherUpdate(cipherCtx, out, &updateLen, in, inLen);
@@ -484,6 +494,7 @@ xmlSecOpenSSLKWDes3Encrypt(const xmlSecByte* key, xmlSecSize keySize,
         goto done;
     }
 
+    /* padding is disabled and the input is block-aligned: EVP_CipherFinal_ex() must not write */
     ret = EVP_CipherFinal_ex(cipherCtx, out + updateLen, &finalLen);
     if(ret != 1) {
         xmlSecOpenSSLError("EVP_CipherFinal_ex", NULL);

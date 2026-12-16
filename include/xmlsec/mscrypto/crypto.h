@@ -5,19 +5,23 @@
  *
  * Copyright (C) 2003-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2003 Cordys R&D BV, All rights reserved.
+ * Copyright (c) 2005-2006 Cryptocom LTD (http://www.cryptocom.ru).
  */
-#ifndef __XMLSEC_MSCRYPTO_CRYPTO_H__
-#define __XMLSEC_MSCRYPTO_CRYPTO_H__
+#ifndef XMLSEC_MSCRYPTO_CRYPTO_H
+#define XMLSEC_MSCRYPTO_CRYPTO_H
 
 /**
  * @defgroup xmlsec_mscrypto (DEPRECATED) XML Security Library for Microsoft CryptoAPI
  * @brief API reference for the xmlsec-mscrypto back-end (Microsoft CryptoAPI).
+ * @deprecated This back-end targets the legacy Microsoft CryptoAPI (VC6-era CSPs) and
+ *   is deprecated. Use the xmlsec-mscng (Microsoft CryptoAPI Next Gen) or the
+ *   xmlsec-openssl back-ends instead.
  */
 
 /**
- * @defgroup xmlsec_mscrypto_crypto MsCrypto Crypto Engine
+ * @defgroup xmlsec_mscrypto_crypto MSCrypto Crypto Engine
  * @ingroup xmlsec_mscrypto
- * @brief Cryptographic operations provided by the MsCrypto back-end.
+ * @brief Cryptographic operations provided by the MSCrypto back-end.
  * @{
  */
 
@@ -45,13 +49,13 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoKeysMngrInit      (xmlSecK
 XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoGenerateRandom    (xmlSecBufferPtr buffer,
                                                                          xmlSecSize size);
 
-XMLSEC_CRYPTO_EXPORT void               xmlSecMSCryptoErrorsDefaultCallback(const char* file,
-                                                                        int line,
-                                                                        const char* func,
-                                                                        const char* errorObject,
-                                                                        const char* errorSubject,
-                                                                        int reason,
-                                                                        const char* msg);
+XMLSEC_CRYPTO_EXPORT void               xmlSecMSCryptoErrorsDefaultCallback (const char* file,
+                                                                             int line,
+                                                                             const char* func,
+                                                                             const char* errorObject,
+                                                                             const char* errorSubject,
+                                                                             int reason,
+                                                                             const char* msg);
 
 /******************************************************************************
  *
@@ -65,14 +69,14 @@ XMLSEC_CRYPTO_EXPORT void               xmlSecMSCryptoErrorsDefaultCallback(cons
  */
 #define xmlSecMSCryptoKeyDataDsaId \
         xmlSecMSCryptoKeyDataDsaGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataDsaGetKlass        (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataDsaGetKlass(void);
 
 /**
  * @brief The DSA SHA1 signature transform klass.
  */
 #define xmlSecMSCryptoTransformDsaSha1Id \
         xmlSecMSCryptoTransformDsaSha1GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformDsaSha1GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformDsaSha1GetKlass(void);
 
 #endif /* XMLSEC_NO_DSA */
 
@@ -88,15 +92,14 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformDsaSha1GetKlass(vo
  */
 #define xmlSecMSCryptoKeyDataGost2001Id \
         xmlSecMSCryptoKeyDataGost2001GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataGost2001GetKlass   (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataGost2001GetKlass(void);
 
 /**
- * @brief The GOST2001-GOSTR3411-94 transform klass.
- * @details The GOST2001 GOSTR3411_94 signature transform klass.
+ * @brief The GOST2001-GOSTR3411_94 signature transform klass.
  */
 #define xmlSecMSCryptoTransformGost2001GostR3411_94Id \
         xmlSecMSCryptoTransformGost2001GostR3411_94GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformGost2001GostR3411_94GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformGost2001GostR3411_94GetKlass(void);
 
 #endif /* XMLSEC_NO_GOST */
 
@@ -104,39 +107,39 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformGost2001GostR3411_
 
 /******************************************************************************
  *
- * GOST R 34.10-2012  transform
+ * GOST R 34.10-2012 transform
  *
   *****************************************************************************/
 
 /**
- * @brief The GOST R 34.10-2012 256 key klass
+ * @brief The GOST R 34.10-2012 256 key klass.
  */
 #define xmlSecMSCryptoKeyDataGost2012_256Id \
         xmlSecMSCryptoKeyDataGost2012_256GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataGost2012_256GetKlass   (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataGost2012_256GetKlass(void);
 
 /**
- * @brief The GOST R 34.10-2012 512 key klass
+ * @brief The GOST R 34.10-2012 512 key klass.
  */
 #define xmlSecMSCryptoKeyDataGost2012_512Id \
         xmlSecMSCryptoKeyDataGost2012_512GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataGost2012_512GetKlass   (void);
+XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataGost2012_512GetKlass(void);
 
 /**
  * @brief The GOST2012-256 signature transform klass.
- * @details The GOST R 34.10-2012 - GOST R 3411-2012 256 bit signature transform klass.
+ * @details The GOST R 34.10-2012 - GOST R 34.11-2012 256-bit signature transform klass.
  */
 #define xmlSecMSCryptoTransformGost2012_256Id \
         xmlSecMSCryptoTransformGost2012_256GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformGost2012_256GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformGost2012_256GetKlass(void);
 
 /**
  * @brief The GOST2012-512 signature transform klass.
- * @details The GOST R 34.10-2012 - GOST R 3411-2012 512 bit signature transform klass.
+ * @details The GOST R 34.10-2012 - GOST R 34.11-2012 512-bit signature transform klass.
  */
 #define xmlSecMSCryptoTransformGost2012_512Id \
         xmlSecMSCryptoTransformGost2012_512GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformGost2012_512GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformGost2012_512GetKlass(void);
 
 #endif /* XMLSEC_NO_GOST2012 */
 
@@ -160,7 +163,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId xmlSecMSCryptoKeyDataRsaGetKlass(void);
  */
 #define xmlSecMSCryptoTransformRsaMd5Id        \
         xmlSecMSCryptoTransformRsaMd5GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaMd5GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformRsaMd5GetKlass(void);
 #endif /* XMLSEC_NO_MD5 */
 
 #ifndef XMLSEC_NO_SHA1
@@ -169,7 +172,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaMd5GetKlass(voi
  */
 #define xmlSecMSCryptoTransformRsaSha1Id        \
         xmlSecMSCryptoTransformRsaSha1GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaSha1GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformRsaSha1GetKlass(void);
 #endif /* XMLSEC_NO_SHA1 */
 
 #ifndef XMLSEC_NO_SHA256
@@ -177,8 +180,8 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaSha1GetKlass(vo
  * @brief The RSA-SHA2-256 signature transform klass.
  */
 #define xmlSecMSCryptoTransformRsaSha256Id     \
-       xmlSecMSCryptoTransformRsaSha256GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaSha256GetKlass(void);
+        xmlSecMSCryptoTransformRsaSha256GetKlass()
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformRsaSha256GetKlass(void);
 #endif /* XMLSEC_NO_SHA256 */
 
 #ifndef XMLSEC_NO_SHA384
@@ -186,8 +189,8 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaSha256GetKlass(
  * @brief The RSA-SHA2-384 signature transform klass.
  */
 #define xmlSecMSCryptoTransformRsaSha384Id     \
-       xmlSecMSCryptoTransformRsaSha384GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaSha384GetKlass(void);
+        xmlSecMSCryptoTransformRsaSha384GetKlass()
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformRsaSha384GetKlass(void);
 #endif /* XMLSEC_NO_SHA384 */
 
 #ifndef XMLSEC_NO_SHA512
@@ -195,8 +198,8 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaSha384GetKlass(
  * @brief The RSA-SHA2-512 signature transform klass.
  */
 #define xmlSecMSCryptoTransformRsaSha512Id     \
-       xmlSecMSCryptoTransformRsaSha512GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaSha512GetKlass(void);
+        xmlSecMSCryptoTransformRsaSha512GetKlass()
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformRsaSha512GetKlass(void);
 #endif /* XMLSEC_NO_SHA512 */
 
 #ifndef XMLSEC_NO_RSA_PKCS15
@@ -205,24 +208,24 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaSha512GetKlass(
  */
 #define xmlSecMSCryptoTransformRsaPkcs1Id \
         xmlSecMSCryptoTransformRsaPkcs1GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaPkcs1GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformRsaPkcs1GetKlass(void);
 #endif /* XMLSEC_NO_RSA_PKCS15 */
 
 #ifndef XMLSEC_NO_RSA_OAEP
 /**
- * @brief The RSA OAEP key transport klass (MSCrypto only).
+ * @brief The RSA OAEP key transport transform klass.
  * @details The RSA OAEP key transport transform klass. MSCrypto only supports SHA1 for digest and MGF1.
  */
 #define xmlSecMSCryptoTransformRsaOaepId \
         xmlSecMSCryptoTransformRsaOaepGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaOaepGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformRsaOaepGetKlass(void);
 #endif /* XMLSEC_NO_RSA_OAEP */
 
 #endif /* XMLSEC_NO_RSA */
 
 /******************************************************************************
  *
- * Md5 transforms
+ * MD5 transforms
  *
   *****************************************************************************/
 #ifndef XMLSEC_NO_MD5
@@ -231,7 +234,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformRsaOaepGetKlass(vo
  */
 #define xmlSecMSCryptoTransformMd5Id \
         xmlSecMSCryptoTransformMd5GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformMd5GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformMd5GetKlass(void);
 #endif /* XMLSEC_NO_MD5 */
 
 
@@ -247,7 +250,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformMd5GetKlass(void);
  */
 #define xmlSecMSCryptoTransformSha1Id \
         xmlSecMSCryptoTransformSha1GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformSha1GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformSha1GetKlass(void);
 #endif /* XMLSEC_NO_SHA1 */
 
 /******************************************************************************
@@ -261,8 +264,8 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformSha1GetKlass(void)
  * @brief The SHA2-256 digest transform klass.
  */
 #define xmlSecMSCryptoTransformSha256Id \
-       xmlSecMSCryptoTransformSha256GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformSha256GetKlass(void);
+        xmlSecMSCryptoTransformSha256GetKlass()
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformSha256GetKlass(void);
 #endif /* XMLSEC_NO_SHA256 */
 
 /******************************************************************************
@@ -276,8 +279,8 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformSha256GetKlass(voi
  * @brief The SHA2-384 digest transform klass.
  */
 #define xmlSecMSCryptoTransformSha384Id \
-       xmlSecMSCryptoTransformSha384GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformSha384GetKlass(void);
+        xmlSecMSCryptoTransformSha384GetKlass()
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformSha384GetKlass(void);
 #endif /* XMLSEC_NO_SHA384 */
 
 /******************************************************************************
@@ -291,8 +294,8 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformSha384GetKlass(voi
  * @brief The SHA2-512 digest transform klass.
  */
 #define xmlSecMSCryptoTransformSha512Id \
-       xmlSecMSCryptoTransformSha512GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformSha512GetKlass(void);
+        xmlSecMSCryptoTransformSha512GetKlass()
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformSha512GetKlass(void);
 #endif /* XMLSEC_NO_SHA512 */
 
 /******************************************************************************
@@ -307,7 +310,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformSha512GetKlass(voi
  */
 #define xmlSecMSCryptoTransformGostR3411_94Id \
         xmlSecMSCryptoTransformGostR3411_94GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformGostR3411_94GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformGostR3411_94GetKlass(void);
 
 #endif /* XMLSEC_NO_GOST */
 
@@ -315,7 +318,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformGostR3411_94GetKla
 
 /******************************************************************************
  *
- * GOST R 34.10-2012 256 and 512-bit digests
+ * GOST R 34.11-2012 256 and 512-bit digests
  *
   *****************************************************************************/
 
@@ -324,14 +327,14 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformGostR3411_94GetKla
  */
 #define xmlSecMSCryptoTransformGostR3411_2012_256Id \
         xmlSecMSCryptoTransformGostR3411_2012_256GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformGostR3411_2012_256GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformGostR3411_2012_256GetKlass(void);
 
 /**
  * @brief The GOST R 34.11-2012 512 digest transform klass.
  */
 #define xmlSecMSCryptoTransformGostR3411_2012_512Id \
         xmlSecMSCryptoTransformGostR3411_2012_512GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformGostR3411_2012_512GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformGostR3411_2012_512GetKlass(void);
 
 #endif /* XMLSEC_NO_GOST2012 */
 
@@ -415,14 +418,14 @@ XMLSEC_CRYPTO_EXPORT xmlSecKeyDataId    xmlSecMSCryptoKeyDataDesGetKlass(void);
  */
 #define xmlSecMSCryptoTransformDes3CbcId \
         xmlSecMSCryptoTransformDes3CbcGetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformDes3CbcGetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformDes3CbcGetKlass(void);
 
 /**
  * @brief The DES3 KW transform klass.
  */
 #define xmlSecMSCryptoTransformKWDes3Id \
         xmlSecMSCryptoTransformKWDes3GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformKWDes3GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformKWDes3GetKlass(void);
 
 #endif /* XMLSEC_NO_DES */
 
@@ -435,7 +438,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformKWDes3GetKlass(voi
 #ifndef XMLSEC_NO_HMAC
 
 /**
- * @brief The HMAC key klass.
+ * @brief The HMAC key data klass.
  */
 #define xmlSecMSCryptoKeyDataHmacId \
         xmlSecMSCryptoKeyDataHmacGetKlass()
@@ -450,18 +453,20 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecMSCryptoKeyDataHmacSet     (xmlSec
  */
 #define xmlSecMSCryptoTransformHmacMd5Id \
         xmlSecMSCryptoTransformHmacMd5GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacMd5GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformHmacMd5GetKlass(void);
 #endif /* XMLSEC_NO_MD5 */
-
 
 #ifndef XMLSEC_NO_RIPEMD160
 /**
- * @brief The HMAC with RipeMD160 signature transform klass.
+ * @brief The HMAC with RIPEMD160 signature transform klass.
  */
-#define xmlSecMSCryptoTransformHmacRipemd160Id \
-        xmlSecMSCryptoTransformHmacRipemd160GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacRipemd160GetKlass(void);
+#define xmlSecMSCryptoTransformHmacRipemd160Id          ((xmlSecTransformId)NULL)
+/**
+ * @brief The HMAC with RIPEMD160 signature transform klass.
+ */
+#define xmlSecMSCryptoTransformHmacRipemd160GetKlass() ((xmlSecTransformId)NULL)
 #endif /* XMLSEC_NO_RIPEMD160 */
+
 
 #ifndef XMLSEC_NO_SHA1
 /**
@@ -469,17 +474,8 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacRipemd160GetKl
  */
 #define xmlSecMSCryptoTransformHmacSha1Id \
         xmlSecMSCryptoTransformHmacSha1GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacSha1GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformHmacSha1GetKlass(void);
 #endif /* XMLSEC_NO_SHA1 */
-
-#ifndef XMLSEC_NO_SHA224
-/**
- * @brief The HMAC with SHA2-224 signature transform klass.
- */
-#define xmlSecMSCryptoTransformHmacSha224Id \
-        xmlSecMSCryptoTransformHmacSha224GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacSha224GetKlass(void);
-#endif /* XMLSEC_NO_SHA224 */
 
 #ifndef XMLSEC_NO_SHA256
 /**
@@ -487,8 +483,19 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacSha224GetKlass
  */
 #define xmlSecMSCryptoTransformHmacSha256Id \
         xmlSecMSCryptoTransformHmacSha256GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacSha256GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformHmacSha256GetKlass(void);
 #endif /* XMLSEC_NO_SHA256 */
+
+#ifndef XMLSEC_NO_SHA224
+/**
+ * @brief The HMAC with SHA2-224 signature transform klass.
+ */
+#define xmlSecMSCryptoTransformHmacSha224Id             ((xmlSecTransformId)NULL)
+/**
+ * @brief The HMAC with SHA2-224 signature transform klass.
+ */
+#define xmlSecMSCryptoTransformHmacSha224GetKlass()     ((xmlSecTransformId)NULL)
+#endif /* XMLSEC_NO_SHA224 */
 
 #ifndef XMLSEC_NO_SHA384
 /**
@@ -496,7 +503,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacSha256GetKlass
  */
 #define xmlSecMSCryptoTransformHmacSha384Id \
         xmlSecMSCryptoTransformHmacSha384GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacSha384GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformHmacSha384GetKlass(void);
 #endif /* XMLSEC_NO_SHA384 */
 
 #ifndef XMLSEC_NO_SHA512
@@ -505,7 +512,7 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacSha384GetKlass
  */
 #define xmlSecMSCryptoTransformHmacSha512Id \
         xmlSecMSCryptoTransformHmacSha512GetKlass()
-XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacSha512GetKlass(void);
+XMLSEC_CRYPTO_EXPORT xmlSecTransformId  xmlSecMSCryptoTransformHmacSha512GetKlass(void);
 #endif /* XMLSEC_NO_SHA512 */
 
 #endif /* XMLSEC_NO_HMAC */
@@ -514,6 +521,6 @@ XMLSEC_CRYPTO_EXPORT xmlSecTransformId xmlSecMSCryptoTransformHmacSha512GetKlass
 }
 #endif /* __cplusplus */
 
-/** @} */ /** xmlsec_mscrypto_crypto */
+/** @} */ /* xmlsec_mscrypto_crypto */
 
-#endif /* __XMLSEC_MSCRYPTO_CRYPTO_H__ */
+#endif /* XMLSEC_MSCRYPTO_CRYPTO_H */

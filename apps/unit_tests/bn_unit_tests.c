@@ -8,6 +8,7 @@
 /**
  * @brief XML Security Library big number unit tests.
  */
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,6 +17,7 @@
 /* must be included before any other xmlsec header */
 #include "xmlsec_unit_tests.h"
 #include <xmlsec/bn.h>
+#include <xmlsec/private.h>
 
 /******************************************************************************
  * helpers
@@ -75,7 +77,9 @@ bnTestCreateDoc(const xmlChar* rootName) {
         return(NULL);
     }
 
-    xmlDocSetRootElement(doc, root);
+    /* xmlDocSetRootElement() returns the previous root element, not an error
+     * code, so there is no error condition to check here. */
+    (void)xmlDocSetRootElement(doc, root);
     return(doc);
 }
 
@@ -127,13 +131,13 @@ test_xmlSecBnCreateSetGetZero(void) {
  * string conversions
  *****************************************************************************/
 static void
-test_xmlSecBnFromHexString_roundTripWithPrefix(void) {
-    static const xmlSecByte expected[] = { 0x00, 0x80 };
+test_xmlSecBnFromHexString_msbNoPrefix(void) {
+    static const xmlSecByte expected[] = { 0x80 };
     xmlSecBn bn;
     xmlChar* str;
     int ret;
 
-    testStart("xmlSecBnFromHexString/xmlSecBnToHexString: preserve sign prefix");
+    testStart("xmlSecBnFromHexString/xmlSecBnToHexString: no MSB sign prefix");
 
     ret = xmlSecBnInitialize(&bn, 0);
     if(ret < 0) {
@@ -142,7 +146,7 @@ test_xmlSecBnFromHexString_roundTripWithPrefix(void) {
         return;
     }
 
-    ret = xmlSecBnFromHexString(&bn, BAD_CAST "  +80 ");
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "  80 ");
     if(ret < 0) {
         testLog("Error: xmlSecBnFromHexString failed\n");
         xmlSecBnFinalize(&bn);
@@ -158,42 +162,6 @@ test_xmlSecBnFromHexString_roundTripWithPrefix(void) {
 
     str = xmlSecBnToHexString(&bn);
     if(!bnTestCheckString(str, "80")) {
-        xmlFree(str);
-        xmlSecBnFinalize(&bn);
-        testFinishedFailure();
-        return;
-    }
-    xmlFree(str);
-
-    xmlSecBnFinalize(&bn);
-    testFinishedSuccess();
-}
-
-static void
-test_xmlSecBnFromDecString_negativeRoundTrip(void) {
-    xmlSecBn bn;
-    xmlChar* str;
-    int ret;
-
-    testStart("xmlSecBnFromDecString/xmlSecBnToDecString: negative round trip");
-
-    ret = xmlSecBnInitialize(&bn, 0);
-    if(ret < 0) {
-        testLog("Error: xmlSecBnInitialize failed\n");
-        testFinishedFailure();
-        return;
-    }
-
-    ret = xmlSecBnFromDecString(&bn, BAD_CAST "  -255 ");
-    if(ret < 0) {
-        testLog("Error: xmlSecBnFromDecString failed\n");
-        xmlSecBnFinalize(&bn);
-        testFinishedFailure();
-        return;
-    }
-
-    str = xmlSecBnToDecString(&bn);
-    if(!bnTestCheckString(str, "-255")) {
         xmlFree(str);
         xmlSecBnFinalize(&bn);
         testFinishedFailure();
@@ -231,6 +199,443 @@ test_xmlSecBnFromString_invalidCharFails(void) {
     testFinishedSuccess();
 }
 
+static void
+test_xmlSecBnFromString_signIsRejected(void) {
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnFromString: sign characters are rejected");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* a leading '-' must be rejected as an invalid digit */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "-80");
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnFromHexString unexpectedly succeeded for '-80'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* a leading '+' must be rejected as an invalid digit too */
+    ret = xmlSecBnFromDecString(&bn, BAD_CAST "+255");
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnFromDecString unexpectedly succeeded for '+255'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnFromString_replacesExistingValue(void) {
+    static const xmlSecByte expected[] = { 0x0A };
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnFromString: replaces existing value (no accumulation)");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* seed the buffer with a non-zero value first */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "5");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for seed '5'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* parsing a new value must replace, not accumulate onto, the old one */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "A");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for 'A'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* expected is 0x0A (10), NOT 0x5A (90) which accumulation would produce */
+    if(!bnTestCheckData(&bn, expected, sizeof(expected))) {
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnFromString_emptyAndWhitespaceBothZero(void) {
+    static const xmlSecByte expected[] = { 0x00 };
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnFromString: empty and whitespace-only both yield zero");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* empty string must normalize to zero */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for empty string\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    if(!bnTestCheckData(&bn, expected, sizeof(expected))) {
+        testLog("Error: empty string did not yield zero\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* whitespace-only must normalize to the same zero representation */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "   ");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for whitespace\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    if(!bnTestCheckData(&bn, expected, sizeof(expected))) {
+        testLog("Error: whitespace-only did not yield the same zero as empty\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnAdd_mulMsbNoPrefix(void) {
+    static const xmlSecByte expectedAdd[] = { 0x80 };
+    static const xmlSecByte expectedMul[] = { 0xFE };
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnAdd/xmlSecBnMul: no 0x00 prefix when MSB set");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* 0x7F + 1 = 0x80 (MSB set) must not carry a 0x00 prefix */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "7F");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '7F'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnAdd(&bn, 1);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnAdd failed for 0x7F + 1\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    if(!bnTestCheckData(&bn, expectedAdd, sizeof(expectedAdd))) {
+        testLog("Error: 0x7F + 1 produced an unexpected 0x00 prefix\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* 0x7F * 2 = 0xFE (MSB set) must not carry a 0x00 prefix */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "7F");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '7F'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnMul(&bn, 2);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnMul failed for 0x7F * 2\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    if(!bnTestCheckData(&bn, expectedMul, sizeof(expectedMul))) {
+        testLog("Error: 0x7F * 2 produced an unexpected 0x00 prefix\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnFromString_base2AndBase8_roundTrip(void) {
+    xmlSecBn bn;
+    xmlChar* str;
+    int ret;
+
+    testStart("xmlSecBnFromString/xmlSecBnToString: base 2 and base 8 round trip");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* base 2: "1011" == 11 == 0xB */
+    ret = xmlSecBnFromString(&bn, BAD_CAST "1011", 2);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromString failed for base 2\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    str = xmlSecBnToHexString(&bn);
+    if(!bnTestCheckString(str, "B")) {
+        testLog("Error: base-2 value did not equal 0xB\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(str);
+
+    str = xmlSecBnToString(&bn, 2);
+    if(!bnTestCheckString(str, "1011")) {
+        testLog("Error: base-2 round trip mismatch\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(str);
+
+    /* base 8: "15" == 13 == 0xD */
+    ret = xmlSecBnFromString(&bn, BAD_CAST "15", 8);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromString failed for base 8\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    str = xmlSecBnToHexString(&bn);
+    if(!bnTestCheckString(str, "D")) {
+        testLog("Error: base-8 value did not equal 0xD\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(str);
+
+    str = xmlSecBnToString(&bn, 8);
+    if(!bnTestCheckString(str, "15")) {
+        testLog("Error: base-8 round trip mismatch\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(str);
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnFromString_baseBoundsRejected(void) {
+    xmlSecBn bn;
+    xmlChar* str;
+    int ret;
+
+    testStart("xmlSecBnFromString/xmlSecBnToString: base out of [2,16] is rejected");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* base must be > 1 */
+    ret = xmlSecBnFromString(&bn, BAD_CAST "A", 1);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnFromString unexpectedly succeeded for base=1\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* base must be <= 16 (XMLSEC_BN_REV_MAX) */
+    ret = xmlSecBnFromString(&bn, BAD_CAST "A", 17);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnFromString unexpectedly succeeded for base=17\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* ToString enforces the same bounds */
+    str = xmlSecBnToString(&bn, 1);
+    if(str != NULL) {
+        testLog("Error: xmlSecBnToString unexpectedly succeeded for base=1\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    str = xmlSecBnToString(&bn, 17);
+    if(str != NULL) {
+        testLog("Error: xmlSecBnToString unexpectedly succeeded for base=17\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnFromString_oversizedStringRejected(void) {
+    char str[XMLSEC_BN_FROM_STRING_MAX_LEN + 2];
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnFromString: strings longer than the limit are rejected");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* a string of exactly the limit length must still be accepted */
+    memset(str, '1', sizeof(str));
+    str[XMLSEC_BN_FROM_STRING_MAX_LEN] = '\0';
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST str);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for a string of the maximum length\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* extend the string by one character: it must now be rejected */
+    str[XMLSEC_BN_FROM_STRING_MAX_LEN] = '1';
+    str[XMLSEC_BN_FROM_STRING_MAX_LEN + 1] = '\0';
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST str);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnFromHexString unexpectedly succeeded for an over-long string\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* the same limit applies to the decimal entry point */
+    ret = xmlSecBnFromDecString(&bn, BAD_CAST str);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnFromDecString unexpectedly succeeded for an over-long string\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnToString_largeMultiByte_roundTrip(void) {
+    static const xmlSecByte expected[] = { 0x01, 0x23, 0x45, 0x67, 0x89 };
+    xmlSecBn bn;
+    xmlChar* str;
+    int ret;
+
+    testStart("xmlSecBnToString: large multi-byte hex/decimal round trip");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* 0x123456789 == 4886718345 */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "123456789");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '123456789'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    str = xmlSecBnToHexString(&bn);
+    if(!bnTestCheckString(str, "123456789")) {
+        testLog("Error: hex round trip mismatch\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(str);
+
+    str = xmlSecBnToDecString(&bn);
+    if(!bnTestCheckString(str, "4886718345")) {
+        testLog("Error: decimal round trip mismatch\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(str);
+
+    /* parsing the decimal form back must reproduce the exact bytes */
+    ret = xmlSecBnFromDecString(&bn, BAD_CAST "4886718345");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromDecString failed for '4886718345'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    if(!bnTestCheckData(&bn, expected, sizeof(expected))) {
+        testLog("Error: decimal parse did not reproduce the original bytes\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
 /******************************************************************************
  * arithmetic helpers
  *****************************************************************************/
@@ -259,7 +664,7 @@ testBnAdd(xmlSecBn* bn, const char * hexStart, int delta, const char * hexExpect
 
     str = xmlSecBnToHexString(bn);
     if(!bnTestCheckString(str, hexExpected)) {
-        testLog("Error: xmlSecBnAdd result mismatch for start='%s' delta=%d, expected='%s', got='%s'\n", hexStart, delta, hexExpected, str);
+        testLog("Error: xmlSecBnAdd result mismatch for start='%s' delta=%d, expected='%s', got='%s'\n", hexStart, delta, hexExpected, xmlSecErrorsSafeString(str));
         xmlFree(str);
         return(-1);
     }
@@ -269,12 +674,35 @@ testBnAdd(xmlSecBn* bn, const char * hexStart, int delta, const char * hexExpect
     return(0);
 }
 
+static int
+testBnAddWithData(xmlSecBn* bn, const char * hexStart, int delta, const char * hexExpected,
+        const xmlSecByte* expectedData, xmlSecSize expectedDataSize) {
+    int ret;
+
+    xmlSecAssert2(bn != NULL, -1);
+    xmlSecAssert2(hexStart != NULL, -1);
+    xmlSecAssert2(hexExpected != NULL, -1);
+
+    ret = testBnAdd(bn, hexStart, delta, hexExpected);
+    if(ret < 0) {
+        return(-1);
+    }
+
+    if(!bnTestCheckData(bn, expectedData, expectedDataSize)) {
+        testLog("Error: xmlSecBnAdd raw data mismatch for start='%s' delta=%d\n",
+            hexStart, delta);
+        return(-1);
+    }
+
+    return(0);
+}
+
 static void
 test_xmlSecBnAdd_updatesValue(void) {
     xmlSecBn bn;
     int ret;
 
-    testStart("xmlSecBnAdd: updates decimal value");
+    testStart("xmlSecBnAdd: updates hex value");
 
     ret = xmlSecBnInitialize(&bn, 0);
     if(ret < 0) {
@@ -337,13 +765,235 @@ testBnMul(xmlSecBn* bn, const char * hexStart, int multiplier, const char * hexE
 
     str = xmlSecBnToHexString(bn);
     if(!bnTestCheckString(str, hexExpected)) {
-        testLog("Error: xmlSecBnMul result mismatch for start='%s' multiplier=%d, expected='%s', got='%s'\n", hexStart, multiplier, hexExpected, str);
+        testLog("Error: xmlSecBnMul result mismatch for start='%s' multiplier=%d, expected='%s', got='%s'\n", hexStart, multiplier, hexExpected, xmlSecErrorsSafeString(str));
         xmlFree(str);
         return(-1);
     }
 
     xmlFree(str);
     return(0);
+}
+
+static void
+test_xmlSecBnAdd_underflowReturnsError(void) {
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnAdd: underflow (result below zero) returns an error");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* all strings are hexadecimal */
+
+    /* 5 - 10 = -5: underflow must be rejected */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "5");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '5'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnAdd(&bn, -10);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnAdd unexpectedly succeeded for 5 - 10 (underflow)\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* FF - 256 = -1: underflow must be rejected */
+    xmlSecBnZero(&bn);
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "FF");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for 'FF'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnAdd(&bn, -256);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnAdd unexpectedly succeeded for FF - 256 (underflow)\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* a negative delta on an empty (zero) BN must be rejected */
+    xmlSecBnZero(&bn);
+    ret = xmlSecBnAdd(&bn, -5);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnAdd unexpectedly succeeded for 0 - 5 (underflow)\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* a multi-byte (>= 4 byte) value smaller than |delta| must also be rejected */
+    xmlSecBnZero(&bn);
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "01000000");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '01000000'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnAdd(&bn, -20000000);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnAdd unexpectedly succeeded for 0x01000000 - 20000000 (underflow)\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnAdd_zeroResultAndTrimBoundaries(void) {
+    static const xmlSecByte zero[] = { 0x00 };
+    static const xmlSecByte plus127[] = { 0x7F };
+    static const xmlSecByte plus128[] = { 0x80 };
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnAdd: zero result and 127/128 trim boundaries");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* exact zero result keeps a single zero byte */
+    if(testBnAddWithData(&bn, "5", -5, "0", zero, sizeof(zero)) < 0) {
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* 0x80 - 1 = 127: leading zero bytes are trimmed away */
+    if(testBnAddWithData(&bn, "80", -1, "7F", plus127, sizeof(plus127)) < 0) {
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* 0x81 - 1 = 128: MSB set, no 0x00 prefix is added */
+    if(testBnAddWithData(&bn, "81", -1, "80", plus128, sizeof(plus128)) < 0) {
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnAdd_bnValueUndefinedAfterUnderflow(void) {
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnAdd: bn value is undefined after underflow error");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* Set bn to 10 */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "0A");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '0A'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* Attempt 10 - 20 = -10 which should fail */
+    ret = xmlSecBnAdd(&bn, -20);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnAdd unexpectedly succeeded for underflow (10 - 20)\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* After underflow error, bn value is undefined - we only verify the function
+     * returned an error as documented. Do NOT use bn after this point as its
+     * state is indeterminate. */
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnAdd_intMinDelta(void) {
+    xmlSecBn bn;
+    xmlChar* str;
+    int ret;
+
+    testStart("xmlSecBnAdd: INT_MIN delta (valid subtraction and underflow)");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* valid: 0xFFFFFFFF + INT_MIN == 0xFFFFFFFF - 2^31 == 0x7FFFFFFF */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "FFFFFFFF");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for 'FFFFFFFF'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnAdd(&bn, INT_MIN);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnAdd failed for 0xFFFFFFFF + INT_MIN\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    str = xmlSecBnToHexString(&bn);
+    if(!bnTestCheckString(str, "7FFFFFFF")) {
+        testLog("Error: 0xFFFFFFFF + INT_MIN did not equal 0x7FFFFFFF\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(str);
+
+    /* underflow: 0x7FFFFFFF < 2^31, so 0x7FFFFFFF + INT_MIN must be rejected */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "7FFFFFFF");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '7FFFFFFF'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnAdd(&bn, INT_MIN);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnAdd unexpectedly succeeded for 0x7FFFFFFF + INT_MIN (underflow)\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
 }
 
 static void
@@ -389,6 +1039,36 @@ test_xmlSecBnMul_updatesValue(void) {
     testFinishedSuccess();
 }
 
+static void
+test_xmlSecBnMul_largeMultiplier(void) {
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnMul: large multipliers do not overflow");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* all strings are hexadecimal */
+    if(testBnMul(&bn, "10000", 0x10000, "100000000") < 0) {
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    if(testBnMul(&bn, "FF", 0x8000000, "7F8000000") < 0) {
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
 
 static int
 testBnDiv(xmlSecBn* bn, const char * hexStart, int divider, const char * hexExpected, int expectedMod) {
@@ -423,7 +1103,7 @@ testBnDiv(xmlSecBn* bn, const char * hexStart, int divider, const char * hexExpe
     str = xmlSecBnToHexString(bn);
     if(!bnTestCheckString(str, hexExpected)) {
         testLog("Error: xmlSecBnDiv result mismatch for start='%s' divider=%d, expected='%s', got='%s'\n",
-            hexStart, divider, hexExpected, str);
+            hexStart, divider, hexExpected, xmlSecErrorsSafeString(str));
         xmlFree(str);
         return(-1);
     }
@@ -466,6 +1146,36 @@ test_xmlSecBnDiv_updatesValue(void) {
     }
 
     if(testBnDiv(&bn, "1", 2, "0", 1) < 0) {
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnDiv_largeDivider(void) {
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnDiv: large dividers do not overflow");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* all strings are hexadecimal */
+    if(testBnDiv(&bn, "123456789", 0x8000000, "24", 0x3456789) < 0) {
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    if(testBnDiv(&bn, "80000000000", 0x8000000, "10000", 0) < 0) {
         xmlSecBnFinalize(&bn);
         testFinishedFailure();
         return;
@@ -727,6 +1437,154 @@ test_xmlSecBnCompareReverse_greaterThanShorterData(void) {
     testFinishedSuccess();
 }
 
+static void
+test_xmlSecBnCompare_sameSizeDifferentBytes(void) {
+    static const xmlSecByte dataLess[] = { 0x01 };
+    static const xmlSecByte dataGreater[] = { 0x02 };
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnCompare: equal-size buffers with different bytes");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* bn = 0x02 > data = 0x01 (same size, different bytes) */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "02");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '02'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnCompare(&bn, dataLess, sizeof(dataLess));
+    if(ret <= 0) {
+        testLog("Error: expected bn(0x02) > data(0x01), got %d\n", ret);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* bn = 0x01 < data = 0x02 (same size, different bytes) */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "01");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '01'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnCompare(&bn, dataGreater, sizeof(dataGreater));
+    if(ret >= 0) {
+        testLog("Error: expected bn(0x01) < data(0x02), got %d\n", ret);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnCompare_emptyAndNullBranches(void) {
+    static const xmlSecByte data[] = { 0x01 };
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnCompare: empty and NULL branches");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* both empty -> equal */
+    ret = xmlSecBnCompare(&bn, NULL, 0);
+    if(ret != 0) {
+        testLog("Error: expected compare result 0 for two empty values, got %d\n", ret);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* bn empty, data non-empty -> bn less */
+    ret = xmlSecBnCompare(&bn, data, sizeof(data));
+    if(ret >= 0) {
+        testLog("Error: expected negative compare result (empty < data), got %d\n", ret);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* bn non-empty, data empty -> bn greater */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "01");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '01'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnCompare(&bn, NULL, 0);
+    if(ret <= 0) {
+        testLog("Error: expected positive compare result (data empty < bn), got %d\n", ret);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnReverse_emptyAndSingleByte(void) {
+    static const xmlSecByte single[] = { 0x05 };
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnReverse: empty and single-byte buffers");
+
+    /* empty buffer reverse is a no-op */
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnReverse(&bn);
+    if((ret < 0) || (xmlSecBnGetSize(&bn) != 0)) {
+        testLog("Error: empty buffer reverse should be a no-op\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* single-byte buffer reverse is a no-op */
+    ret = xmlSecBnSetData(&bn, single, sizeof(single));
+    if(ret < 0) {
+        testLog("Error: xmlSecBnSetData failed\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnReverse(&bn);
+    if((ret < 0) || !bnTestCheckData(&bn, single, sizeof(single))) {
+        testLog("Error: single-byte buffer reverse should be a no-op\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
 /******************************************************************************
  * XML node helpers
  *****************************************************************************/
@@ -872,6 +1730,171 @@ test_xmlSecBnBlobSetNodeValue_base64ReverseRoundTrip(void) {
     }
 
     if(!bnTestCheckData(&bn, initial, sizeof(initial))) {
+        xmlSecBnFinalize(&bn);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    xmlFreeDoc(doc);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnSetNodeValue_base64AndBlob_hexDec(void) {
+    static const xmlSecByte b64Initial[] = { 0x01, 0x02, 0x03 };
+    static const xmlSecByte hexInitial[] = { 0x01, 0xAB };
+    static const xmlSecByte decInitial[] = { 0x01, 0x2A };
+    xmlDocPtr doc;
+    xmlNodePtr root;
+    xmlChar* content;
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnSetNodeValue base64 and BlobSetNodeValue hex/dec round trips");
+
+    doc = bnTestCreateDoc(BAD_CAST "Value");
+    if(doc == NULL) {
+        testLog("Error: failed to create XML document\n");
+        testFinishedFailure();
+        return;
+    }
+    root = xmlDocGetRootElement(doc);
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* --- SetNodeValue with base64 (reverse=0): [01 02 03] -> "AQID" --- */
+    ret = xmlSecBnSetData(&bn, b64Initial, sizeof(b64Initial));
+    if(ret < 0) {
+        testLog("Error: xmlSecBnSetData failed\n");
+        xmlSecBnFinalize(&bn);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnSetNodeValue(&bn, root, xmlSecBnBase64, 0, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnSetNodeValue (base64) failed\n");
+        xmlSecBnFinalize(&bn);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    content = xmlNodeGetContent(root);
+    if(!bnTestCheckString(content, "AQID")) {
+        xmlFree(content);
+        xmlSecBnFinalize(&bn);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(content);
+
+    /* read the base64 value back */
+    xmlSecBnFinalize(&bn);
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed for base64 read-back\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnGetNodeValue(&bn, root, xmlSecBnBase64, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnGetNodeValue (base64) failed\n");
+        xmlSecBnFinalize(&bn);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    if(!bnTestCheckData(&bn, b64Initial, sizeof(b64Initial))) {
+        xmlSecBnFinalize(&bn);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* --- BlobSetNodeValue with hex (reverse=0): [01 AB] -> "1AB" --- */
+    xmlSecBnFinalize(&bn);
+    ret = xmlSecBnBlobSetNodeValue(hexInitial, sizeof(hexInitial), root, xmlSecBnHex, 0, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnBlobSetNodeValue (hex) failed\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    content = xmlNodeGetContent(root);
+    if(!bnTestCheckString(content, "1AB")) {
+        xmlFree(content);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(content);
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed for hex read-back\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnGetNodeValue(&bn, root, xmlSecBnHex, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnGetNodeValue (hex) failed\n");
+        xmlSecBnFinalize(&bn);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    if(!bnTestCheckData(&bn, hexInitial, sizeof(hexInitial))) {
+        xmlSecBnFinalize(&bn);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+
+    /* --- BlobSetNodeValue with dec (reverse=0): [01 2A] == 298 -> "298" --- */
+    xmlSecBnFinalize(&bn);
+    ret = xmlSecBnBlobSetNodeValue(decInitial, sizeof(decInitial), root, xmlSecBnDec, 0, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnBlobSetNodeValue (dec) failed\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    content = xmlNodeGetContent(root);
+    if(!bnTestCheckString(content, "298")) {
+        xmlFree(content);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(content);
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed for dec read-back\n");
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    ret = xmlSecBnGetNodeValue(&bn, root, xmlSecBnDec, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnGetNodeValue (dec) failed\n");
+        xmlSecBnFinalize(&bn);
+        xmlFreeDoc(doc);
+        testFinishedFailure();
+        return;
+    }
+    if(!bnTestCheckData(&bn, decInitial, sizeof(decInitial))) {
         xmlSecBnFinalize(&bn);
         xmlFreeDoc(doc);
         testFinishedFailure();
@@ -1262,33 +2285,201 @@ test_xmlSecBnGetNodeValue_hexReverse(void) {
     testFinishedSuccess();
 }
 
+static void
+test_xmlSecBnAdd_zeroDeltaIsNoop(void) {
+    xmlSecBn bn;
+    xmlChar* str;
+    int ret;
+
+    testStart("xmlSecBnAdd: delta=0 is a no-op");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* all strings are hexadecimal */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "1234");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '1234'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    ret = xmlSecBnAdd(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnAdd with delta=0 failed\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    str = xmlSecBnToHexString(&bn);
+    if(!bnTestCheckString(str, "1234")) {
+        testLog("Error: xmlSecBnAdd with delta=0 changed the value\n");
+        xmlFree(str);
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+    xmlFree(str);
+
+    /* delta=0 on an empty (zero) BN must also succeed */
+    xmlSecBnZero(&bn);
+    ret = xmlSecBnAdd(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnAdd with delta=0 on an empty BN failed\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnMul_invalidMultiplierReturnsError(void) {
+    xmlSecBn bn;
+    int ret;
+
+    testStart("xmlSecBnMul: zero and negative multipliers are rejected");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* all strings are hexadecimal */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "1234");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '1234'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* multiplier=0 must be rejected */
+    ret = xmlSecBnMul(&bn, 0);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnMul unexpectedly succeeded with multiplier=0\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* a negative multiplier must be rejected */
+    ret = xmlSecBnMul(&bn, -1);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnMul unexpectedly succeeded with multiplier=-1\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
+static void
+test_xmlSecBnDiv_invalidArgsReturnError(void) {
+    xmlSecBn bn;
+    int mod;
+    int ret;
+
+    testStart("xmlSecBnDiv: zero divider and NULL mod are rejected");
+
+    ret = xmlSecBnInitialize(&bn, 0);
+    if(ret < 0) {
+        testLog("Error: xmlSecBnInitialize failed\n");
+        testFinishedFailure();
+        return;
+    }
+
+    /* all strings are hexadecimal */
+    ret = xmlSecBnFromHexString(&bn, BAD_CAST "1234");
+    if(ret < 0) {
+        testLog("Error: xmlSecBnFromHexString failed for '1234'\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* divider=0 must be rejected */
+    mod = -1;
+    ret = xmlSecBnDiv(&bn, 0, &mod);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnDiv unexpectedly succeeded with divider=0\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    /* a NULL mod pointer must be rejected */
+    ret = xmlSecBnDiv(&bn, 2, NULL);
+    if(ret >= 0) {
+        testLog("Error: xmlSecBnDiv unexpectedly succeeded with a NULL mod pointer\n");
+        xmlSecBnFinalize(&bn);
+        testFinishedFailure();
+        return;
+    }
+
+    xmlSecBnFinalize(&bn);
+    testFinishedSuccess();
+}
+
 int
 test_bn(void) {
     testGroupStart("bn");
 
     test_xmlSecBnCreateSetGetZero();
-    test_xmlSecBnFromHexString_roundTripWithPrefix();
-    test_xmlSecBnFromDecString_negativeRoundTrip();
+    test_xmlSecBnFromHexString_msbNoPrefix();
     test_xmlSecBnFromString_invalidCharFails();
+    test_xmlSecBnFromString_signIsRejected();
+    test_xmlSecBnFromString_replacesExistingValue();
+    test_xmlSecBnFromString_emptyAndWhitespaceBothZero();
+    test_xmlSecBnFromString_base2AndBase8_roundTrip();
+    test_xmlSecBnFromString_baseBoundsRejected();
+    test_xmlSecBnFromString_oversizedStringRejected();
+    test_xmlSecBnToString_largeMultiByte_roundTrip();
     test_xmlSecBnToString_zeroBnProducesZero();
     test_xmlSecBnAdd_updatesValue();
     test_xmlSecBnAdd_cascadingBorrow();
     test_xmlSecBnAdd_toEmptyBn();
+    test_xmlSecBnAdd_underflowReturnsError();
+    test_xmlSecBnAdd_zeroResultAndTrimBoundaries();
+    test_xmlSecBnAdd_bnValueUndefinedAfterUnderflow();
+    test_xmlSecBnAdd_intMinDelta();
+    test_xmlSecBnAdd_zeroDeltaIsNoop();
     test_xmlSecBnMul_updatesValue();
+    test_xmlSecBnMul_largeMultiplier();
+    test_xmlSecBnAdd_mulMsbNoPrefix();
+    test_xmlSecBnMul_invalidMultiplierReturnsError();
     test_xmlSecBnDiv_updatesValue();
+    test_xmlSecBnDiv_largeDivider();
+    test_xmlSecBnDiv_invalidArgsReturnError();
     test_xmlSecBnDiv_zeroBn();
     test_xmlSecBnMulAddDiv_sequence();
     test_xmlSecBnDiv_byOneKeepsValueAndSetsZeroMod();
     test_xmlSecBnReverse_reversesBytes();
+    test_xmlSecBnReverse_emptyAndSingleByte();
     test_xmlSecBnCompare_ignoresLeadingZeroes();
     test_xmlSecBnCompare_greaterThanShorterData();
     test_xmlSecBnCompare_lessThanLongerData();
     test_xmlSecBnCompareReverse_greaterThanShorterData();
     test_xmlSecBnCompareReverse_equalAndLessThan();
+    test_xmlSecBnCompare_sameSizeDifferentBytes();
+    test_xmlSecBnCompare_emptyAndNullBranches();
     test_xmlSecBnSetGetNodeValue_hexRoundTrip();
     test_xmlSecBnSetGetNodeValue_decRoundTrip();
     test_xmlSecBnGetNodeValue_hexReverse();
     test_xmlSecBnBlobSetNodeValue_base64ReverseRoundTrip();
+    test_xmlSecBnSetNodeValue_base64AndBlob_hexDec();
 
     return(testGroupFinished());
 }

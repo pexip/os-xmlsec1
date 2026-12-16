@@ -8,9 +8,10 @@
 /**
  * @brief XML Security Library command line utility: command line parsing routines.
  */
-#ifndef __XMLSEC_APPS_CMDLINE_H__
-#define __XMLSEC_APPS_CMDLINE_H__
+#ifndef XMLSEC_APPS_CMDLINE_H
+#define XMLSEC_APPS_CMDLINE_H
 
+#include <stdio.h>
 #include <time.h>
 
 #ifdef __cplusplus
@@ -21,7 +22,7 @@ typedef struct _xmlSecAppCmdLineParam           xmlSecAppCmdLineParam,
                                                 *xmlSecAppCmdLineParamPtr;
 typedef struct _xmlSecAppCmdLineValue           xmlSecAppCmdLineValue,
                                                 *xmlSecAppCmdLineValuePtr;
-typedef unsigned int                            xmlSecAppCmdLineParamTopic;
+typedef unsigned int                            xmlSecAppCmdLineTopic;
 
 #define xmlSecAppCmdLineParamFlagNone                   0x0000
 #define xmlSecAppCmdLineParamFlagParamNameValue         0x0001
@@ -39,7 +40,7 @@ typedef enum {
 } xmlSecAppCmdLineParamType;
 
 struct _xmlSecAppCmdLineParam {
-    xmlSecAppCmdLineParamTopic  topics;
+    xmlSecAppCmdLineTopic       topics;
     const char*                 fullName;
     const char*                 shortName;
     const char*                 help;
@@ -56,19 +57,22 @@ int             xmlSecAppCmdLineParamGetInt             (xmlSecAppCmdLineParamPt
 time_t          xmlSecAppCmdLineParamGetTime            (xmlSecAppCmdLineParamPtr param,
                                                          time_t def);
 
+/*
+ * The 'params' argument of the xmlSecAppCmdLineParamsList*() functions below
+ * must be a NULL-terminated array of parameter pointers.
+ */
 int             xmlSecAppCmdLineParamsListParse         (xmlSecAppCmdLineParamPtr* params,
-                                                         xmlSecAppCmdLineParamTopic topics,
-                                                         const char** argv,
-                                                         int argc,
-                                                         int pos);
+                                                          xmlSecAppCmdLineTopic topics,
+                                                          int argc,
+                                                          const char** argv,
+                                                          int pos);
 void            xmlSecAppCmdLineParamsListClean         (xmlSecAppCmdLineParamPtr* params);
 void            xmlSecAppCmdLineParamsListPrint         (xmlSecAppCmdLineParamPtr* params,
-                                                         xmlSecAppCmdLineParamTopic topic,
-                                                         FILE* output);
+                                                           xmlSecAppCmdLineTopic topics,
+                                                          FILE* output);
 
 struct _xmlSecAppCmdLineValue {
     xmlSecAppCmdLineParamPtr    param;
-    int                         pos;
     const char*                 paramNameValue;
     const char*                 strValue;
     const char*                 strListValue;
@@ -78,8 +82,7 @@ struct _xmlSecAppCmdLineValue {
 };
 
 
-xmlSecAppCmdLineValuePtr xmlSecAppCmdLineValueCreate    (xmlSecAppCmdLineParamPtr param,
-                                                         int pos);
+xmlSecAppCmdLineValuePtr xmlSecAppCmdLineValueCreate    (xmlSecAppCmdLineParamPtr param);
 void                     xmlSecAppCmdLineValueDestroy   (xmlSecAppCmdLineValuePtr value);
 
 
@@ -87,7 +90,4 @@ void                     xmlSecAppCmdLineValueDestroy   (xmlSecAppCmdLineValuePt
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_APPS_CMDLINE_H__ */
-
-
-
+#endif /* XMLSEC_APPS_CMDLINE_H */

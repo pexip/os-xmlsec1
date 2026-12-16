@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_GNUTLS_APP_H__
-#define __XMLSEC_GNUTLS_APP_H__
+#ifndef XMLSEC_GNUTLS_APP_H
+#define XMLSEC_GNUTLS_APP_H
 
 /**
  * @defgroup xmlsec_gnutls_app GnuTLS Application Helpers
@@ -15,14 +15,10 @@
  * @{
  */
 
-#include <gnutls/abstract.h>
-#include <gnutls/gnutls.h>
-
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keysmngr.h>
-#include <xmlsec/transforms.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -69,7 +65,7 @@ XMLSEC_CRYPTO_EXPORT int        xmlSecGnuTLSAppKeysMngrCrlLoadMemory    (xmlSecK
                                                                          const xmlSecByte* data,
                                                                          xmlSecSize dataSize,
                                                                          xmlSecKeyDataFormat format);
-XMLSEC_CRYPTO_EXPORT int                xmlSecGnuTLSAppKeysMngrCrlLoadAndVerify(xmlSecKeysMngrPtr mngr,
+XMLSEC_CRYPTO_EXPORT int        xmlSecGnuTLSAppKeysMngrCrlLoadAndVerify (xmlSecKeysMngrPtr mngr,
                                                                          const char *filename,
                                                                          xmlSecKeyDataFormat format,
                                                                          xmlSecKeyInfoCtxPtr keyInfoCtx);
@@ -82,11 +78,27 @@ XMLSEC_CRYPTO_EXPORT int                xmlSecGnuTLSAppKeysMngrCrlLoadAndVerify(
  *
   *****************************************************************************/
 
-XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr xmlSecGnuTLSAppKeyLoadEx             (const char *filename,
+/*
+ * The functions in this section that accept a pwdCallback argument use the
+ * callback only when the pwd argument is NULL. The callback must have the
+ * following signature (compatible with the OpenSSL pem_password_cb):
+ *
+ *     int (*fn)(char *buf, int buflen, int verify, void *userdata);
+ *
+ * It is called with verify=0, the buffer and its size are passed in
+ * buf/buflen, and it must store the password (as a NUL-terminated string)
+ * in buf and return its length. The callback must return -1 on error.
+ *
+ * Note that the GnuTLS backend has no built-in interactive password prompt
+ * (xmlSecGnuTLSAppGetDefaultPwdCallback returns NULL): to load an encrypted
+ * key, either an explicit password or a password callback must be supplied.
+ */
+
+XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr xmlSecGnuTLSAppKeyLoadEx              (const char *filename,
                                                                          xmlSecKeyDataType type,
                                                                          xmlSecKeyDataFormat format,
                                                                          const char *pwd,
-                                                                         void *pwdCallback,
+                                                                         void* pwdCallback,
                                                                          void* pwdCallbackCtx);
 XMLSEC_CRYPTO_EXPORT xmlSecKeyPtr xmlSecGnuTLSAppKeyLoadMemory          (const xmlSecByte* data,
                                                                          xmlSecSize dataSize,
@@ -118,6 +130,6 @@ XMLSEC_CRYPTO_EXPORT void*      xmlSecGnuTLSAppGetDefaultPwdCallback    (void);
 }
 #endif /* __cplusplus */
 
-/** @} */ /** xmlsec_gnutls_app */
+/** @} */ /* xmlsec_gnutls_app */
 
-#endif /* __XMLSEC_GNUTLS_APP_H__ */
+#endif /* XMLSEC_GNUTLS_APP_H */

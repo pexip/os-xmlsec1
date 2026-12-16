@@ -24,11 +24,12 @@
 
 #include <xmlsec/nss/crypto.h>
 
+#include "../cast_helpers.h"
 #include "../keysdata_helpers.h"
 
 /******************************************************************************
  *
- * Symmetic (binary) keys - just a wrapper for xmlSecKeyDataBinary
+ * Symmetric (binary) keys - just a wrapper for xmlSecKeyDataBinary
  *
   *****************************************************************************/
 static int      xmlSecNssSymKeyDataInitialize           (xmlSecKeyDataPtr data);
@@ -58,12 +59,12 @@ static int      xmlSecNssSymKeyDataGenerate             (xmlSecKeyDataPtr data,
                                                          xmlSecKeyDataType type);
 
 static xmlSecKeyDataType xmlSecNssSymKeyDataGetType     (xmlSecKeyDataPtr data);
-static xmlSecSize       xmlSecNssSymKeyDataGetSize              (xmlSecKeyDataPtr data);
-static void     xmlSecNssSymKeyDataDebugDump    (xmlSecKeyDataPtr data,
+static xmlSecSize       xmlSecNssSymKeyDataGetSize      (xmlSecKeyDataPtr data);
+static void     xmlSecNssSymKeyDataDebugDump            (xmlSecKeyDataPtr data,
                                                          FILE* output);
-static void     xmlSecNssSymKeyDataDebugXmlDump (xmlSecKeyDataPtr data,
+static void     xmlSecNssSymKeyDataDebugXmlDump         (xmlSecKeyDataPtr data,
                                                          FILE* output);
-static int      xmlSecNssSymKeyDataKlassCheck   (xmlSecKeyDataKlass* klass);
+static int      xmlSecNssSymKeyDataKlassCheck           (xmlSecKeyDataKlass* klass);
 
 #define xmlSecNssSymKeyDataCheckId(data) \
     (xmlSecKeyDataIsValid((data)) && \
@@ -129,6 +130,7 @@ xmlSecNssSymKeyDataBinWrite(xmlSecKeyDataId id, xmlSecKeyPtr key,
 static int
 xmlSecNssSymKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type XMLSEC_ATTRIBUTE_UNUSED) {
     xmlSecBufferPtr buffer;
+    xmlSecSize sizeBytes;
 
     xmlSecAssert2(xmlSecNssSymKeyDataCheckId(data), -1);
     xmlSecAssert2(sizeBits > 0, -1);
@@ -136,7 +138,10 @@ xmlSecNssSymKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKe
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
     xmlSecAssert2(buffer != NULL, -1);
 
-    return(xmlSecNssGenerateRandom(buffer, (sizeBits + 7) / 8));
+    sizeBytes = XMLSEC_BITS_TO_BYTES(sizeBits);
+    xmlSecAssert2(sizeBytes > 0, -1);
+
+    return(xmlSecNssGenerateRandom(buffer, sizeBytes));
 }
 
 static xmlSecKeyDataType
@@ -227,7 +232,7 @@ xmlSecNssSymKeyDataKlassCheck(xmlSecKeyDataKlass* klass) {
 
 /******************************************************************************
  *
- * Symmetic keys Klasses
+ * Symmetric keys Klasses
  *
   *****************************************************************************/
 #define XMLSEC_NSS_SYMKEY_KLASS_EX(name, keyName, usage, keyHref, keyNodeName, keyNodeNs, xmlRead, xmlWrite) \
@@ -243,7 +248,7 @@ static xmlSecKeyDataKlass xmlSecNss ## name ## Klass = {                        
     keyNodeNs,                              /* const xmlChar* dataNodeNs; */                             \
                                                                                                          \
     /* constructors/destructor */                                                                        \
-    xmlSecNssSymKeyDataInitialize,          /* xmlSecKeyDataInitializeMethod initialize; */              \
+    xmlSecNssSymKeyDataInitialize,          /* xmlSecKeyDataInitMethod initialize; */              \
     xmlSecNssSymKeyDataDuplicate,           /* xmlSecKeyDataDuplicateMethod duplicate; */                \
     xmlSecNssSymKeyDataFinalize,            /* xmlSecKeyDataFinalizeMethod finalize; */                  \
     xmlSecNssSymKeyDataGenerate,            /* xmlSecKeyDataGenerateMethod generate; */                  \

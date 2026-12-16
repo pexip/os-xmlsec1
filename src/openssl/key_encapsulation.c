@@ -13,12 +13,12 @@
  * &lt;as:EncapsulationMechanism/&gt; element.
  *
  *  - Encrypt (encapsulate):
- *      1. readNode: parse ds:KeyInfo -> recipient public key
+ *      1. readNode: parse enc:KeyInfo -> recipient public key
  *      2. execute: encapsulate(pubkey) -> (kem_ct, ss); ss -> outBuf; ct -> params.ciphertext
  *      3. writeNode: write ct from params.ciphertext to enc:CipherData/enc:CipherValue
  *
  *  - Decrypt (decapsulate):
- *      1. readNode: parse ds:KeyInfo -> recipient private key;
+ *      1. readNode: parse enc:KeyInfo -> recipient private key;
  *                   parse enc:CipherData/enc:CipherValue -> params.ciphertext
  *      2. execute: decapsulate(privkey, kem_ct) -> ss; ss -> outBuf (becomes CEK)
  */
@@ -171,7 +171,7 @@ xmlSecOpenSSLMLKEMInitialize(xmlSecTransformPtr transform) {
         ctx->keyId           = xmlSecOpenSSLKeyDataMLKEMId;
         ctx->ciphertextSize  = OSSL_ML_KEM_1024_CIPHERTEXT_BYTES;
     } else {
-        xmlSecInvalidTransfromError(transform);
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -187,7 +187,7 @@ xmlSecOpenSSLMLKEMFinalize(xmlSecTransformPtr transform) {
     ctx = xmlSecOpenSSLMLKEMGetCtx(transform);
     xmlSecAssert(ctx != NULL);
 
-    memset(ctx, 0, sizeof(xmlSecOpenSSLMLKEMCtx));
+    OPENSSL_cleanse(ctx, sizeof(xmlSecOpenSSLMLKEMCtx));
 }
 
 static int
@@ -257,15 +257,11 @@ xmlSecOpenSSLMLKEMWriteNode(xmlSecTransformPtr transform, xmlNodePtr node, xmlSe
 static int
 xmlSecOpenSSLMLKEMExecute(xmlSecTransformPtr transform, int last,
                           xmlSecTransformCtxPtr transformCtx) {
-    xmlSecOpenSSLMLKEMCtxPtr ctx;
     int ret;
 
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecOpenSSLMLKEMSize), -1);
     xmlSecAssert2((transform->operation == xmlSecTransformOperationEncrypt) ||
                   (transform->operation == xmlSecTransformOperationDecrypt), -1);
-
-    ctx = xmlSecOpenSSLMLKEMGetCtx(transform);
-    xmlSecAssert2(ctx != NULL, -1);
 
     if(transform->status == xmlSecTransformStatusNone) {
         transform->status = xmlSecTransformStatusWorking;
@@ -285,7 +281,7 @@ xmlSecOpenSSLMLKEMExecute(xmlSecTransformPtr transform, int last,
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     return(0);
@@ -330,23 +326,27 @@ xmlSecOpenSSLMLKEMGetPKeyCtx(xmlSecTransformCtxPtr transformCtx) {
 
 
 static int
-xmlSecOpenSSLMLKEMEncapsulate(xmlSecTransformCtxPtr transformCtx, xmlSecOpenSSLMLKEMCtxPtr ctx,
-    xmlSecBufferPtr cypherTextOut, xmlSecBufferPtr sharedSecretOut
+xmlSecOpenSSLMLKEMEncapsulate(
+    xmlSecTransformCtxPtr transformCtx,
+    xmlSecOpenSSLMLKEMCtxPtr ctx,
+    xmlSecBufferPtr cipherTextOut,
+    xmlSecBufferPtr sharedSecretOut
 ) {
     EVP_PKEY_CTX* pKeyCtx = NULL;
-    size_t ctLen = 0;
-    size_t ssLen = 0;
     xmlSecByte ssBuf[OSSL_ML_KEM_SHARED_SECRET_BYTES];
-    xmlSecByte* ctBuf;
-    xmlSecSize ctSize;
-    xmlSecSize ssSize;
+    xmlSecByte* ctBuf = NULL;
+    xmlSecSize ctSize = 0;
+    xmlSecSize ssSize = 0;
+    xmlSecSize queriedSsSize = 0;
     int ret;
     int res = -1;
 
     xmlSecAssert2(transformCtx != NULL, -1);
     xmlSecAssert2(ctx != NULL, -1);
-    xmlSecAssert2(cypherTextOut != NULL, -1);
+    xmlSecAssert2(cipherTextOut != NULL, -1);
+    xmlSecAssert2(xmlSecBufferIsSecure(cipherTextOut), -1);
     xmlSecAssert2(sharedSecretOut != NULL, -1);
+    xmlSecAssert2(xmlSecBufferIsSecure(sharedSecretOut), -1);
 
     /* create context */
     pKeyCtx = xmlSecOpenSSLMLKEMGetPKeyCtx(transformCtx);
@@ -362,43 +362,51 @@ xmlSecOpenSSLMLKEMEncapsulate(xmlSecTransformCtxPtr transformCtx, xmlSecOpenSSLM
     }
 
     /* get output sizes */
-    ret = EVP_PKEY_encapsulate(pKeyCtx, NULL, &ctLen, NULL, &ssLen);
+    ret = EVP_PKEY_encapsulate(pKeyCtx, NULL, &ctSize, NULL, &ssSize);
     if(ret <= 0) {
         xmlSecOpenSSLError("EVP_PKEY_encapsulate(sizes)", NULL);
         goto done;
     }
-    if(ssLen > sizeof(ssBuf)) {
-        xmlSecInternalError2("Shared secret size is too big", NULL, "size=" XMLSEC_SIZE_T_FMT, ssLen);
+    if(ssSize > sizeof(ssBuf)) {
+        xmlSecInternalError2("Shared secret size is too big", NULL, "size=" XMLSEC_SIZE_T_FMT, ssSize);
         goto done;
     }
+    queriedSsSize = ssSize;
 
     /* create ct buffer */
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(ctLen, ctSize, goto done, NULL);
     if(ctSize != ctx->ciphertextSize) {
         xmlSecInvalidSizeError("Output ciphertext", ctSize, ctx->ciphertextSize, NULL);
         goto done;
     }
-    ret = xmlSecBufferSetSize(cypherTextOut, ctSize);
+    ret = xmlSecBufferSetSize(cipherTextOut, ctSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetSize(ct)", NULL, "size=" XMLSEC_SIZE_FMT, ctSize);
         goto done;
     }
-    ctBuf = xmlSecBufferGetData(cypherTextOut);
+    ctBuf = xmlSecBufferGetData(cipherTextOut);
+    if(ctBuf == NULL) {
+        xmlSecInternalError("xmlSecBufferGetData", NULL);
+        goto done;
+    }
 
     /* perform encapsulation */
-    ret = EVP_PKEY_encapsulate(pKeyCtx, ctBuf, &ctLen, ssBuf, &ssLen);
+    ret = EVP_PKEY_encapsulate(pKeyCtx, ctBuf, &ctSize, ssBuf, &ssSize);
     if(ret <= 0) {
         xmlSecOpenSSLError("EVP_PKEY_encapsulate", NULL);
         goto done;
     }
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(ctLen, ctSize, goto done, NULL);
     if(ctSize != ctx->ciphertextSize) {
         xmlSecInvalidSizeError("Output ciphertext", ctSize, ctx->ciphertextSize, NULL);
         goto done;
     }
+    /* the actual sizes must match the sizes reported by the size query */
+    if(ssSize != queriedSsSize || ssSize > sizeof(ssBuf)) {
+        xmlSecInternalError3("Shared secret size changed after encapsulation", NULL,
+            "queried=" XMLSEC_SIZE_FMT " actual=" XMLSEC_SIZE_FMT, queriedSsSize, ssSize);
+        goto done;
+    }
 
     /* write shared secret to sharedSecretOut so the caller can use it as the CEK */
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(ssLen, ssSize, goto done, NULL);
     ret = xmlSecBufferSetData(sharedSecretOut, ssBuf, ssSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData(ss)", NULL, "size=" XMLSEC_SIZE_FMT, ssSize);
@@ -419,7 +427,7 @@ done:
 
 static int
 xmlSecOpenSSLMLKEMDecapsulate(xmlSecTransformCtxPtr transformCtx, xmlSecOpenSSLMLKEMCtxPtr ctx,
-    xmlSecBufferPtr cypherTextIn, xmlSecBufferPtr sharedSecretOut
+    xmlSecBufferPtr cipherTextIn, xmlSecBufferPtr sharedSecretOut
 ) {
     EVP_PKEY_CTX* pKeyCtx = NULL;
     xmlSecByte ssBuf[OSSL_ML_KEM_SHARED_SECRET_BYTES];
@@ -433,10 +441,10 @@ xmlSecOpenSSLMLKEMDecapsulate(xmlSecTransformCtxPtr transformCtx, xmlSecOpenSSLM
     xmlSecAssert2(transformCtx != NULL, -1);
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->ciphertextSize > 0, -1);
-    xmlSecAssert2(cypherTextIn != NULL, -1);
+    xmlSecAssert2(cipherTextIn != NULL, -1);
     xmlSecAssert2(sharedSecretOut != NULL, -1);
 
-    inSize = xmlSecBufferGetSize(cypherTextIn);
+    inSize = xmlSecBufferGetSize(cipherTextIn);
     if(inSize != ctx->ciphertextSize) {
         xmlSecInvalidSizeError("Input ciphertext", inSize, ctx->ciphertextSize, NULL);
         return(-1);
@@ -456,7 +464,7 @@ xmlSecOpenSSLMLKEMDecapsulate(xmlSecTransformCtxPtr transformCtx, xmlSecOpenSSLM
     }
 
     /* get output size */
-    ret = EVP_PKEY_decapsulate(pKeyCtx, NULL, &ssLen, xmlSecBufferGetData(cypherTextIn), ctx->ciphertextSize);
+    ret = EVP_PKEY_decapsulate(pKeyCtx, NULL, &ssLen, xmlSecBufferGetData(cipherTextIn), ctx->ciphertextSize);
     if(ret <= 0) {
         xmlSecOpenSSLError("EVP_PKEY_decapsulate(size)", NULL);
         goto done;
@@ -468,14 +476,20 @@ xmlSecOpenSSLMLKEMDecapsulate(xmlSecTransformCtxPtr transformCtx, xmlSecOpenSSLM
 
     /* perform decapsulation */
     ssLen2 = sizeof(ssBuf);
-    ret = EVP_PKEY_decapsulate(pKeyCtx, ssBuf, &ssLen2, xmlSecBufferGetData(cypherTextIn), ctx->ciphertextSize);
+    ret = EVP_PKEY_decapsulate(pKeyCtx, ssBuf, &ssLen2, xmlSecBufferGetData(cipherTextIn), ctx->ciphertextSize);
     if(ret <= 0) {
         xmlSecOpenSSLError("EVP_PKEY_decapsulate", NULL);
         goto done;
     }
+    /* the actual size must match the size reported by the size query */
+    if(ssLen2 != ssLen) {
+        xmlSecInternalError3("Shared secret size changed after decapsulation", NULL,
+            "queried=" XMLSEC_SIZE_T_FMT " actual=" XMLSEC_SIZE_T_FMT, ssLen, ssLen2);
+        goto done;
+    }
 
     /* write ss to output buffer: this becomes the CEK for content decryption */
-    XMLSEC_SAFE_CAST_SIZE_T_TO_SIZE(ssLen2, ssSize, goto done, NULL);
+    ssSize = ssLen2;
     ret = xmlSecBufferSetData(sharedSecretOut, ssBuf, ssSize);
     if(ret < 0) {
         xmlSecInternalError2("xmlSecBufferSetData", NULL, "size=" XMLSEC_SIZE_FMT, ssSize);
@@ -536,7 +550,7 @@ xmlSecOpenSSLMLKEMProcess(xmlSecTransformPtr transform, xmlSecTransformCtxPtr tr
     } else {
         /* decrypt requires the ciphertext to be present */
         if(xmlSecBufferIsEmpty(ciphertext)) {
-            xmlSecInvalidTransfromError2(transform, "The ciphertext value is required for decryption (operation=%u)", transform->operation);
+            xmlSecInvalidTransformError2(transform, "The ciphertext value is required for decryption (operation=%u)", transform->operation);
             return(-1);
         }
 
@@ -547,9 +561,19 @@ xmlSecOpenSSLMLKEMProcess(xmlSecTransformPtr transform, xmlSecTransformCtxPtr tr
         }
     }
 
-    /* truncate shared secret output to the expected key size if necessary */
+    /*
+     * Truncate the shared secret to the expected content-decryption key size
+     * if the KEM output is longer (e.g. the 32-byte ML-KEM shared secret vs.
+     * a 16-byte AES-128 CEK): this is allowed but spec-flavored; a mismatch
+     * larger than the KEM output is rejected outright.
+     */
     if(transform->expectedOutputSize > 0) {
         xmlSecSize outSize = xmlSecBufferGetSize(&(transform->outBuf));
+        if(transform->expectedOutputSize > outSize) {
+            xmlSecInvalidSizeLessThanError("Output data", outSize, transform->expectedOutputSize,
+                xmlSecTransformGetName(transform));
+            return(-1);
+        }
         if(transform->expectedOutputSize < outSize) {
             ret = xmlSecBufferSetSize(&(transform->outBuf), transform->expectedOutputSize);
             if(ret < 0) {
@@ -562,5 +586,10 @@ xmlSecOpenSSLMLKEMProcess(xmlSecTransformPtr transform, xmlSecTransformCtxPtr tr
     /* done */
     return(0);
 }
+
+#else /* XMLSEC_NO_MLKEM */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
 
 #endif /* XMLSEC_NO_MLKEM */

@@ -12,14 +12,11 @@
  */
 #include "globals.h"
 
-#include <string.h>
-
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
 #include <xmlsec/keyinfo.h>
 #include <xmlsec/transforms.h>
 #include <xmlsec/errors.h>
-#include <xmlsec/bn.h>
 #include <xmlsec/private.h>
 
 #include <xmlsec/mscng/crypto.h>
@@ -41,12 +38,10 @@ xmlSecMSCngSymKeyDataKlassCheck(xmlSecKeyDataKlass* klass) {
 #endif /* XMLSEC_NO_AES */
 
 #ifndef XMLSEC_NO_CONCATKDF
-    if (klass == xmlSecMSCngKeyDataConcatKdfId) {
+    if(klass == xmlSecMSCngKeyDataConcatKdfId) {
         return(1);
-    }
-    else
+    } else
 #endif /* XMLSEC_NO_CONCATKDF */
-
 
 #ifndef XMLSEC_NO_DES
     if(klass == xmlSecMSCngKeyDataDesId) {
@@ -61,17 +56,15 @@ xmlSecMSCngSymKeyDataKlassCheck(xmlSecKeyDataKlass* klass) {
 #endif /* XMLSEC_NO_HMAC */
 
 #ifndef XMLSEC_NO_PBKDF2
-    if (klass == xmlSecMSCngKeyDataPbkdf2Id) {
+    if(klass == xmlSecMSCngKeyDataPbkdf2Id) {
         return(1);
-    }
-    else
+    } else
 #endif /* XMLSEC_NO_PBKDF2 */
 
 #ifndef XMLSEC_NO_HKDF
-    if (klass == xmlSecMSCngKeyDataHkdfId) {
+    if(klass == xmlSecMSCngKeyDataHkdfId) {
         return(1);
-    }
-    else
+    } else
 #endif /* XMLSEC_NO_HKDF */
 
     {
@@ -103,18 +96,22 @@ xmlSecMSCngSymKeyDataFinalize(xmlSecKeyDataPtr data) {
 }
 
 static int
-xmlSecMSCngSymKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits,
-        xmlSecKeyDataType type) {
+xmlSecMSCngSymKeyDataGenerate(xmlSecKeyDataPtr data, xmlSecSize sizeBits, xmlSecKeyDataType type) {
     xmlSecBufferPtr buffer;
+    xmlSecSize sizeBytes;
 
     xmlSecAssert2(xmlSecMSCngSymKeyDataCheckId(data), -1);
     xmlSecAssert2(sizeBits > 0, -1);
-    UNREFERENCED_PARAMETER(type);
+
+    XMLSEC_UNREFERENCED(type);
 
     buffer = xmlSecKeyDataBinaryValueGetBuffer(data);
     xmlSecAssert2(buffer != NULL, -1);
 
-    return(xmlSecMSCngGenerateRandom(buffer, (sizeBits + 7) / 8));
+    sizeBytes = XMLSEC_BITS_TO_BYTES(sizeBits);
+    xmlSecAssert2(sizeBytes > 0, -1);
+
+    return(xmlSecMSCngGenerateRandom(buffer, sizeBytes));
 }
 
 static xmlSecKeyDataType
@@ -197,7 +194,7 @@ static xmlSecKeyDataKlass xmlSecMSCngKeyData ## klassName ## Klass = {          
     dataNodeNs,                                 /* const xmlChar* dataNodeNs; */                     \
                                                                                                      \
     /* constructors/destructor */                                                                    \
-    xmlSecMSCngSymKeyDataInitialize,            /* xmlSecKeyDataInitializeMethod initialize; */      \
+    xmlSecMSCngSymKeyDataInitialize,            /* xmlSecKeyDataInitMethod initialize; */      \
     xmlSecMSCngSymKeyDataDuplicate,             /* xmlSecKeyDataDuplicateMethod duplicate; */        \
     xmlSecMSCngSymKeyDataFinalize,              /* xmlSecKeyDataFinalizeMethod finalize; */          \
     xmlSecMSCngSymKeyDataGenerate,              /* xmlSecKeyDataGenerateMethod generate; */          \
@@ -265,8 +262,8 @@ xmlSecMSCngKeyDataAesGetKlass(void) {
 XMLSEC_MSCNG_SYMKEY(ConcatKdf, xmlSecNameConcatKdf, xmlSecHrefConcatKdf)
 
 /**
- * @brief The ConcatKdf key data klass.
- * @return ConcatKdf key data klass.
+ * @brief The ConcatKDF key data klass.
+ * @return ConcatKDF key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCngKeyDataConcatKdfGetKlass(void) {

@@ -14,7 +14,6 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <errno.h>
 
 #include <libxml/tree.h>
 #include <libxml/parser.h>
@@ -60,6 +59,7 @@ xmlSecKeysMngrCreate(void) {
     ret = xmlSecPtrListInitialize(&(mngr->storesList), xmlSecKeyDataStorePtrListId);
     if(ret < 0) {
         xmlSecInternalError("xmlSecPtrListInitialize(xmlSecKeyDataStorePtrListId)", NULL);
+        xmlFree(mngr);
         return(NULL);
     }
 
@@ -89,7 +89,7 @@ xmlSecKeysMngrDestroy(xmlSecKeysMngrPtr mngr) {
 
 /**
  * @brief Looks up a key in the keys manager keys store.
- * @details Lookups key in the keys manager keys store. The caller is responsible
+ * @details Looks up key in the keys manager keys store. The caller is responsible
  * for destroying the returned key using #xmlSecKeyDestroy method.
  * @param mngr the pointer to keys manager.
  * @param name the desired key name.
@@ -115,7 +115,7 @@ xmlSecKeysMngrFindKey(xmlSecKeysMngrPtr mngr, const xmlChar* name, xmlSecKeyInfo
 
 /**
  * @brief Looks up a key by X.509 data in the keys manager keys store.
- * @details Lookups key in the keys manager keys store. The caller is responsible
+ * @details Looks up key in the keys manager keys store. The caller is responsible
  * for destroying the returned key using #xmlSecKeyDestroy method.
  * @param mngr the pointer to keys manager.
  * @param x509Data the X509 data to use for searching the keys.
@@ -153,6 +153,10 @@ xmlSecKeysMngrAdoptKeysStore(xmlSecKeysMngrPtr mngr, xmlSecKeyStorePtr store) {
     xmlSecAssert2(mngr != NULL, -1);
     xmlSecAssert2(xmlSecKeyStoreIsValid(store), -1);
 
+    if(mngr->keysStore == store) {
+        /* already adopted, nothing to do */
+        return(0);
+    }
     if(mngr->keysStore != NULL) {
         xmlSecKeyStoreDestroy(mngr->keysStore);
     }
@@ -194,6 +198,10 @@ xmlSecKeysMngrAdoptDataStore(xmlSecKeysMngrPtr mngr, xmlSecKeyDataStorePtr store
     for(pos = 0; pos < size; ++pos) {
         tmp = (xmlSecKeyDataStorePtr)xmlSecPtrListGetItem(&(mngr->storesList), pos);
         if((tmp != NULL) && (tmp->id == store->id)) {
+            if(tmp == store) {
+                /* already adopted, nothing to do */
+                return(0);
+            }
             return(xmlSecPtrListSet(&(mngr->storesList), store, pos));
         }
     }
@@ -204,7 +212,7 @@ xmlSecKeysMngrAdoptDataStore(xmlSecKeysMngrPtr mngr, xmlSecKeyDataStorePtr store
 
 /**
  * @brief Looks up a data store by klass in the keys manager.
- * @details Lookups the data store of given klass @p id in the keys manager.
+ * @details Looks up the data store of given klass @p id in the keys manager.
  * @param mngr the pointer to keys manager.
  * @param id the desired data store klass.
  *
@@ -237,7 +245,7 @@ xmlSecKeysMngrGetDataStore(xmlSecKeysMngrPtr mngr, xmlSecKeyDataStoreId id) {
   *****************************************************************************/
 /**
  * @brief Creates a new keys store of the specified klass.
- * @details Creates new store of the specified klass @p klass. Caller is responsible
+ * @details Creates new store of the specified klass @p id. Caller is responsible
  * for freeing the returned store by calling #xmlSecKeyStoreDestroy function.
  * @param id the key store klass.
  *
@@ -287,13 +295,13 @@ xmlSecKeyStoreDestroy(xmlSecKeyStorePtr store) {
     if(store->id->finalize != NULL) {
         (store->id->finalize)(store);
     }
-    memset(store, 0, store->id->objSize);
+    xmlSecMemCleanse(store, store->id->objSize);
     xmlFree(store);
 }
 
 /**
  * @brief Looks up a key in the store by name.
- * @details Lookups key in the store. The caller is responsible for destroying
+ * @details Looks up key in the store. The caller is responsible for destroying
  * the returned key using #xmlSecKeyDestroy method.
  * @param store the pointer to keys store.
  * @param name the desired key name.
@@ -314,7 +322,7 @@ xmlSecKeyStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSecKeyInf
 
 /**
  * @brief Looks up a key by X.509 data in the store.
- * @details Lookups key in the store. The caller is responsible for destroying
+ * @details Looks up key in the store. The caller is responsible for destroying
  * the returned key using #xmlSecKeyDestroy method.
  * @param store the pointer to keys store.
  * @param x509Data the X509 data to use for search.
@@ -391,6 +399,7 @@ xmlSecSimpleKeysStoreAdoptKey(xmlSecKeyStorePtr store, xmlSecKeyPtr key) {
 
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecSimpleKeysStoreId), -1);
     xmlSecAssert2(key != NULL, -1);
+    xmlSecAssert2(xmlSecKeyIsValid(key), -1);
 
     list = xmlSecSimpleKeysStoreGetCtx(store);
     xmlSecAssert2(xmlSecPtrListCheckId(list, xmlSecKeyPtrListId), -1);
@@ -452,18 +461,23 @@ xmlSecSimpleKeysStoreEnableAllKeyData(xmlSecKeyInfoCtxPtr keyInfoCtx) {
 
 /**
  * @brief Reads keys from an XML file using a custom adopt callback.
- * @details Reads keys from an XML file.
+ * @details Reads keys from an XML file. The X509 certificates and other key information are
+ * extracted and added to the keys store using the provided adopt callback. The certificates
+ * are not verified.
  * @param store the pointer to simple keys store.
  * @param uri the filename.
  * @param keysMngr the pointer to associated keys manager.
- * @param adoptKeyFunc the callback to add the key to keys manager.
+ * @param adoptKeyFunc the callback to add the key to the keys store.
  *
  * @return 0 on success or a negative value if an error occurs.
  */
 int
-xmlSecSimpleKeysStoreLoad_ex(xmlSecKeyStorePtr store, const char *uri,
-                            xmlSecKeysMngrPtr keysMngr XMLSEC_ATTRIBUTE_UNUSED,
-                            xmlSecSimpleKeysStoreAdoptKeyFunc adoptKeyFunc) {
+xmlSecSimpleKeysStoreLoad_ex(
+    xmlSecKeyStorePtr store,
+    const char *uri,
+    xmlSecKeysMngrPtr keysMngr XMLSEC_ATTRIBUTE_UNUSED,
+    xmlSecSimpleKeysStoreAdoptKeyFunc adoptKeyFunc
+) {
     xmlDocPtr doc;
     xmlNodePtr root;
     xmlNodePtr cur;
@@ -476,11 +490,11 @@ xmlSecSimpleKeysStoreLoad_ex(xmlSecKeyStorePtr store, const char *uri,
     xmlSecAssert2(store != NULL, -1);
     xmlSecAssert2(uri != NULL, -1);
     xmlSecAssert2(adoptKeyFunc != NULL, -1);
-    UNREFERENCED_PARAMETER(keysMngr);
+    XMLSEC_UNREFERENCED(keysMngr);
 
     doc = xmlReadFile(uri, NULL, xmlSecParserGetDefaultOptions() | XML_PARSE_PEDANTIC);
     if(doc == NULL) {
-        xmlSecXmlError2("xmlReadFile ", xmlSecKeyStoreGetName(store),
+        xmlSecXmlError2("xmlReadFile", xmlSecKeyStoreGetName(store),
                         "uri=%s", xmlSecErrorsSafeString(uri));
         return(-1);
     }
@@ -510,7 +524,8 @@ xmlSecSimpleKeysStoreLoad_ex(xmlSecKeyStorePtr store, const char *uri,
         }
 
         keyInfoCtx.mode           = xmlSecKeyInfoModeRead;
-        keyInfoCtx.keysMngr       = NULL;
+        /* the application trusts its own key file; X.509 certificates
+         * are not verified at load time */
         keyInfoCtx.flags          = XMLSEC_KEYINFO_FLAGS_DONT_STOP_ON_KEY_FOUND |
                                     XMLSEC_KEYINFO_FLAGS_X509DATA_DONT_VERIFY_CERTS;
         keyInfoCtx.keyReq.keyId   = xmlSecKeyDataIdUnknown;
@@ -547,6 +562,7 @@ xmlSecSimpleKeysStoreLoad_ex(xmlSecKeyStorePtr store, const char *uri,
             }
         } else {
             /* we have an unknown key in our file, just ignore it */
+            xmlSecInternalError("xmlSecKeyIsValid", xmlSecKeyStoreGetName(store));
             xmlSecKeyDestroy(key);
         }
         cur = xmlSecGetNextElementNode(cur->next);
@@ -591,15 +607,15 @@ xmlSecSimpleKeysStoreSave(xmlSecKeyStorePtr store, const char *filename, xmlSecK
     list = xmlSecSimpleKeysStoreGetCtx(store);
     xmlSecAssert2(xmlSecPtrListCheckId(list, xmlSecKeyPtrListId), -1);
 
+    idsList = xmlSecKeyDataIdsGet();
+    xmlSecAssert2(idsList != NULL, -1);
+
     /* create doc */
     doc = xmlSecCreateTree(BAD_CAST "Keys", xmlSecNs);
     if(doc == NULL) {
         xmlSecInternalError("xmlSecCreateTree", xmlSecKeyStoreGetName(store));
         return(-1);
     }
-
-    idsList = xmlSecKeyDataIdsGet();
-    xmlSecAssert2(idsList != NULL, -1);
 
     keysSize = xmlSecPtrListGetSize(list);
     idsSize = xmlSecPtrListGetSize(idsList);
@@ -748,6 +764,7 @@ xmlSecSimpleKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSe
     xmlSecPtrListPtr list;
     xmlSecKeyPtr key;
     xmlSecSize pos, size;
+    int match;
 
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecSimpleKeysStoreId), NULL);
     xmlSecAssert2(keyInfoCtx != NULL, NULL);
@@ -758,8 +775,23 @@ xmlSecSimpleKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name, xmlSe
     size = xmlSecPtrListGetSize(list);
     for(pos = 0; pos < size; ++pos) {
         key = (xmlSecKeyPtr)xmlSecPtrListGetItem(list, pos);
-        if((key != NULL) && (xmlSecKeyMatch(key, name, &(keyInfoCtx->keyReq)) == 1)) {
-            return(xmlSecKeyDuplicate(key));
+        if(key == NULL) {
+            continue;
+        }
+        match = xmlSecKeyMatch(key, name, &(keyInfoCtx->keyReq));
+        if(match < 0) {
+            xmlSecInternalError("xmlSecKeyMatch", xmlSecKeyGetName(key));
+            return(NULL);
+        }
+        if(match == 1) {
+            xmlSecKeyPtr res;
+
+            res = xmlSecKeyDuplicate(key);
+            if(res == NULL) {
+                xmlSecInternalError("xmlSecKeyDuplicate", xmlSecKeyStoreGetName(store));
+                return(NULL);
+            }
+            return(res);
         }
     }
     return(NULL);

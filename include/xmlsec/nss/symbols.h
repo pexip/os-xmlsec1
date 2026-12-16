@@ -6,8 +6,8 @@
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (c) 2003 America Online, Inc.  All rights reserved.
  */
-#ifndef __XMLSEC_NSS_SYMBOLS_H__
-#define __XMLSEC_NSS_SYMBOLS_H__
+#ifndef XMLSEC_NSS_SYMBOLS_H
+#define XMLSEC_NSS_SYMBOLS_H
 /**
  * @brief NSS back-end function symbol mappings.
  */
@@ -41,27 +41,33 @@ extern "C" {
 #define xmlSecKeyDataAesId                      xmlSecNssKeyDataAesId
 #define xmlSecKeyDataCamelliaId                 xmlSecNssKeyDataCamelliaId
 #define xmlSecKeyDataChaCha20Id                 xmlSecNssKeyDataChaCha20Id
+#define xmlSecKeyDataConcatKdfId                xmlSecNssKeyDataConcatKdfId
+#define xmlSecKeyDataDEREncodedKeyValueId       xmlSecNssKeyDataDEREncodedKeyValueId
 #define xmlSecKeyDataDesId                      xmlSecNssKeyDataDesId
 #define xmlSecKeyDataDsaId                      xmlSecNssKeyDataDsaId
-#define xmlSecKeyDataEcdsaId                    xmlSecNssKeyDataEcId
 #define xmlSecKeyDataEcId                       xmlSecNssKeyDataEcId
+#define xmlSecKeyDataEcdsaId                    xmlSecNssKeyDataEcId
 #define xmlSecKeyDataEdDSAId                    xmlSecNssKeyDataEdDSAId
-#define xmlSecKeyDataXdhId                      xmlSecNssKeyDataXdhId
-#define xmlSecKeyDataHmacId                     xmlSecNssKeyDataHmacId
-#define xmlSecKeyDataConcatKdfId                xmlSecNssKeyDataConcatKdfId
 #define xmlSecKeyDataHkdfId                     xmlSecNssKeyDataHkdfId
+#define xmlSecKeyDataHmacId                     xmlSecNssKeyDataHmacId
 #define xmlSecKeyDataPbkdf2Id                   xmlSecNssKeyDataPbkdf2Id
-#define xmlSecKeyDataRsaId                      xmlSecNssKeyDataRsaId
-#define xmlSecKeyDataX509Id                     xmlSecNssKeyDataX509Id
+#ifndef XMLSEC_NO_X509
 #define xmlSecKeyDataRawX509CertId              xmlSecNssKeyDataRawX509CertId
-#define xmlSecKeyDataDEREncodedKeyValueId       xmlSecNssKeyDataDEREncodedKeyValueId
+#endif /* XMLSEC_NO_X509 */
+#define xmlSecKeyDataRsaId                      xmlSecNssKeyDataRsaId
+#ifndef XMLSEC_NO_X509
+#define xmlSecKeyDataX509Id                     xmlSecNssKeyDataX509Id
+#endif /* XMLSEC_NO_X509 */
+#define xmlSecKeyDataXdhId                      xmlSecNssKeyDataXdhId
 
 /******************************************************************************
  *
  * Key data store ids
  *
   *****************************************************************************/
+#ifndef XMLSEC_NO_X509
 #define xmlSecX509StoreId                       xmlSecNssX509StoreId
+#endif /* XMLSEC_NO_X509 */
 
 /******************************************************************************
  *
@@ -148,6 +154,11 @@ extern "C" {
 #define xmlSecTransformSha384Id                 xmlSecNssTransformSha384Id
 #define xmlSecTransformSha512Id                 xmlSecNssTransformSha512Id
 
+#define xmlSecTransformSha3_224Id               xmlSecNssTransformSha3_224Id
+#define xmlSecTransformSha3_256Id               xmlSecNssTransformSha3_256Id
+#define xmlSecTransformSha3_384Id               xmlSecNssTransformSha3_384Id
+#define xmlSecTransformSha3_512Id               xmlSecNssTransformSha3_512Id
+
 /******************************************************************************
  *
  * High-level routines for the xmlsec command-line utility
@@ -160,17 +171,23 @@ extern "C" {
 #define xmlSecCryptoAppDefaultKeysMngrVerifyKey xmlSecNssAppDefaultKeysMngrVerifyKey
 #define xmlSecCryptoAppDefaultKeysMngrLoad      xmlSecNssAppDefaultKeysMngrLoad
 #define xmlSecCryptoAppDefaultKeysMngrSave      xmlSecNssAppDefaultKeysMngrSave
+#ifndef XMLSEC_NO_X509
 #define xmlSecCryptoAppKeysMngrCertLoad         xmlSecNssAppKeysMngrCertLoad
 #define xmlSecCryptoAppKeysMngrCertLoadMemory   xmlSecNssAppKeysMngrCertLoadMemory
 #define xmlSecCryptoAppKeysMngrCrlLoad          xmlSecNssAppKeysMngrCrlLoad
 #define xmlSecCryptoAppKeysMngrCrlLoadMemory    xmlSecNssAppKeysMngrCrlLoadMemory
 #define xmlSecCryptoAppKeysMngrCrlLoadAndVerify xmlSecNssAppKeysMngrCrlLoadAndVerify
+#endif /* XMLSEC_NO_X509 */
 #define xmlSecCryptoAppKeyLoadEx                xmlSecNssAppKeyLoadEx
+#ifndef XMLSEC_NO_X509
 #define xmlSecCryptoAppPkcs12Load               xmlSecNssAppPkcs12Load
 #define xmlSecCryptoAppKeyCertLoad              xmlSecNssAppKeyCertLoad
+#endif /* XMLSEC_NO_X509 */
 #define xmlSecCryptoAppKeyLoadMemory            xmlSecNssAppKeyLoadMemory
+#ifndef XMLSEC_NO_X509
 #define xmlSecCryptoAppPkcs12LoadMemory         xmlSecNssAppPkcs12LoadMemory
 #define xmlSecCryptoAppKeyCertLoadMemory        xmlSecNssAppKeyCertLoadMemory
+#endif /* XMLSEC_NO_X509 */
 #define xmlSecCryptoAppGetDefaultPwdCallback    xmlSecNssAppGetDefaultPwdCallback
 
 #endif /* XMLSEC_CRYPTO_NSS */
@@ -179,4 +196,4 @@ extern "C" {
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_NSS_SYMBOLS_H__ */
+#endif /* XMLSEC_NSS_SYMBOLS_H */

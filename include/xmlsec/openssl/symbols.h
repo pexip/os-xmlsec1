@@ -5,8 +5,8 @@
  *
  * Copyright (C) 2002-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  */
-#ifndef __XMLSEC_OPENSSL_SYMBOLS_H__
-#define __XMLSEC_OPENSSL_SYMBOLS_H__
+#ifndef XMLSEC_OPENSSL_SYMBOLS_H
+#define XMLSEC_OPENSSL_SYMBOLS_H
 /**
  * @brief OpenSSL back-end function symbol mappings.
  */
@@ -40,11 +40,12 @@ extern "C" {
 #define xmlSecKeyDataCamelliaId                 xmlSecOpenSSLKeyDataCamelliaId
 #define xmlSecKeyDataChaCha20Id                 xmlSecOpenSSLKeyDataChaCha20Id
 #define xmlSecKeyDataConcatKdfId                xmlSecOpenSSLKeyDataConcatKdfId
+#define xmlSecKeyDataDEREncodedKeyValueId       xmlSecOpenSSLKeyDataDEREncodedKeyValueId
 #define xmlSecKeyDataDesId                      xmlSecOpenSSLKeyDataDesId
 #define xmlSecKeyDataDhId                       xmlSecOpenSSLKeyDataDhId
 #define xmlSecKeyDataDsaId                      xmlSecOpenSSLKeyDataDsaId
-#define xmlSecKeyDataEcdsaId                    xmlSecOpenSSLKeyDataEcId
 #define xmlSecKeyDataEcId                       xmlSecOpenSSLKeyDataEcId
+#define xmlSecKeyDataEcdsaId                    xmlSecOpenSSLKeyDataEcId
 #define xmlSecKeyDataEdDSAId                    xmlSecOpenSSLKeyDataEdDSAId
 #define xmlSecKeyDataGost2001Id                 xmlSecOpenSSLKeyDataGost2001Id
 #define xmlSecKeyDataGostR3410_2012_256Id       xmlSecOpenSSLKeyDataGostR3410_2012_256Id
@@ -54,10 +55,10 @@ extern "C" {
 #define xmlSecKeyDataMLDSAId                    xmlSecOpenSSLKeyDataMLDSAId
 #define xmlSecKeyDataMLKEMId                    xmlSecOpenSSLKeyDataMLKEMId
 #define xmlSecKeyDataPbkdf2Id                   xmlSecOpenSSLKeyDataPbkdf2Id
+#define xmlSecKeyDataRawX509CertId              xmlSecOpenSSLKeyDataRawX509CertId
 #define xmlSecKeyDataRsaId                      xmlSecOpenSSLKeyDataRsaId
 #define xmlSecKeyDataSLHDSAId                   xmlSecOpenSSLKeyDataSLHDSAId
 #define xmlSecKeyDataX509Id                     xmlSecOpenSSLKeyDataX509Id
-#define xmlSecKeyDataRawX509CertId              xmlSecOpenSSLKeyDataRawX509CertId
 #define xmlSecKeyDataXdhId                      xmlSecOpenSSLKeyDataXdhId
 
 /******************************************************************************
@@ -242,4 +243,4 @@ extern "C" {
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_OPENSSL_SYMBOLS_H__ */
+#endif /* XMLSEC_OPENSSL_SYMBOLS_H */

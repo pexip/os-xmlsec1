@@ -19,7 +19,6 @@
 #include <xmlsec/private.h>
 #include <xmlsec/xmltree.h>
 
-#include <xmlsec/mscng/certkeys.h>
 #include <xmlsec/mscng/crypto.h>
 
 #include "../cast_helpers.h"
@@ -53,7 +52,7 @@ static xmlSecKeyDataKlass xmlSecMSCngKeyDataDEREncodedKeyValueKlass = {
     xmlSecDSig11Ns,                             /* const xmlChar* dataNodeNs; */
 
     /* constructors/destructor */
-    NULL,                                       /* xmlSecKeyDataInitializeMethod initialize; */
+    NULL,                                       /* xmlSecKeyDataInitMethod initialize; */
     NULL,                                       /* xmlSecKeyDataDuplicateMethod duplicate; */
     NULL,                                       /* xmlSecKeyDataFinalizeMethod finalize; */
     NULL,                                       /* xmlSecKeyDataGenerateMethod generate; */
@@ -97,11 +96,49 @@ static xmlSecKeyDataKlass xmlSecMSCngKeyDataDEREncodedKeyValueKlass = {
  *      </complexType>
  * @endcode
  *
- * @return the &lt;dsig11:DEREncodedKeyValue/&gt;element processing key data klass.
+ * @return the &lt;dsig11:DEREncodedKeyValue/&gt; element processing key data klass.
  */
 xmlSecKeyDataId
 xmlSecMSCngKeyDataDEREncodedKeyValueGetKlass(void) {
     return(&xmlSecMSCngKeyDataDEREncodedKeyValueKlass);
+}
+
+/* Read the top-level DER TLV (a SEQUENCE) starting at @p p (bounded by @p end).
+ * Returns a pointer just past the end of the TLV, or NULL on error. */
+static const xmlSecByte*
+xmlSecMSCngDerReadTopLevelTlv(const xmlSecByte* p, const xmlSecByte* end) {
+    DWORD len;
+
+    if(p >= end || *p != 0x30 /* SEQUENCE */) {
+        return(NULL);
+    }
+    p++;
+    if(p >= end) {
+        return(NULL);
+    }
+    if(*p & 0x80) {
+        BYTE nBytes = (*p) & 0x7F;
+        p++;
+        if(nBytes == 0 || nBytes > 4 || p + nBytes > end) {
+            return(NULL);
+        }
+        /* strict DER requires minimal length encoding: the first length
+         * byte must be non-zero, and the long form is only used when the
+         * length does not fit in a single byte */
+        if((*p == 0x00) || (nBytes == 1 && (*p < 0x80))) {
+            return(NULL);
+        }
+        len = 0;
+        while(nBytes-- > 0) {
+            len = (len << 8) | (*p++);
+        }
+    } else {
+        len = *p++;
+    }
+    if(len > (size_t)(end - p)) {
+        return(NULL);
+    }
+    return(p + len);
 }
 
 static int
@@ -109,7 +146,7 @@ xmlSecMSCngKeyDataDEREncodedKeyValueXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key
     xmlSecBuffer buffer;
     const xmlSecByte* data;
     xmlSecSize dataSize;
-    DWORD dataLen;
+    const xmlSecByte* tlvEnd;
     xmlSecKeyDataPtr keyData = NULL;
     xmlNodePtr cur;
     int res = -1;
@@ -149,11 +186,26 @@ xmlSecMSCngKeyDataDEREncodedKeyValueXmlRead(xmlSecKeyDataId id, xmlSecKeyPtr key
         goto done;
     }
 
-    /* read key from DER (SPKI public key) */
-    XMLSEC_SAFE_CAST_SIZE_TO_ULONG(dataSize, dataLen, goto done, xmlSecKeyDataKlassGetName(id));
-    keyData = xmlSecMSCngAppKeyReadPubKeyFromDer(data, dataLen);
+    /* read key from DER (SPKI public key). The inner content is decoded by CAPI's
+     * CryptDecodeObjectEx (a standard, well-tested component), which is BER-tolerant.
+     * Any leniency in the inner encoding has no practical security impact because
+     * the resulting key is still valid. The top-level TLV boundary and the absence
+     * of trailing bytes are strictly validated below.
+     * See https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-cryptdecodeobjectex */
+    keyData = xmlSecMSCngAppKeyReadPubKeyFromDer(data, dataSize);
     if(keyData == NULL) {
-        xmlSecInternalError("xmlSecMSCngAppKeyLoadPubKeyDerMemory", xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecMSCngAppKeyReadPubKeyFromDer", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+
+    /* verify the DER parser consumed the entire buffer (no trailing bytes) */
+    tlvEnd = xmlSecMSCngDerReadTopLevelTlv(data, data + dataSize);
+    if(tlvEnd == NULL) {
+        xmlSecInternalError("xmlSecMSCngDerReadTopLevelTlv", xmlSecKeyDataKlassGetName(id));
+        goto done;
+    }
+    if(tlvEnd != data + dataSize) {
+        xmlSecInvalidSizeDataError("Remaining bytes", (xmlSecSize)(data + dataSize - tlvEnd), "0 bytes", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -199,9 +251,9 @@ xmlSecMSCngKeyDataDEREncodedKeyValueXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr ke
     }
 
     /* build DER encoded subject public key info */
-    ret = xmlSecMSCngCreateDerForBcryptPubkey(keyData, &keyDer, &keyDerLen);
+    ret = xmlSecMSCngCreateDerForBCryptPubkey(keyData, &keyDer, &keyDerLen);
     if(ret < 0) {
-        xmlSecInternalError("xmlSecMSCngCreateDerForBcryptPubkey", xmlSecKeyDataKlassGetName(id));
+        xmlSecInternalError("xmlSecMSCngCreateDerForBCryptPubkey", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
 
@@ -211,7 +263,15 @@ xmlSecMSCngKeyDataDEREncodedKeyValueXmlWrite(xmlSecKeyDataId id, xmlSecKeyPtr ke
         xmlSecInternalError("xmlSecBase64Encode", xmlSecKeyDataKlassGetName(id));
         goto done;
     }
+#if LIBXML_VERSION >= 21300
+    if(xmlNodeAddContent(node, content) < 0) {
+        xmlSecXmlError("xmlNodeAddContent", node);
+        goto done;
+    }
+#else /* LIBXML_VERSION >= 21300 */
+    /* libxml2 < 2.13.0: xmlNodeAddContent() returns void and cannot report errors */
     xmlNodeAddContent(node, content);
+#endif /* LIBXML_VERSION >= 21300 */
 
     /* success */
     res = 0;

@@ -11,6 +11,8 @@
  */
 #include "globals.h"
 
+#if !defined(XMLSEC_NO_DES) || !defined(XMLSEC_NO_AES) || !defined(XMLSEC_NO_CAMELLIA)
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,7 +23,6 @@
 #include <xmlsec/errors.h>
 
 #include "kw_helpers.h"
-#include "cast_helpers.h"
 #include "keysdata_helpers.h"
 
 #ifndef XMLSEC_NO_DES
@@ -39,12 +40,12 @@ static int      xmlSecKWDes3Encode                             (xmlSecKWDes3Id k
                                                                 xmlSecByte* out,
                                                                 xmlSecSize outSize,
                                                                 xmlSecSize* outWritten);
-static int      xmlSecKWDes3Decode                              (xmlSecKWDes3Id kwDes3Id,
-                                                                 xmlSecTransformPtr transform,
-                                                                 const xmlSecByte* in,
-                                                                 xmlSecSize inSize,
-                                                                 xmlSecByte* out,
-                                                                 xmlSecSize outSize,
+static int      xmlSecKWDes3Decode                             (xmlSecKWDes3Id kwDes3Id,
+                                                                xmlSecTransformPtr transform,
+                                                                const xmlSecByte* in,
+                                                                xmlSecSize inSize,
+                                                                xmlSecByte* out,
+                                                                xmlSecSize outSize,
                                                                 xmlSecSize* outWritten);
 static int      xmlSecKWDes3BufferReverse                       (xmlSecByte *buf,
                                                                  xmlSecSize size);
@@ -69,6 +70,8 @@ xmlSecTransformKWDes3Initialize(xmlSecTransformPtr transform, xmlSecTransformKWD
         xmlSecInternalError("xmlSecBufferInitialize", xmlSecTransformGetName(transform));
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(ctx->keyBuffer));
+
     ctx->kwDes3Id = kwDes3Id;
     ctx->keyId    = keyId;
 
@@ -84,8 +87,12 @@ xmlSecTransformKWDes3Finalize(xmlSecTransformPtr transform, xmlSecTransformKWDes
 }
 
 int
-xmlSecTransformKWDes3SetKeyReq(xmlSecTransformPtr transform, xmlSecTransformKWDes3CtxPtr ctx,
-                        xmlSecKeyReqPtr keyReq) {
+xmlSecTransformKWDes3SetKeyReq(xmlSecTransformPtr transform, xmlSecTransformKWDes3CtxPtr ctx, xmlSecKeyReqPtr keyReq) {
+    xmlSecAssert2(transform != NULL, -1);
+    xmlSecAssert2(ctx != NULL, -1);
+    xmlSecAssert2(ctx->keyId != NULL, -1);
+    xmlSecAssert2(keyReq != NULL, -1);
+
     keyReq->keyId   = ctx->keyId;
     keyReq->keyType = xmlSecKeyDataTypeSymmetric;
     if(transform->operation == xmlSecTransformOperationEncrypt) {
@@ -155,7 +162,7 @@ xmlSecTransformKWDes3Execute(xmlSecTransformPtr transform, xmlSecTransformKWDes3
 
     if((transform->status == xmlSecTransformStatusWorking) && (last == 0)) {
         /* just do nothing */
-    } else  if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
+    } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
         if((inSize % XMLSEC_KW_DES3_BLOCK_LENGTH) != 0) {
             xmlSecInvalidSizeNotMultipleOfError("Input data",
                                 inSize, XMLSEC_KW_DES3_BLOCK_LENGTH,
@@ -224,7 +231,7 @@ xmlSecTransformKWDes3Execute(xmlSecTransformPtr transform, xmlSecTransformKWDes3
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
@@ -251,7 +258,7 @@ xmlSecTransformKWDes3Execute(xmlSecTransformPtr transform, xmlSecTransformKWDes3
  * 4. Generate 8 random octets [RANDOM] and call this IV.
  * 5. Encrypt WKCKS in CBC mode using KEK as the key and IV as the
  *    initialization vector. Call the results TEMP1.
- * 6. Left TEMP2 = IV || TEMP1.
+ * 6. Let TEMP2 = IV || TEMP1.
  * 7. Reverse the order of the octets in TEMP2 and call the result TEMP3.
  * 8. Encrypt TEMP3 in CBC mode using the KEK and an initialization vector
  *    of 0x4adda22c79e82105. The resulting cipher text is the desired result.
@@ -283,7 +290,7 @@ static xmlSecByte xmlSecKWDes3Iv[XMLSEC_KW_DES3_IV_LENGTH] = {
     0x4a, 0xdd, 0xa2, 0x2c, 0x79, 0xe8, 0x21, 0x05
 };
 
-int
+static int
 xmlSecKWDes3Encode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
                   const xmlSecByte *in, xmlSecSize inSize,
                   xmlSecByte *out, xmlSecSize outSize,
@@ -305,6 +312,8 @@ xmlSecKWDes3Encode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
     outWritten2 = 0;
     ret = kwDes3Id->sha1(transform, in, inSize, sha1, sizeof(sha1), &outWritten2);
     if((ret < 0) || (outWritten2 != sizeof(sha1))) {
+        /* the key checksum (sha1) is not needed anymore; wipe it from the stack */
+        xmlSecMemCleanse(sha1, sizeof(sha1));
         xmlSecInternalError2("kwDes3Id->sha1", NULL,
             "outWritten2=" XMLSEC_SIZE_FMT, outWritten2);
         return(-1);
@@ -313,6 +322,9 @@ xmlSecKWDes3Encode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
     /* step 3: construct WKCKS as WK || CKS */
     memcpy(out, in, inSize);
     memcpy(out + inSize, sha1, XMLSEC_KW_DES3_BLOCK_LENGTH);
+
+    /* the key checksum (sha1) is not needed anymore; wipe it from the stack */
+    xmlSecMemCleanse(sha1, sizeof(sha1));
 
     /* step 4: generate random iv */
     outWritten2 = 0;
@@ -359,7 +371,7 @@ xmlSecKWDes3Encode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
         return(-1);
     }
     if(tmpSize != outWritten2) {
-        xmlSecInvalidSizeError("kwDes3Id->encrypt", tmpSize, outWritten2, NULL);
+        xmlSecInvalidSizeError("kwDes3Id->encrypt", outWritten2, tmpSize, NULL);
         return(-1);
     }
     (*outWritten) = outWritten2;
@@ -368,7 +380,7 @@ xmlSecKWDes3Encode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
     return(0);
 }
 
-int
+static int
 xmlSecKWDes3Decode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
                   const xmlSecByte *in, xmlSecSize inSize,
                   xmlSecByte *out, xmlSecSize outSize,
@@ -389,11 +401,19 @@ xmlSecKWDes3Decode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
     xmlSecAssert2(outSize >= inSize, -1);
     xmlSecAssert2(outWritten != NULL, -1);
 
+    /* reject smaller or larger inputs */
+    if(inSize < XMLSEC_KW_DES3_MIN_OUTPUT_SIZE) {
+        xmlSecInvalidSizeLessThanError("Input data", inSize, XMLSEC_KW_DES3_MIN_OUTPUT_SIZE, NULL);
+        return(-1);
+    } else if(inSize > XMLSEC_KW_DES3_MAX_OUTPUT_SIZE) {
+        xmlSecInvalidSizeMoreThanError("Input data", inSize, XMLSEC_KW_DES3_MAX_OUTPUT_SIZE, NULL);
+        return(-1);
+    }
+
     /* step 2: first decryption with static IV, result is TEMP3 */
     tmp = xmlSecBufferCreate(inSize);
     if(tmp == NULL) {
-        xmlSecInternalError2("xmlSecBufferCreate", NULL,
-            "inSize=" XMLSEC_SIZE_FMT, inSize);
+        xmlSecInternalError2("xmlSecBufferCreate", NULL, "inSize=" XMLSEC_SIZE_FMT, inSize);
         goto done;
     }
     tmpBuf = xmlSecBufferGetData(tmp);
@@ -407,8 +427,10 @@ xmlSecKWDes3Decode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
         goto done;
     }
     if (outWritten2 < XMLSEC_KW_DES3_IV_LENGTH) {
-        xmlSecInvalidSizeLessThanError("kwDes3Id->decrypt(iv)",
-            outWritten2, XMLSEC_KW_DES3_IV_LENGTH, NULL);
+        xmlSecInvalidSizeLessThanError("kwDes3Id->decrypt(iv)", outWritten2, XMLSEC_KW_DES3_IV_LENGTH, NULL);
+        goto done;
+    } else if(outWritten2 > tmpSize) {
+        xmlSecInvalidSizeMoreThanError("kwDes3Id->decrypt", outWritten2, tmpSize, NULL);
         goto done;
     }
     tmpSize = outWritten2;
@@ -448,7 +470,6 @@ xmlSecKWDes3Decode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
 
     /* check sha1 in constant time: the checksum is derived from the unwrapped
      * key, so the number of matching leading bytes must not leak through timing */
-    xmlSecAssert2(XMLSEC_KW_DES3_BLOCK_LENGTH <= sizeof(sha1), -1);
     ret = xmlSecMemEqual(sha1, out + outSz, XMLSEC_KW_DES3_BLOCK_LENGTH);
     if(ret < 0) {
         xmlSecInternalError("xmlSecMemEqual", NULL);
@@ -464,6 +485,8 @@ xmlSecKWDes3Decode(xmlSecKWDes3Id kwDes3Id, xmlSecTransformPtr transform,
     res = 0;
 
 done:
+    /* the key checksum (sha1) is not needed anymore; wipe it from the stack */
+    xmlSecMemCleanse(sha1, sizeof(sha1));
     if(tmp != NULL) {
         xmlSecBufferDestroy(tmp);
     }
@@ -523,6 +546,8 @@ xmlSecTransformKWRfc3394Initialize(xmlSecTransformPtr transform, xmlSecTransform
         xmlSecInternalError("xmlSecBufferInitialize", xmlSecTransformGetName(transform));
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(ctx->keyBuffer));
+
     ctx->kwRfc3394Id     = kwRfc3394Id;
     ctx->keyId           = keyId;
     ctx->keyExpectedSize = keyExpectedSize;
@@ -544,9 +569,10 @@ xmlSecTransformKWRfc3394SetKeyReq(xmlSecTransformPtr transform, xmlSecTransformK
     xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->keyId != NULL, -1);
+    xmlSecAssert2(ctx->keyExpectedSize < XMLSEC_SIZE_MAX / 8, -1);
     xmlSecAssert2(keyReq != NULL, -1);
 
-    keyReq->keyId   = ctx->keyId;;
+    keyReq->keyId   = ctx->keyId;
     keyReq->keyType = xmlSecKeyDataTypeSymmetric;
     if(transform->operation == xmlSecTransformOperationEncrypt) {
         keyReq->keyUsage = xmlSecKeyUsageEncrypt;
@@ -617,10 +643,10 @@ xmlSecTransformKWRfc3394Execute(xmlSecTransformPtr transform, xmlSecTransformKWR
 
     if((transform->status == xmlSecTransformStatusWorking) && (last == 0)) {
         /* just do nothing */
-    } else  if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
-        if((inSize % XMLSEC_KW_RFC3394_IN_SIZE_MULTIPLY) != 0) {
+    } else if((transform->status == xmlSecTransformStatusWorking) && (last != 0)) {
+        if((inSize % XMLSEC_KW_RFC3394_IN_SIZE_ALIGNMENT) != 0) {
             xmlSecInvalidSizeNotMultipleOfError("Input data",
-                inSize, XMLSEC_KW_RFC3394_IN_SIZE_MULTIPLY,
+                inSize, XMLSEC_KW_RFC3394_IN_SIZE_ALIGNMENT,
                 xmlSecTransformGetName(transform));
             return(-1);
         }
@@ -683,7 +709,7 @@ xmlSecTransformKWRfc3394Execute(xmlSecTransformPtr transform, xmlSecTransformKWR
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(&(transform->inBuf)) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
     return(0);
@@ -723,10 +749,10 @@ xmlSecTransformKWRfc3394Execute(xmlSecTransformPtr transform, xmlSecTransformKWR
  *      If N>1, perform the following steps:
  *   2. Initialize variables:
  *          * Set A to 0xA6A6A6A6A6A6A6A6
- *          * Fori=1 to N,
+ *          * For i=1 to N,
  *            R(i)=P(i)
  *   3. Calculate intermediate values:
- *          * Forj=0 to 5,
+ *          * For j=0 to 5,
  *                o For i=1 to N,
  *                  t= i + j*N
  *                  B=AES(K)enc(A|R(i))
@@ -766,7 +792,22 @@ static const xmlSecByte xmlSecKWRfc3394MagicBlock[XMLSEC_KW_RFC3394_MAGIC_BLOCK_
     0xA6,  0xA6,  0xA6,  0xA6,  0xA6,  0xA6,  0xA6,  0xA6
 };
 
-int
+/* XORs the full 64-bit counter @p counter into the 8-byte A register @p block
+ * (big-endian), as required by RFC 3394. Only the low byte is not enough: for
+ * N >= 43 the counter t exceeds 255 and the high bytes must be mixed in too. */
+static void
+xmlSecKWRfc3394XorCounter(xmlSecByte* block, uint64_t counter) {
+    xmlSecSize ii;
+
+    xmlSecAssert(block != NULL);
+
+    for(ii = 0; ii < XMLSEC_KW_RFC3394_MAGIC_BLOCK_SIZE; ++ii) {
+        /* the shift (up to 56) is well-defined */
+        block[ii] ^= (xmlSecByte)(counter >> (8 * (XMLSEC_KW_RFC3394_MAGIC_BLOCK_SIZE - 1 - ii)));
+    }
+}
+
+static int
 xmlSecKWRfc3394Encode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transform,
                   const xmlSecByte *in, xmlSecSize inSize,
                   xmlSecByte *out, xmlSecSize outSize,
@@ -776,12 +817,11 @@ xmlSecKWRfc3394Encode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transfor
     xmlSecSize NN, ii, jj, tt, outWritten2;
     int ret;
 
-    xmlSecAssert2(kwRfc3394Id != NULL, -1);
-    xmlSecAssert2(kwRfc3394Id->encrypt != NULL, -1);
-    xmlSecAssert2(kwRfc3394Id->decrypt != NULL, -1);
+    xmlSecAssert2(xmlSecKWRfc3394CheckId(kwRfc3394Id), -1);
     xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(in != NULL, -1);
     xmlSecAssert2(inSize > 0, -1);
+    xmlSecAssert2((inSize % 8) == 0, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize >= inSize + XMLSEC_KW_RFC3394_MAGIC_BLOCK_SIZE, -1);
     xmlSecAssert2(outWritten != NULL, -1);
@@ -814,14 +854,15 @@ xmlSecKWRfc3394Encode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transfor
                 memcpy(block + 8, p, 8);
 
                 outWritten2 = 0;
-                ret = kwRfc3394Id->encrypt(transform, block, sizeof(block),
-                    block, sizeof(block), &outWritten2);
+                ret = kwRfc3394Id->encrypt(transform, block, sizeof(block), block, sizeof(block), &outWritten2);
                 if((ret < 0) || (outWritten2 != XMLSEC_KW_RFC3394_BLOCK_SIZE)) {
                     xmlSecInternalError2("kwRfc3394Id->encrypt", NULL,
                         "outWritten2=" XMLSEC_SIZE_FMT, outWritten2);
+                    /* wipe the local temporary block before returning */
+                    xmlSecMemCleanse(block, sizeof(block));
                     return(-1);
                 }
-                block[7] ^=  (xmlSecByte)tt;
+                xmlSecKWRfc3394XorCounter(block, tt);
                 memcpy(out, block, 8);
                 memcpy(p, block + 8, 8);
             }
@@ -832,7 +873,7 @@ xmlSecKWRfc3394Encode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transfor
     return(0);
 }
 
-int
+static int
 xmlSecKWRfc3394Decode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transform,
                   const xmlSecByte *in, xmlSecSize inSize,
                   xmlSecByte *out, xmlSecSize outSize,
@@ -842,15 +883,22 @@ xmlSecKWRfc3394Decode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transfor
     xmlSecSize NN, ii, jj, tt, outWritten2;
     int ret;
 
-    xmlSecAssert2(kwRfc3394Id != NULL, -1);
-    xmlSecAssert2(kwRfc3394Id->encrypt != NULL, -1);
-    xmlSecAssert2(kwRfc3394Id->decrypt != NULL, -1);
+    xmlSecAssert2(xmlSecKWRfc3394CheckId(kwRfc3394Id), -1);
     xmlSecAssert2(transform != NULL, -1);
     xmlSecAssert2(in != NULL, -1);
-    xmlSecAssert2(inSize >= XMLSEC_KW_RFC3394_MAGIC_BLOCK_SIZE, -1);
     xmlSecAssert2(out != NULL, -1);
     xmlSecAssert2(outSize >= inSize, -1);
     xmlSecAssert2(outWritten != NULL, -1);
+
+    /* a valid wrapped key is at least the magic block plus one data block;
+     * reject a bare magic block (NN == 0) which would otherwise "unwrap" to a
+     * zero-length key without any decryption or integrity check */
+    if(inSize < 2 * XMLSEC_KW_RFC3394_MAGIC_BLOCK_SIZE) {
+        xmlSecInvalidSizeLessThanError("Input data", inSize,
+            2 * XMLSEC_KW_RFC3394_MAGIC_BLOCK_SIZE, NULL);
+        return(-1);
+    }
+    xmlSecAssert2((inSize % 8) == 0, -1);
 
     /* copy input */
     if(in != out) {
@@ -875,7 +923,7 @@ xmlSecKWRfc3394Decode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transfor
 
                 memcpy(block, out, 8);
                 memcpy(block + 8, p, 8);
-                block[7] ^= (xmlSecByte)tt;
+                xmlSecKWRfc3394XorCounter(block, tt);
 
                 outWritten2 = 0;
                 ret = kwRfc3394Id->decrypt(transform, block, sizeof(block),
@@ -883,6 +931,8 @@ xmlSecKWRfc3394Decode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transfor
                 if((ret < 0) || (outWritten2 != XMLSEC_KW_RFC3394_BLOCK_SIZE)) {
                     xmlSecInternalError2("kwRfc3394Id->decrypt", NULL,
                         "outWritten2=" XMLSEC_SIZE_FMT, outWritten2);
+                    /* wipe the local temporary block before returning */
+                    xmlSecMemCleanse(block, sizeof(block));
                     return(-1);
                 }
                 memcpy(out, block, 8);
@@ -890,8 +940,9 @@ xmlSecKWRfc3394Decode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transfor
             }
         }
     }
-    /* do not keep data in memory */
-    memset(block, 0, sizeof(block));
+    /* wipe the local temporary block used during unwrapping; the unwrapped
+     * key itself is delivered in the output buffer */
+    xmlSecMemCleanse(block, sizeof(block));
 
     /* check the output */
     ret = xmlSecMemEqual(xmlSecKWRfc3394MagicBlock, out, XMLSEC_KW_RFC3394_MAGIC_BLOCK_SIZE);
@@ -911,3 +962,10 @@ xmlSecKWRfc3394Decode(xmlSecKWRfc3394Id kwRfc3394Id, xmlSecTransformPtr transfor
 }
 
 #endif /* !XMLSEC_NO_AES || !XMLSEC_NO_CAMELLIA */
+
+#else /* !defined(XMLSEC_NO_DES) || !defined(XMLSEC_NO_AES) || !defined(XMLSEC_NO_CAMELLIA) */
+
+/* ISO C forbids an empty translation unit */
+typedef int make_iso_compilers_happy;
+
+#endif /* !defined(XMLSEC_NO_DES) || !defined(XMLSEC_NO_AES) || !defined(XMLSEC_NO_CAMELLIA) */

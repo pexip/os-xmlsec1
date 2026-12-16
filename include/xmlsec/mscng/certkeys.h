@@ -6,8 +6,8 @@
  * Copyright (C) 2018-2026 Aleksey Sanin <aleksey@aleksey.com>. All Rights Reserved.
  * Copyright (C) 2018 Miklos Vajna. All Rights Reserved.
  */
-#ifndef __XMLSEC_MSCNG_CERTKEYS_H__
-#define __XMLSEC_MSCNG_CERTKEYS_H__
+#ifndef XMLSEC_MSCNG_CERTKEYS_H
+#define XMLSEC_MSCNG_CERTKEYS_H
 
 /**
  * @defgroup xmlsec_mscng_certkeys MsCng Certificate Keys
@@ -19,25 +19,35 @@
 #include <xmlsec/exports.h>
 #include <xmlsec/xmlsec.h>
 #include <xmlsec/keys.h>
-#include <xmlsec/transforms.h>
 
 #include <windows.h>
 #include <wincrypt.h>
+#include <bcrypt.h>
+#include <ncrypt.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */
 
+
 XMLSEC_CRYPTO_EXPORT xmlSecKeyDataPtr   xmlSecMSCngCertAdopt            (PCCERT_CONTEXT pCert,
                                                                          xmlSecKeyDataType type);
-XMLSEC_CRYPTO_EXPORT BCRYPT_KEY_HANDLE  xmlSecMSCngKeyDataGetPubKey     (xmlSecKeyDataPtr data);
-XMLSEC_CRYPTO_EXPORT NCRYPT_KEY_HANDLE  xmlSecMSCngKeyDataGetPrivKey    (xmlSecKeyDataPtr data);
+XMLSEC_CRYPTO_EXPORT BCRYPT_KEY_HANDLE  xmlSecMSCngKeyDataGetPubkey     (xmlSecKeyDataPtr data);
+XMLSEC_CRYPTO_EXPORT NCRYPT_KEY_HANDLE  xmlSecMSCngKeyDataGetPrivkey    (xmlSecKeyDataPtr data);
 
+/**
+ * @brief Deprecated alias for xmlSecMSCngKeyDataGetPubkey.
+ */
+#define xmlSecMSCngKeyDataGetPubKey  xmlSecMSCngKeyDataGetPubkey
+/**
+ * @brief Deprecated alias for xmlSecMSCngKeyDataGetPrivkey.
+ */
+#define xmlSecMSCngKeyDataGetPrivKey xmlSecMSCngKeyDataGetPrivkey
 
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
 
-/** @} */ /** xmlsec_mscng_certkeys */
+/** @} */ /* xmlsec_mscng_certkeys */
 
-#endif /* __XMLSEC_MSCNG_CERTKEYS_H__ */
+#endif /* XMLSEC_MSCNG_CERTKEYS_H */

@@ -49,7 +49,7 @@ static xmlSecTransformKlass xmlSecTransformEnvelopedKlass = {
     NULL,                                       /* xmlSecTransformNodeWriteMethod writeNode; */
     NULL,                                       /* xmlSecTransformSetKeyReqMethod setKeyReq; */
     NULL,                                       /* xmlSecTransformSetKeyMethod setKey; */
-    NULL,                                       /* xmlSecTransformValidateMethod validate; */
+    NULL,                                       /* xmlSecTransformVerifyMethod verify; */
     xmlSecTransformDefaultGetDataType,          /* xmlSecTransformGetDataTypeMethod getDataType; */
     NULL,                                       /* xmlSecTransformPushBinMethod pushBin; */
     NULL,                                       /* xmlSecTransformPopBinMethod popBin; */
@@ -96,10 +96,9 @@ xmlSecTransformEnvelopedGetKlass(void) {
 }
 
 static int
-xmlSecTransformEnvelopedExecute(xmlSecTransformPtr transform, int last,
-                                 xmlSecTransformCtxPtr transformCtx) {
-    xmlNodePtr node;
-    xmlSecNodeSetPtr children;
+xmlSecTransformEnvelopedExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCtxPtr transformCtx) {
+    xmlNodePtr signatureNode;
+    xmlSecNodeSetPtr nodesExceptSignature;
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecTransformEnvelopedId), -1);
     xmlSecAssert2(transform->hereNode != NULL, -1);
@@ -114,30 +113,29 @@ xmlSecTransformEnvelopedExecute(xmlSecTransformPtr transform, int last,
         return(-1);
     }
 
-    /* find signature node and get all its children in the nodes set */
-    node = xmlSecFindParent(transform->hereNode, xmlSecNodeSignature, xmlSecDSigNs);
-    if(node == NULL) {
+    /* find signature node and get all document nodes except the signature subtree in the nodes set */
+    signatureNode = xmlSecFindParent(transform->hereNode, xmlSecNodeSignature, xmlSecDSigNs);
+    if(signatureNode == NULL) {
         xmlSecNodeNotFoundError("xmlSecFindParent", transform->hereNode,
                                 xmlSecNodeSignature,
                                 xmlSecTransformGetName(transform));
         return(-1);
     }
 
-    children = xmlSecNodeSetGetChildren(node->doc, node, 1, 1);
-    if(children == NULL) {
+    nodesExceptSignature = xmlSecNodeSetGetChildren(signatureNode->doc, signatureNode, 1, 1);
+    if(nodesExceptSignature == NULL) {
         xmlSecInternalError2("xmlSecNodeSetGetChildren",
                              xmlSecTransformGetName(transform),
                              "node=%s",
-                             xmlSecErrorsSafeString(xmlSecNodeGetName(node)));
+                             xmlSecErrorsSafeString(xmlSecNodeGetName(signatureNode)));
         return(-1);
     }
 
-    /* intersect &lt;dsig:Signature/&gt; node children with input nodes (if exist) */
-    transform->outNodes = xmlSecNodeSetAdd(transform->inNodes, children, xmlSecNodeSetIntersection);
+    /* intersect all document nodes except the &lt;dsig:Signature/&gt; subtree with input nodes (if exist) */
+    transform->outNodes = xmlSecNodeSetAdd(transform->inNodes, nodesExceptSignature, xmlSecNodeSetIntersection);
     if(transform->outNodes == NULL) {
-        xmlSecInternalError("xmlSecNodeSetAdd",
-                            xmlSecTransformGetName(transform));
-        xmlSecNodeSetDestroy(children);
+        xmlSecInternalError("xmlSecNodeSetAdd", xmlSecTransformGetName(transform));
+        xmlSecNodeSetDestroy(nodesExceptSignature);
         return(-1);
     }
 

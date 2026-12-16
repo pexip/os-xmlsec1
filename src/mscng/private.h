@@ -8,12 +8,14 @@
 /**
  * @brief Internal private header for MSCng.
  */
-#ifndef __XMLSEC_OPENSSL_PRIVATE_H__
-#define __XMLSEC_OPENSSL_PRIVATE_H__
+#ifndef XMLSEC_MSCNG_PRIVATE_H
+#define XMLSEC_MSCNG_PRIVATE_H
 
 #ifndef XMLSEC_PRIVATE
-#error "mscng/private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "mscng/private.h file contains private xmlsec-mscng definitions and should not be used outside xmlsec or xmlsec-mscng libraries"
 #endif /* XMLSEC_PRIVATE */
+
+#include "globals.h"
 
 #include <xmlsec/exports.h>
 #include <xmlsec/bn.h>
@@ -21,15 +23,31 @@
 
 #include "../keysdata_helpers.h"
 
-/* Mingw may ship an older bcrypt.h that lacks this KDF identifier. */
-#ifndef BCRYPT_KDF_RAW_SECRET
-#define BCRYPT_KDF_RAW_SECRET               L"TRUNCATE"
-#endif /* BCRYPT_KDF_RAW_SECRET */
+/* Flag to use when CertCloseStore()-ing a certificate store.
+ * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certclosestore
+ * CERT_CLOSE_STORE_CHECK_FLAG should only be used as a diagnostic tool in the
+ * development of applications, so it is only enabled in debug builds; never use
+ * the CERT_CLOSE_STORE_FORCE_FLAG variant. */
+#ifdef _DEBUG
+#define XMLSEC_CLOSE_STORE_FLAG     (CERT_CLOSE_STORE_CHECK_FLAG)
+#else /* _DEBUG */
+#define XMLSEC_CLOSE_STORE_FLAG     (0)
+#endif /* _DEBUG */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
+
 
 /* Reverse @len bytes of @buf in-place (little-endian <-> big-endian conversion). */
 static inline void
 xmlSecMSCngReverseBytes(BYTE* buf, DWORD len) {
-    BYTE *lo = buf, *hi = buf + len - 1, tmp;
+    BYTE *lo, *hi, tmp;
+    if(len < 2) {
+        return;
+    }
+    lo = buf;
+    hi = buf + len - 1;
     while(lo < hi) {
         tmp = *lo; *lo++ = *hi; *hi-- = tmp;
     }
@@ -44,10 +62,6 @@ xmlSecMSCngReverseCopy(BYTE* dst, const BYTE* src, DWORD len) {
     }
 }
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 
  /******************************************************************************
  *
@@ -61,80 +75,39 @@ int                xmlSecMSCngKeyDataAdoptKey                       (xmlSecKeyDa
 int                xmlSecMSCngKeyDataCertGetPubkey                  (PCERT_PUBLIC_KEY_INFO spki,
                                                                      BCRYPT_KEY_HANDLE* key);
 
-int                 xmlSecMSCngKeyDataAdoptBCryptPrivKey            (xmlSecKeyDataPtr data,
+int                xmlSecMSCngKeyDataAdoptBCryptPrivKey             (xmlSecKeyDataPtr data,
                                                                      BCRYPT_KEY_HANDLE hKey);
-BCRYPT_KEY_HANDLE    xmlSecMSCngKeyDataGetBCryptPrivKey             (xmlSecKeyDataPtr data);
+BCRYPT_KEY_HANDLE  xmlSecMSCngKeyDataGetBCryptPrivKey               (xmlSecKeyDataPtr data);
 
 
-xmlSecSize         xmlSecMSCngCertKeyDataGetSize                    (xmlSecKeyDataPtr data);
+xmlSecSize         xmlSecMSCngCertKeyDataGetSizeInBits              (xmlSecKeyDataPtr data);
 
 
 xmlSecKeyDataPtr   xmlSecMSCngAppKeyReadPubKeyFromDer               (const xmlSecByte* derData,
-                                                                     DWORD derDataLen);
+                                                                     xmlSecSize derDataSize);
 xmlSecKeyDataPtr   xmlSecMSCngAppKeyReadPrivKeyFromDer              (const xmlSecByte* data,
-                                                                     DWORD dataSize);
-int                xmlSecMSCngCreateDerForBcryptPubkey              (xmlSecKeyDataPtr data,
+                                                                     xmlSecSize dataSize);
+int                xmlSecMSCngCreateDerForBCryptPubkey              (xmlSecKeyDataPtr data,
                                                                      LPVOID* ppDer,
                                                                      DWORD* pcbDer);
 
-#ifndef XMLSEC_NO_EC
-/* Mingw has old version of bcrypt.h file */
-#ifndef BCRYPT_ECDSA_PUBLIC_GENERIC_MAGIC
-#define BCRYPT_ECDSA_PUBLIC_GENERIC_MAGIC   0x50444345  // ECDP
-#endif /* BCRYPT_ECDSA_PUBLIC_GENERIC_MAGIC */
-#endif /* XMLSEC_NO_EC */
 
+/******************************************************************************
+ *
+ * DH Util functions
+ *
+  *****************************************************************************/
 #ifndef XMLSEC_NO_DH
 
-#ifndef szOID_X942_DH
-#define szOID_X942_DH "1.2.840.10046.2.1"
-#endif /* szOID_X942_DH */
+/* Maximum DH prime (P) size in bytes. CNG DH keys are at most a few KB; this bound
+ * is far above any real key and prevents DWORD overflow in the cbKey * 3 blob size. */
+#define XMLSEC_MSCNG_DH_MAX_P_SIZE (0x10000U)
 
-#endif /* XMLSEC_NO_DH */
 
-#ifndef XMLSEC_NO_XDH
-
-/* OID for X25519 public/private key (RFC 8410, id-X25519) */
-#ifndef szOID_X25519
-#define szOID_X25519 "1.3.101.110"
-#endif /* szOID_X25519 */
-
-/* BCrypt curve name for Curve25519 (may be missing in older MinGW bcrypt.h) */
-#ifndef BCRYPT_ECC_CURVE_25519
-#define BCRYPT_ECC_CURVE_25519          L"curve25519"
-#endif /* BCRYPT_ECC_CURVE_25519 */
-
-/* Generic ECDH definitions (may be missing in older MinGW bcrypt.h) */
-#ifndef BCRYPT_ECDH_PUBLIC_GENERIC_MAGIC
-#define BCRYPT_ECDH_PUBLIC_GENERIC_MAGIC    0x504B4345  /* ECKP */
-#endif /* BCRYPT_ECDH_PUBLIC_GENERIC_MAGIC */
-#ifndef BCRYPT_ECDH_PRIVATE_GENERIC_MAGIC
-#define BCRYPT_ECDH_PRIVATE_GENERIC_MAGIC   0x564B4345  /* ECKV */
-#endif /* BCRYPT_ECDH_PRIVATE_GENERIC_MAGIC */
-#ifndef BCRYPT_ECDH_ALGORITHM
-#define BCRYPT_ECDH_ALGORITHM               L"ECDH"
-#endif /* BCRYPT_ECDH_ALGORITHM */
-#ifndef BCRYPT_ECC_CURVE_NAME
-#define BCRYPT_ECC_CURVE_NAME               L"ECCCurveName"
-#endif /* BCRYPT_ECC_CURVE_NAME */
-
-BCRYPT_KEY_HANDLE  xmlSecMSCngKeyDataXdhImportPublicKey             (const xmlSecByte* pubKeyBytes,
-                                                                     DWORD pubKeyLen);
-int                xmlSecMSCngKeyDataDuplicateBCryptXdhPrivKey       (BCRYPT_KEY_HANDLE src,
-                                                                     BCRYPT_KEY_HANDLE* dst);
-xmlSecKeyDataPtr   xmlSecMSCngKeyDataXdhReadFromPkcs8Der             (const xmlSecByte* derData,
-                                                                     DWORD derDataLen);
-int                xmlSecMSCngKeyDataCertGetXdhPubkey                (PCERT_PUBLIC_KEY_INFO spki,
-                                                                     BCRYPT_KEY_HANDLE* key);
-
-#endif /* XMLSEC_NO_XDH */
-
-#ifndef XMLSEC_NO_DH
-
-int                xmlSecMSCngKeyDataSetDhQ                        (xmlSecKeyDataPtr data,
+int                xmlSecMSCngKeyDataSetDhQ                         (xmlSecKeyDataPtr data,
                                                                      const xmlSecByte* q,
                                                                      DWORD qLen);
-int                xmlSecMSCngKeyDataDhEnsureValidAgreement        (xmlSecKeyDataPtr myData,
+int                xmlSecMSCngKeyDataDhEnsureValidAgreement         (xmlSecKeyDataPtr myData,
                                                                      xmlSecKeyDataPtr otherData);
 int                xmlSecMSCngKeyDataDuplicateBCryptDhPrivKey       (BCRYPT_KEY_HANDLE src,
                                                                      BCRYPT_KEY_HANDLE* dst);
@@ -158,19 +131,42 @@ xmlSecKeyDataPtr   xmlSecMSCngKeyDataDhRead                         (xmlSecKeyDa
 int                xmlSecMSCngKeyDataDhPubkeyWrite                  (BCRYPT_KEY_HANDLE pubkey,
                                                                      xmlSecKeyValueDhPtr dhValue);
 xmlSecKeyDataPtr   xmlSecMSCngKeyDataDhReadFromPkcs8Der             (const xmlSecByte* derData,
-                                                                     DWORD derDataLen);
+                                                                      DWORD derDataLen);
 #endif /* XMLSEC_NO_DH */
 
+/* OID for X942 Diffie-Hellman key agreement; always ANSI LPSTR per CAPI design,
+ * even in UNICODE builds. Defined unconditionally because the private key dispatch
+ * in certkeys.c references the OID even when DH support is disabled. */
+#ifndef szOID_X942_DH
+#define szOID_X942_DH                       "1.2.840.10046.2.1"
+#endif /* szOID_X942_DH */
+
+/******************************************************************************
+ *
+ * DSA Util functions
+ *
+  *****************************************************************************/
 #ifndef XMLSEC_NO_DSA
 
+/* ---- DSA v2 feature detection ---------------------------------- */
+
+/* DSA v2 key blobs require newer bcrypt.h definitions. */
+#if defined(BCRYPT_DSA_PUBLIC_MAGIC_V2)
+#define XMLSEC_MSCNG_HAVE_DSA_V2            1
+#else
+#define XMLSEC_MSCNG_HAVE_DSA_V2            0
+#endif /* defined(BCRYPT_DSA_PUBLIC_MAGIC_V2) */
+
+
 #define XMLSEC_MSCNG_DSA_MAX_CBKEY_SIZE (512U)                      /*  4096 bits, which is 512 bytes */
-#define XMLSEC_MSCNG_DSA_MAX_P_SIZE     (512U)                      /*  4096 bits, which is 512 bytes */
+#define XMLSEC_MSCNG_DSA_MAX_P_SIZE     XMLSEC_MSCNG_DSA_MAX_CBKEY_SIZE /* same quantity as MAX_CBKEY_SIZE: keep the two in sync by aliasing */
 #define XMLSEC_MSCNG_DSA_MAX_Q_SIZE     (20U)
 #define XMLSEC_MSCNG_DSA_V2_Q_SIZE      (32U)
+#define XMLSEC_MSCNG_DSA_V1_MAX_P_SIZE  (128U)                      /*  1024 bits, which is 128 bytes */
 
 int                xmlSecMSCngKeyDataCertGetDsaPubkey               (PCERT_PUBLIC_KEY_INFO spki,
                                                                      BCRYPT_KEY_HANDLE* key);
-int                xmlSecMSCngDsaBuildSubjectPublicKeyInfoDer        (BCRYPT_KEY_HANDLE hKey,
+int                xmlSecMSCngDsaBuildSubjectPublicKeyInfoDer       (BCRYPT_KEY_HANDLE hKey,
                                                                      LPVOID* ppDer,
                                                                      DWORD* pcbDer);
 int                xmlSecMSCngIsDsaBcryptKey                        (BCRYPT_KEY_HANDLE hKey);
@@ -183,16 +179,43 @@ int                xmlSecMSCngKeyDataDsaPubkeyWrite                 (BCRYPT_KEY_
 
 /******************************************************************************
  *
+ * XDH Util functions
+ *
+  *****************************************************************************/
+
+#ifndef XMLSEC_NO_XDH
+
+BCRYPT_KEY_HANDLE  xmlSecMSCngKeyDataXdhImportPublicKey             (const xmlSecByte* pubKeyBytes,
+                                                                     DWORD pubKeyLen);
+int                xmlSecMSCngKeyDataDuplicateBCryptXdhPrivKey      (BCRYPT_KEY_HANDLE src,
+                                                                     BCRYPT_KEY_HANDLE* dst);
+xmlSecKeyDataPtr   xmlSecMSCngKeyDataXdhReadFromPkcs8Der            (const xmlSecByte* derData,
+                                                                     DWORD derDataLen);
+int                xmlSecMSCngKeyDataCertGetXdhPubkey               (PCERT_PUBLIC_KEY_INFO spki,
+                                                                      BCRYPT_KEY_HANDLE* key);
+
+#endif /* XMLSEC_NO_XDH */
+
+/* OID for X25519 public/private key (RFC 8410, id-X25519); always ANSI LPSTR per CAPI design,
+ * even in UNICODE builds. Defined unconditionally because the private key dispatch
+ * in certkeys.c references the OID even when XDH support is disabled. */
+#ifndef szOID_X25519
+#define szOID_X25519                        "1.3.101.110"
+#endif /* szOID_X25519 */
+
+
+/******************************************************************************
+ *
  * X509 Util functions
  *
   *****************************************************************************/
 #ifndef XMLSEC_NO_X509
 
-int                 xmlSecMSCngX509StoreVerifyKey                    (xmlSecKeyDataStorePtr store,
+int                xmlSecMSCngX509StoreVerifyKey                    (xmlSecKeyDataStorePtr store,
                                                                      xmlSecKeyPtr key,
                                                                      xmlSecKeyInfoCtxPtr keyInfoCtx);
 
-HCERTSTORE          xmlSecMSCngKeyDataX509GetCertStore              (xmlSecKeyDataPtr data);
+HCERTSTORE         xmlSecMSCngKeyDataX509GetCertStore               (xmlSecKeyDataPtr data);
 
 typedef struct _xmlSecMSCngX509FindCertCtx {
     LPTSTR wcSubjectName;
@@ -200,31 +223,32 @@ typedef struct _xmlSecMSCngX509FindCertCtx {
     LPTSTR wcIssuerName;
     xmlSecBnPtr issuerSerialBn;
 
-    const xmlSecByte * ski; /* NOT OWNED */
+    const xmlSecByte* ski; /* NOT OWNED */
     DWORD skiLen;
 
-    const xmlSecByte * digestValue; /* NOT OWNED */
+    const xmlSecByte* digestValue; /* NOT OWNED */
     DWORD digestLen;
+    DWORD digestFindType; /* CERT_FIND_SHA1_HASH or CERT_FIND_SHA256_HASH */
 } xmlSecMSCngX509FindCertCtx, *xmlSecMSCngX509FindCertCtxPtr;
 
-int                 xmlSecMSCngX509FindCertCtxInitialize            (xmlSecMSCngX509FindCertCtxPtr ctx,
+int                xmlSecMSCngX509FindCertCtxInitialize             (xmlSecMSCngX509FindCertCtxPtr ctx,
                                                                      const xmlChar *subjectName,
                                                                      const xmlChar *issuerName,
                                                                      const xmlChar *issuerSerial,
-                                                                     const xmlSecByte * ski,
+                                                                     const xmlSecByte* ski,
                                                                      xmlSecSize skiSize);
-int                 xmlSecMSCngX509FindCertCtxInitializeFromValue   (xmlSecMSCngX509FindCertCtxPtr ctx,
+int                xmlSecMSCngX509FindCertCtxInitializeFromValue    (xmlSecMSCngX509FindCertCtxPtr ctx,
                                                                      xmlSecKeyX509DataValuePtr x509Value);
-void                xmlSecMSCngX509FindCertCtxFinalize              (xmlSecMSCngX509FindCertCtxPtr ctx);
+void               xmlSecMSCngX509FindCertCtxFinalize               (xmlSecMSCngX509FindCertCtxPtr ctx);
 
-PCCERT_CONTEXT      xmlSecMSCngX509StoreFindCertByValue             (xmlSecKeyDataStorePtr store,
+PCCERT_CONTEXT     xmlSecMSCngX509StoreFindCertByValue              (xmlSecKeyDataStorePtr store,
                                                                      xmlSecKeyX509DataValuePtr x509Value);
-PCCERT_CONTEXT      xmlSecMSCngX509FindCert                         (HCERTSTORE store,
+PCCERT_CONTEXT     xmlSecMSCngX509FindCert                          (HCERTSTORE store,
                                                                      xmlSecMSCngX509FindCertCtxPtr findCertCtx);
 
-xmlChar*            xmlSecMSCngX509GetFriendlyNameUtf8              (PCCERT_CONTEXT cert);
-LPCWSTR             xmlSecMSCngX509GetFriendlyNameUnicode           (PCCERT_CONTEXT cert);
-PCCRL_CONTEXT       xmlSecMSCngX509CrlDerRead                       (const xmlSecByte* buf, xmlSecSize size);
+xmlChar*           xmlSecMSCngX509GetFriendlyNameUtf8               (PCCERT_CONTEXT cert);
+LPCWSTR            xmlSecMSCngX509GetFriendlyNameUnicode            (PCCERT_CONTEXT cert);
+PCCRL_CONTEXT      xmlSecMSCngX509CrlDerRead                        (const xmlSecByte* buf, xmlSecSize size);
 
 
 #endif /* XMLSEC_NO_X509 */
@@ -233,4 +257,4 @@ PCCRL_CONTEXT       xmlSecMSCngX509CrlDerRead                       (const xmlSe
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_OPENSSL_PRIVATE_H__ */
+#endif /* XMLSEC_MSCNG_PRIVATE_H */

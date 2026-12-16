@@ -11,10 +11,10 @@
  */
 #include "globals.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 
 #include <gnutls/gnutls.h>
 #include <gnutls/abstract.h>
@@ -32,6 +32,8 @@
 #include "../cast_helpers.h"
 #include "../keysdata_helpers.h"
 #include "../transform_helpers.h"
+
+#if !defined(XMLSEC_NO_PBKDF2) || !defined(XMLSEC_NO_CONCATKDF) || !defined(XMLSEC_NO_HKDF)
 
 
 /******************************************************************************
@@ -59,25 +61,33 @@ struct _xmlSecGnuTLSKdfCtx {
     xmlSecBuffer key;
 
     /* KDF-specific data */
+#if !defined(XMLSEC_NO_CONCATKDF) || !defined(XMLSEC_NO_PBKDF2) || !defined(XMLSEC_NO_HKDF)
     union {
+#ifndef XMLSEC_NO_CONCATKDF
         struct {
             xmlSecTransformConcatKdfParams params;
             gnutls_digest_algorithm_t dgstAlgo;
             xmlSecBuffer fixedInfo;     /* pre-computed FixedInfo (OtherInfo) */
         } concatKdf;
+#endif /* XMLSEC_NO_CONCATKDF */
 
+#ifndef XMLSEC_NO_PBKDF2
         struct {
             xmlSecTransformPbkdf2Params params;
             gnutls_mac_algorithm_t mac;
         } pbkdf2;
+#endif /* XMLSEC_NO_PBKDF2 */
 
+#ifndef XMLSEC_NO_HKDF
         struct {
             xmlSecTransformHkdfParams params;
             gnutls_mac_algorithm_t mac;
             xmlSecBuffer salt;
             xmlSecBuffer info;
         } hkdf;
+#endif /* XMLSEC_NO_HKDF */
     } u;
+#endif /* !defined(XMLSEC_NO_CONCATKDF) || !defined(XMLSEC_NO_PBKDF2) || !defined(XMLSEC_NO_HKDF) */
 };
 XMLSEC_TRANSFORM_DECLARE(GnuTLSKdf, xmlSecGnuTLSKdfCtx)
 #define xmlSecGnuTLSKdfCtxSize XMLSEC_TRANSFORM_SIZE(GnuTLSKdf)
@@ -162,7 +172,7 @@ xmlSecGnuTLSKdfInitialize(xmlSecTransformPtr transform) {
 
     /* not found */
     {
-        xmlSecInvalidTransfromError(transform);
+        xmlSecInvalidTransformError(transform);
         return(-1);
     }
 
@@ -173,6 +183,7 @@ xmlSecGnuTLSKdfInitialize(xmlSecTransformPtr transform) {
         xmlSecGnuTLSKdfFinalize(transform);
         return(-1);
     }
+    xmlSecBufferMakeSecure(&(ctx->key));
 
     /* init KDF-specific structures */
     if(0) {
@@ -184,6 +195,8 @@ xmlSecGnuTLSKdfInitialize(xmlSecTransformPtr transform) {
             xmlSecGnuTLSKdfFinalize(transform);
             return(-1);
         }
+        xmlSecBufferMakeSecure(&(ctx->u.concatKdf.fixedInfo));
+
         ret = xmlSecTransformConcatKdfParamsInitialize(&(ctx->u.concatKdf.params));
         if(ret < 0) {
             xmlSecInternalError("xmlSecTransformConcatKdfParamsInitialize", NULL);
@@ -210,12 +223,16 @@ xmlSecGnuTLSKdfInitialize(xmlSecTransformPtr transform) {
             xmlSecGnuTLSKdfFinalize(transform);
             return(-1);
         }
+        xmlSecBufferMakeSecure(&(ctx->u.hkdf.salt));
+
         ret = xmlSecBufferInitialize(&(ctx->u.hkdf.info), 0);
         if(ret < 0) {
             xmlSecInternalError("xmlSecBufferInitialize(info)", NULL);
             xmlSecGnuTLSKdfFinalize(transform);
             return(-1);
         }
+        xmlSecBufferMakeSecure(&(ctx->u.hkdf.info));
+
         ret = xmlSecTransformHkdfParamsInitialize(&(ctx->u.hkdf.params));
         if(ret < 0) {
             xmlSecInternalError("xmlSecTransformHkdfParamsInitialize", NULL);
@@ -267,7 +284,7 @@ xmlSecGnuTLSKdfFinalize(xmlSecTransformPtr transform) {
 
 
 static int
-xmlSecGnuTLSKdfSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) {
+xmlSecGnuTLSKdfSetKeyReq(xmlSecTransformPtr transform, xmlSecKeyReqPtr keyReq) {
     xmlSecGnuTLSKdfCtxPtr ctx;
 
     xmlSecAssert2(xmlSecGnuTLSKdfCheckId(transform), -1);
@@ -275,6 +292,10 @@ xmlSecGnuTLSKdfSetKeyReq(xmlSecTransformPtr transform,  xmlSecKeyReqPtr keyReq) 
     xmlSecAssert2(keyReq != NULL, -1);
 
     ctx = xmlSecGnuTLSKdfGetCtx(transform);
+    if(ctx == NULL) {
+        xmlSecInternalError("xmlSecGnuTLSKdfGetCtx", xmlSecTransformGetName(transform));
+        return(-1);
+    }
     xmlSecAssert2(ctx->keyId != NULL, -1);
 
     keyReq->keyId       = ctx->keyId;
@@ -367,16 +388,8 @@ static int      xmlSecGnuTLSConcatKdfNodeRead           (xmlSecTransformPtr tran
 /* convert DigestMethod href to GnuTLS digest algo */
 static gnutls_digest_algorithm_t
 xmlSecGnuTLSConcatKdfGetDigestFromHref(const xmlChar* href) {
-    /* use SHA256 by default */
-    if(href == NULL) {
-#ifndef XMLSEC_NO_SHA256
-        return(GNUTLS_DIG_SHA256);
-#else  /* XMLSEC_NO_SHA256 */
-        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
-            "SHA256 is disabled; href=%s", xmlSecErrorsSafeString(href));
-        return(GNUTLS_DIG_UNKNOWN);
-#endif /* XMLSEC_NO_SHA256 */
-    } else
+    /* xmlSecTransformConcatKdfParamsRead requires a non-NULL DigestMethod href */
+    xmlSecAssert2(href != NULL, GNUTLS_DIG_UNKNOWN);
 
 #ifndef XMLSEC_NO_SHA1
     if(xmlStrcmp(href, xmlSecHrefSha1) == 0) {
@@ -437,7 +450,7 @@ xmlSecGnuTLSConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformConcatKdfId), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSKdfCtxSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -459,7 +472,7 @@ xmlSecGnuTLSConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     /* if we have something else then it's an error */
     cur = xmlSecGetNextElementNode(cur->next);
     if(cur != NULL) {
-        xmlSecUnexpectedNodeError(cur,  NULL);
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
@@ -483,7 +496,8 @@ xmlSecGnuTLSConcatKdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
 /* SP 800-56A single-step KDF: H(counter || Z || OtherInfo) */
 static int
-xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, xmlSecBufferPtr out) {
+xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen,
+                                 xmlSecBufferPtr out, const xmlChar* transformName) {
     xmlSecByte * keyData;
     xmlSecSize keySize;
     xmlSecByte * fixedInfoData;
@@ -497,6 +511,7 @@ xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, x
     gnutls_hash_hd_t hash;
     int err;
     int ret;
+    int res = -1;
 
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->kdfType == xmlSecGnuTLSKdfType_ConcatKdf, -1);
@@ -508,7 +523,7 @@ xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, x
     keyData = xmlSecBufferGetData(&(ctx->key));
     keySize = xmlSecBufferGetSize(&(ctx->key));
     if((keyData == NULL) || (keySize == 0)) {
-        xmlSecInvalidZeroKeyDataSizeError(NULL);
+        xmlSecInvalidZeroKeyDataSizeError(transformName);
         return(-1);
     }
 
@@ -519,7 +534,7 @@ xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, x
     /* get hash output length */
     hashLen = (xmlSecSize)gnutls_hash_get_len(ctx->u.concatKdf.dgstAlgo);
     if(hashLen == 0) {
-        xmlSecGnuTLSError("gnutls_hash_get_len", GNUTLS_E_SUCCESS, NULL);
+        xmlSecInternalError2("gnutls_hash_get_len", NULL, "hashLen=" XMLSEC_SIZE_FMT, hashLen);
         return(-1);
     }
     if(hashLen > XMLSEC_GNUTLS_KDF_MAX_HASH_SIZE) {
@@ -541,6 +556,12 @@ xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, x
     pos = 0;
     counterVal = 1;
     while(pos < outLen) {
+        /* detect counter wrap: counters start at 1 and must not wrap (NIST SP 800-56A) */
+        if(counterVal == 0) {
+            xmlSecInternalError("ConcatKDF counter overflow", NULL);
+            goto done;
+        }
+
         /* encode counter as 4-byte big-endian */
         counter[0] = (xmlSecByte)((counterVal >> 24) & 0xFF);
         counter[1] = (xmlSecByte)((counterVal >> 16) & 0xFF);
@@ -551,7 +572,7 @@ xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, x
         err = gnutls_hash_init(&hash, ctx->u.concatKdf.dgstAlgo);
         if(err != GNUTLS_E_SUCCESS) {
             xmlSecGnuTLSError("gnutls_hash_init", err, NULL);
-            return(-1);
+            goto done;
         }
 
         /* hash: counter || Z || OtherInfo */
@@ -559,14 +580,14 @@ xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, x
         if(err != GNUTLS_E_SUCCESS) {
             xmlSecGnuTLSError("gnutls_hash(counter)", err, NULL);
             gnutls_hash_deinit(hash, NULL);
-            return(-1);
+            goto done;
         }
 
         err = gnutls_hash(hash, keyData, keySize);
         if(err != GNUTLS_E_SUCCESS) {
             xmlSecGnuTLSError("gnutls_hash(Z)", err, NULL);
             gnutls_hash_deinit(hash, NULL);
-            return(-1);
+            goto done;
         }
 
         if((fixedInfoData != NULL) && (fixedInfoSize > 0)) {
@@ -574,7 +595,7 @@ xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, x
             if(err != GNUTLS_E_SUCCESS) {
                 xmlSecGnuTLSError("gnutls_hash(OtherInfo)", err, NULL);
                 gnutls_hash_deinit(hash, NULL);
-                return(-1);
+                goto done;
             }
         }
 
@@ -594,11 +615,13 @@ xmlSecGnuTLSConcatKdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, x
         counterVal++;
     }
 
-    /* securely wipe sensitive data from stack */
-    memset(hashBuf, 0, sizeof(hashBuf));
-
     /* success */
-    return(0);
+    res = 0;
+
+done:
+    /* securely wipe sensitive data from stack */
+    xmlSecMemCleanse(hashBuf, sizeof(hashBuf));
+    return(res);
 }
 
 /******************************************************************************
@@ -637,16 +660,8 @@ static int      xmlSecGnuTLSPbkdf2NodeRead              (xmlSecTransformPtr tran
 /* convert PRF algorithm href to GnuTLS mac algo */
 static gnutls_mac_algorithm_t
 xmlSecGnuTLSPbkdf2GetMacFromHref(const xmlChar* href) {
-    /* use SHA256 by default */
-    if(href == NULL) {
-#ifndef XMLSEC_NO_SHA256
-        return(GNUTLS_MAC_SHA256);
-#else  /* XMLSEC_NO_SHA256 */
-        xmlSecOtherError2(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL,
-            "SHA256 is disabled; href=%s", xmlSecErrorsSafeString(href));
-        return(GNUTLS_MAC_UNKNOWN);
-#endif /* XMLSEC_NO_SHA256 */
-    } else
+    /* xmlSecTransformPbkdf2ParamsRead requires a non-NULL PRF href */
+    xmlSecAssert2(href != NULL, GNUTLS_MAC_UNKNOWN);
 
 #ifndef XMLSEC_NO_SHA1
     if(xmlStrcmp(href, xmlSecHrefHmacSha1) == 0) {
@@ -694,15 +709,15 @@ xmlSecGnuTLSPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformPbkdf2Id), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSKdfCtxSize), -1);
-    xmlSecAssert2(node!= NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    xmlSecAssert2(node != NULL, -1);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
     xmlSecAssert2(ctx->kdfType == xmlSecGnuTLSKdfType_Pbkdf2, -1);
 
     /* first (and only) node is required Pbkdf2Params */
-    cur  = xmlSecGetNextElementNode(node->children);
+    cur = xmlSecGetNextElementNode(node->children);
     if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodePbkdf2Params, xmlSecEnc11Ns))) {
         xmlSecInvalidNodeError(cur, xmlSecNodePbkdf2Params, NULL);
         return(-1);
@@ -710,6 +725,13 @@ xmlSecGnuTLSPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     ret = xmlSecTransformPbkdf2ParamsRead(&(ctx->u.pbkdf2.params), cur);
     if(ret < 0) {
         xmlSecInternalError("xmlSecTransformPbkdf2ParamsRead", NULL);
+        return(-1);
+    }
+
+    /* if we have something else then it's an error */
+    cur = xmlSecGetNextElementNode(cur->next);
+    if(cur != NULL) {
+        xmlSecUnexpectedNodeError(cur, NULL);
         return(-1);
     }
 
@@ -725,7 +747,11 @@ xmlSecGnuTLSPbkdf2NodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 }
 
 static int
-xmlSecGnuTLSPbkdf2GenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecBufferPtr out) {
+xmlSecGnuTLSPbkdf2GenerateKey(
+    xmlSecGnuTLSKdfCtxPtr ctx,
+    xmlSecBufferPtr out,
+    const xmlChar* transformName
+) {
     xmlSecSize size;
     xmlSecByte * outData;
     unsigned iterCount;
@@ -751,18 +777,22 @@ xmlSecGnuTLSPbkdf2GenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecBufferPtr out) {
 
     /* prep params */
     size = xmlSecBufferGetSize(&(ctx->key));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, key.size, return(-1), NULL);
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, key.size, return(-1), transformName);
     key.data = xmlSecBufferGetData(&(ctx->key));
-    xmlSecAssert2(key.data != NULL, -1);
-    xmlSecAssert2(key.size > 0, -1);
+    if((key.data == NULL) || (key.size == 0)) {
+        xmlSecInvalidZeroKeyDataSizeError(transformName);
+        return(-1);
+    }
 
     size = xmlSecBufferGetSize(&(ctx->u.pbkdf2.params.salt));
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, salt.size, return(-1), NULL);
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(size, salt.size, return(-1), transformName);
     salt.data = xmlSecBufferGetData(&(ctx->u.pbkdf2.params.salt));
-    xmlSecAssert2(salt.data != NULL, -1);
-    xmlSecAssert2(salt.size > 0, -1);
+    if((salt.data == NULL) || (salt.size == 0)) {
+        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_SIZE, transformName, "PBKDF2 salt is empty");
+        return(-1);
+    }
 
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(ctx->u.pbkdf2.params.iterationCount, iterCount, return(-1), NULL);
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(ctx->u.pbkdf2.params.iterationCount, iterCount, return(-1), transformName);
     xmlSecAssert2(iterCount > 0, -1);
 
     /* do the work! */
@@ -812,11 +842,8 @@ static int      xmlSecGnuTLSHkdfNodeRead                (xmlSecTransformPtr tran
 /* convert PRF algorithm href to GnuTLS mac algo */
 static gnutls_mac_algorithm_t
 xmlSecGnuTLSHkdfGetMacFromHref(const xmlChar* href) {
-    /* PRF is required for HKDF */
-    if(href == NULL) {
-        xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL, "HKDF PRF algorithm is required");
-        return(GNUTLS_MAC_UNKNOWN);
-    } else
+    /* xmlSecTransformHkdfParamsRead requires a non-NULL PRF href */
+    xmlSecAssert2(href != NULL, GNUTLS_MAC_UNKNOWN);
 
 #ifndef XMLSEC_NO_SHA1
     if(xmlStrcmp(href, xmlSecHrefHmacSha1) == 0) {
@@ -865,7 +892,7 @@ xmlSecGnuTLSHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
     xmlSecAssert2(xmlSecTransformCheckId(transform, xmlSecGnuTLSTransformHkdfId), -1);
     xmlSecAssert2(xmlSecTransformCheckSize(transform, xmlSecGnuTLSKdfCtxSize), -1);
     xmlSecAssert2(node != NULL, -1);
-    UNREFERENCED_PARAMETER(transformCtx);
+    XMLSEC_UNREFERENCED(transformCtx);
 
     ctx = xmlSecGnuTLSKdfGetCtx(transform);
     xmlSecAssert2(ctx != NULL, -1);
@@ -873,7 +900,7 @@ xmlSecGnuTLSHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 
     /* first (and only) node is required HkdfParams */
     cur = xmlSecGetNextElementNode(node->children);
-    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfParams, xmlSecXmldsig2021MoreNs))) {
+    if((cur == NULL) || (!xmlSecCheckNodeName(cur, xmlSecNodeHkdfParams, xmlSecDSig2021MoreNs))) {
         xmlSecInvalidNodeError(cur, xmlSecNodeHkdfParams, NULL);
         return(-1);
     }
@@ -925,7 +952,13 @@ xmlSecGnuTLSHkdfNodeRead(xmlSecTransformPtr transform, xmlNodePtr node,
 }
 
 static int
-xmlSecGnuTLSHkdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, xmlSecBufferPtr out) {
+xmlSecGnuTLSHkdfGenerateKey(
+    xmlSecGnuTLSKdfCtxPtr ctx,
+    xmlSecSize outLen,
+    xmlSecBufferPtr out,
+    const xmlChar* transformName
+) {
+    static const xmlSecByte zero = 0;
     xmlSecByte * keyData;
     xmlSecSize keySize;
     xmlSecByte * saltData;
@@ -951,19 +984,19 @@ xmlSecGnuTLSHkdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, xmlSec
     keyData = xmlSecBufferGetData(&(ctx->key));
     keySize = xmlSecBufferGetSize(&(ctx->key));
     if((keyData == NULL) || (keySize == 0)) {
-        xmlSecInvalidZeroKeyDataSizeError(NULL);
+        xmlSecInvalidZeroKeyDataSizeError(transformName);
         return(-1);
     }
 
     /* prepare key datum */
-    XMLSEC_SAFE_CAST_SIZE_TO_UINT(keySize, keyDatum.size, return(-1), NULL);
+    XMLSEC_SAFE_CAST_SIZE_TO_UINT(keySize, keyDatum.size, return(-1), transformName);
     keyDatum.data = keyData;
 
     /* get salt (optional) */
     saltData = xmlSecBufferGetData(&(ctx->u.hkdf.salt));
     saltSize = xmlSecBufferGetSize(&(ctx->u.hkdf.salt));
     if((saltData != NULL) && (saltSize > 0)) {
-        XMLSEC_SAFE_CAST_SIZE_TO_UINT(saltSize, saltDatum.size, return(-1), NULL);
+        XMLSEC_SAFE_CAST_SIZE_TO_UINT(saltSize, saltDatum.size, return(-1), transformName);
         saltDatum.data = saltData;
     } else {
         saltDatum.data = NULL;
@@ -974,17 +1007,17 @@ xmlSecGnuTLSHkdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, xmlSec
     infoData = xmlSecBufferGetData(&(ctx->u.hkdf.info));
     infoSize = xmlSecBufferGetSize(&(ctx->u.hkdf.info));
     if((infoData != NULL) && (infoSize > 0)) {
-        XMLSEC_SAFE_CAST_SIZE_TO_UINT(infoSize, infoDatum.size, return(-1), NULL);
+        XMLSEC_SAFE_CAST_SIZE_TO_UINT(infoSize, infoDatum.size, return(-1), transformName);
         infoDatum.data = infoData;
     } else {
-        infoDatum.data = NULL;
+        infoDatum.data = (unsigned char*)&zero;
         infoDatum.size = 0;
     }
 
     /* allocate output buffer */
     ret = xmlSecBufferSetSize(out, outLen);
     if(ret < 0) {
-        xmlSecInternalError2("xmlSecBufferSetSize", NULL,
+        xmlSecInternalError2("xmlSecBufferSetSize", transformName,
             "size=" XMLSEC_SIZE_FMT, outLen);
         return(-1);
     }
@@ -994,7 +1027,7 @@ xmlSecGnuTLSHkdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, xmlSec
     /* get PRK length for this MAC */
     prkLen = (xmlSecSize)gnutls_hmac_get_len(ctx->u.hkdf.mac);
     if(prkLen == 0) {
-        xmlSecGnuTLSError("gnutls_hmac_get_len", GNUTLS_E_SUCCESS, NULL);
+        xmlSecInternalError2("gnutls_hmac_get_len", transformName, "prkLen=" XMLSEC_SIZE_FMT, prkLen);
         return(-1);
     }
 
@@ -1009,8 +1042,8 @@ xmlSecGnuTLSHkdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, xmlSec
      * gnutls_hkdf_extract(mac, key, salt, output) */
     err = gnutls_hkdf_extract(ctx->u.hkdf.mac, &keyDatum, &saltDatum, prk);
     if(err != GNUTLS_E_SUCCESS) {
-        xmlSecGnuTLSError("gnutls_hkdf_extract", err, NULL);
-        memset(prk, 0, prkLen);
+        xmlSecGnuTLSError("gnutls_hkdf_extract", err, transformName);
+        xmlSecMemCleanse(prk, prkLen);
         xmlFree(prk);
         return(-1);
     }
@@ -1019,20 +1052,20 @@ xmlSecGnuTLSHkdfGenerateKey(xmlSecGnuTLSKdfCtxPtr ctx, xmlSecSize outLen, xmlSec
      * gnutls_hkdf_expand(mac, key, info, output, length) */
     {
         gnutls_datum_t prkDatum;
-        XMLSEC_SAFE_CAST_SIZE_TO_UINT(prkLen, prkDatum.size, memset(prk, 0, prkLen); xmlFree(prk); return(-1), NULL);
+        XMLSEC_SAFE_CAST_SIZE_TO_UINT(prkLen, prkDatum.size, xmlSecMemCleanse(prk, prkLen); xmlFree(prk); return(-1), transformName);
         prkDatum.data = prk;
         err = gnutls_hkdf_expand(ctx->u.hkdf.mac, &prkDatum, &infoDatum, outData, outLen);
     }
 
     if(err != GNUTLS_E_SUCCESS) {
-        xmlSecGnuTLSError("gnutls_hkdf_expand", err, NULL);
-        memset(prk, 0, prkLen);
+        xmlSecGnuTLSError("gnutls_hkdf_expand", err, transformName);
+        xmlSecMemCleanse(prk, prkLen);
         xmlFree(prk);
         return(-1);
     }
 
     /* clean up PRK */
-    memset(prk, 0, prkLen);
+    xmlSecMemCleanse(prk, prkLen);
     xmlFree(prk);
 
     /* success */
@@ -1094,7 +1127,7 @@ xmlSecGnuTLSKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
         xmlSecSize expectedOutputSize;
 
         /* verify output size */
-        if(transform->expectedOutputSize <= 0) {
+        if(transform->expectedOutputSize == 0) {
             xmlSecOtherError(XMLSEC_ERRORS_R_INVALID_ALGORITHM, NULL, "KDF output key size is not specified");
             return(-1);
         }
@@ -1105,7 +1138,8 @@ xmlSecGnuTLSKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
         if(0) {
 #ifndef XMLSEC_NO_CONCATKDF
         } else if(ctx->kdfType == xmlSecGnuTLSKdfType_ConcatKdf) {
-            ret = xmlSecGnuTLSConcatKdfGenerateKey(ctx, expectedOutputSize, out);
+            ret = xmlSecGnuTLSConcatKdfGenerateKey(ctx, expectedOutputSize, out,
+                                                  xmlSecTransformGetName(transform));
             if(ret < 0) {
                 xmlSecInternalError("xmlSecGnuTLSConcatKdfGenerateKey", xmlSecTransformGetName(transform));
                 return(-1);
@@ -1115,14 +1149,15 @@ xmlSecGnuTLSKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
 #ifndef XMLSEC_NO_PBKDF2
         } else if(ctx->kdfType == xmlSecGnuTLSKdfType_Pbkdf2) {
             /* PBKDF2 may have keyLength in params, verify it matches */
-            if((ctx->u.pbkdf2.params.keyLength > 0) && (ctx->u.pbkdf2.params.keyLength != expectedOutputSize)){
+            if((ctx->u.pbkdf2.params.keyLength > 0) && (ctx->u.pbkdf2.params.keyLength != expectedOutputSize)) {
                 xmlSecInvalidSizeError("Output kdf size doesn't match expected",
                     expectedOutputSize, ctx->u.pbkdf2.params.keyLength, xmlSecTransformGetName(transform));
                 return(-1);
             }
             ctx->u.pbkdf2.params.keyLength = expectedOutputSize;
 
-            ret = xmlSecGnuTLSPbkdf2GenerateKey(ctx, out);
+            ret = xmlSecGnuTLSPbkdf2GenerateKey(ctx, out,
+                                               xmlSecTransformGetName(transform));
             if(ret < 0) {
                 xmlSecInternalError("xmlSecGnuTLSPbkdf2GenerateKey", xmlSecTransformGetName(transform));
                 return(-1);
@@ -1132,20 +1167,21 @@ xmlSecGnuTLSKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
 #ifndef XMLSEC_NO_HKDF
         } else if(ctx->kdfType == xmlSecGnuTLSKdfType_Hkdf) {
             /* HKDF may have keyLength in params, verify it matches */
-            if((ctx->u.hkdf.params.keyLength > 0) && (ctx->u.hkdf.params.keyLength != expectedOutputSize)){
+            if((ctx->u.hkdf.params.keyLength > 0) && (ctx->u.hkdf.params.keyLength != expectedOutputSize)) {
                 xmlSecInvalidSizeError("Output kdf size doesn't match expected",
                     expectedOutputSize, ctx->u.hkdf.params.keyLength, xmlSecTransformGetName(transform));
                 return(-1);
             }
 
-            ret = xmlSecGnuTLSHkdfGenerateKey(ctx, expectedOutputSize, out);
+            ret = xmlSecGnuTLSHkdfGenerateKey(ctx, expectedOutputSize, out,
+                                             xmlSecTransformGetName(transform));
             if(ret < 0) {
                 xmlSecInternalError("xmlSecGnuTLSHkdfGenerateKey", xmlSecTransformGetName(transform));
                 return(-1);
             }
 #endif /* XMLSEC_NO_HKDF */
         } else {
-            xmlSecInvalidTransfromError(transform);
+            xmlSecInvalidTransformError(transform);
             return(-1);
         }
 
@@ -1155,9 +1191,15 @@ xmlSecGnuTLSKdfExecute(xmlSecTransformPtr transform, int last, xmlSecTransformCt
         /* the only way we can get here is if there is no input */
         xmlSecAssert2(xmlSecBufferGetSize(in) == 0, -1);
     } else {
-        xmlSecInvalidTransfromStatusError(transform);
+        xmlSecInvalidTransformStatusError(transform);
         return(-1);
     }
 
     return(0);
 }
+
+#else
+
+typedef int make_iso_compilers_happy;
+
+#endif /* !defined(XMLSEC_NO_PBKDF2) || !defined(XMLSEC_NO_CONCATKDF) || !defined(XMLSEC_NO_HKDF) */

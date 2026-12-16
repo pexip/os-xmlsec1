@@ -7,17 +7,11 @@
  */
 /**
  * @addtogroup xmlsec_gnutls_keysstore
- * @brief Keys store implementation for GNUTLS.
- * GnuTLS keys store that uses Simple Keys Store under the hood.
+ * @brief GnuTLS keys store that uses Simple Keys Store under the hood.
  */
 #include "globals.h"
 
-#include <stdlib.h>
-#include <string.h>
-
 #include <xmlsec/xmlsec.h>
-#include <xmlsec/buffer.h>
-#include <xmlsec/base64.h>
 #include <xmlsec/errors.h>
 #include <xmlsec/keysmngr.h>
 #include <xmlsec/private.h>
@@ -33,7 +27,7 @@
  *
  * GnuTLS Keys Store. Uses Simple Keys Store under the hood
  *
- * xmlSecKeyStore +  xmlSecKeyStorePtr(Simple Keys Store ptr)
+ * xmlSecKeyStore + xmlSecKeyStorePtr(Simple Keys Store ptr)
  *
   *****************************************************************************/
 XMLSEC_KEY_STORE_DECLARE(GnuTLSKeysStore, xmlSecKeyStorePtr)
@@ -46,8 +40,8 @@ static xmlSecKeyPtr             xmlSecGnuTLSKeysStoreFindKey       (xmlSecKeySto
                                                                      xmlSecKeyInfoCtxPtr keyInfoCtx);
 
 static xmlSecKeyPtr            xmlSecGnuTLSKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store,
-                                                                 xmlSecKeyX509DataValuePtr x509Data,
-                                                                 xmlSecKeyInfoCtxPtr keyInfoCtx);
+                                                                        xmlSecKeyX509DataValuePtr x509Data,
+                                                                        xmlSecKeyInfoCtxPtr keyInfoCtx);
 
 static xmlSecKeyStoreKlass xmlSecGnuTLSKeysStoreKlass = {
     sizeof(xmlSecKeyStoreKlass),
@@ -60,7 +54,7 @@ static xmlSecKeyStoreKlass xmlSecGnuTLSKeysStoreKlass = {
     xmlSecGnuTLSKeysStoreInitialize,           /* xmlSecKeyStoreInitializeMethod initialize; */
     xmlSecGnuTLSKeysStoreFinalize,             /* xmlSecKeyStoreFinalizeMethod finalize; */
     xmlSecGnuTLSKeysStoreFindKey,              /* xmlSecKeyStoreFindKeyMethod findKey; */
-    xmlSecGnuTLSKeysStoreFindKeyFromX509Data, /* xmlSecKeyStoreFindKeyFromX509DataMethod findKeyFromX509Data; */
+    xmlSecGnuTLSKeysStoreFindKeyFromX509Data,  /* xmlSecKeyStoreFindKeyFromX509DataMethod findKeyFromX509Data; */
 
     /* reserved for the future */
     NULL,                                   /* void* reserved0; */
@@ -82,7 +76,7 @@ xmlSecGnuTLSKeysStoreInitialize(xmlSecKeyStorePtr store) {
     xmlSecAssert2(xmlSecKeyStoreCheckId(store, xmlSecGnuTLSKeysStoreId), -1);
 
     simplekeystore = xmlSecGnuTLSKeysStoreGetCtx(store);
-    xmlSecAssert2(((simplekeystore == NULL) || (*simplekeystore == NULL)), -1);
+    xmlSecAssert2(((simplekeystore != NULL) && (*simplekeystore == NULL)), -1);
 
     *simplekeystore = xmlSecKeyStoreCreate(xmlSecSimpleKeysStoreId);
     if(*simplekeystore == NULL) {
@@ -101,9 +95,10 @@ xmlSecGnuTLSKeysStoreFinalize(xmlSecKeyStorePtr store) {
     xmlSecAssert(xmlSecKeyStoreCheckId(store, xmlSecGnuTLSKeysStoreId));
 
     simplekeystore = xmlSecGnuTLSKeysStoreGetCtx(store);
-    xmlSecAssert((simplekeystore != NULL) && (*simplekeystore != NULL));
-
-    xmlSecKeyStoreDestroy(*simplekeystore);
+    if((simplekeystore != NULL) && (*simplekeystore != NULL)) {
+        xmlSecKeyStoreDestroy(*simplekeystore);
+        *simplekeystore = NULL;
+    }
 }
 
 static xmlSecKeyPtr
@@ -121,8 +116,8 @@ xmlSecGnuTLSKeysStoreFindKey(xmlSecKeyStorePtr store, const xmlChar* name,
 }
 
 static xmlSecKeyPtr
-xmlSecGnuTLSKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store, xmlSecKeyX509DataValuePtr x509Data, xmlSecKeyInfoCtxPtr keyInfoCtx
-) {
+xmlSecGnuTLSKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store, xmlSecKeyX509DataValuePtr x509Data,
+                                          xmlSecKeyInfoCtxPtr keyInfoCtx) {
 #ifndef XMLSEC_NO_X509
     xmlSecKeyStorePtr* simplekeystore;
     xmlSecPtrListPtr keysList;
@@ -137,7 +132,7 @@ xmlSecGnuTLSKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store, xmlSecKeyX509D
 
     keysList = xmlSecSimpleKeysStoreGetKeys(*simplekeystore);
     if(keysList == NULL) {
-        xmlSecInternalError("xmlSecSimpleKeysStoreGetKeys", NULL);
+        xmlSecInternalError("xmlSecSimpleKeysStoreGetKeys", xmlSecKeyStoreGetName(store));
         return(NULL);
     }
 
@@ -147,10 +142,10 @@ xmlSecGnuTLSKeysStoreFindKeyFromX509Data(xmlSecKeyStorePtr store, xmlSecKeyX509D
         return(NULL);
     }
 
-    /* since not all key stores can return key owned by someone else, we need to duplicate the key */
+    /* since not all key stores can return a key owned by someone else, we need to duplicate the key */
     res = xmlSecKeyDuplicate(key);
     if(res == NULL) {
-        xmlSecInternalError("xmlSecKeyDuplicate", NULL);
+        xmlSecInternalError("xmlSecKeyDuplicate", xmlSecKeyStoreGetName(store));
         return(NULL);
     }
 

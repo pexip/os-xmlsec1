@@ -8,16 +8,31 @@
 /**
  * @brief Internal private header for MSCrypto.
  */
-#ifndef __XMLSEC_MSCRYPTO_PRIVATE_H__
-#define __XMLSEC_MSCRYPTO_PRIVATE_H__
+#ifndef XMLSEC_MSCRYPTO_PRIVATE_H
+#define XMLSEC_MSCRYPTO_PRIVATE_H
 
 #ifndef XMLSEC_PRIVATE
-#error "mscrypto/private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-$crypto libraries"
+#error "mscrypto/private.h file contains private xmlsec definitions and should not be used outside xmlsec or xmlsec-mscrypto libraries"
 #endif /* XMLSEC_PRIVATE */
 
-#if defined(__MINGW32__) && defined(XMLSEC_CUSTOM_CRYPT32)
-#  include "xmlsec-mingw.h"
-#endif
+#include <windows.h>
+#include <wincrypt.h>
+
+#include <xmlsec/exports.h>
+#include <xmlsec/xmlsec.h>
+#include <xmlsec/keys.h>
+#include <xmlsec/keyinfo.h>
+
+/* Flag to use when CertCloseStore()-ing a certificate store.
+ * https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certclosestore
+ * CERT_CLOSE_STORE_CHECK_FLAG should only be used as a diagnostic tool in the
+ * development of applications, so it is only enabled in debug builds; never use
+ * the CERT_CLOSE_STORE_FORCE_FLAG variant. */
+#ifdef _DEBUG
+#define XMLSEC_CLOSE_STORE_FLAG     (CERT_CLOSE_STORE_CHECK_FLAG)
+#else /* _DEBUG */
+#define XMLSEC_CLOSE_STORE_FLAG     (0)
+#endif /* _DEBUG */
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,11 +43,11 @@ extern "C" {
  * Utils
  *
   *****************************************************************************/
-int                ConvertEndian                    (const xmlSecByte * src,
-                                                     xmlSecByte * dst,
-                                                     xmlSecSize size);
-int                ConvertEndianInPlace             (xmlSecByte * buf,
-                                                     xmlSecSize size);
+int                xmlSecMSCryptoConvertEndian                  (const xmlSecByte * src,
+                                                                 xmlSecByte * dst,
+                                                                 xmlSecSize size);
+int                xmlSecMSCryptoConvertEndianInPlace           (xmlSecByte * buf,
+                                                                 xmlSecSize size);
 
 /******************************************************************************
  *
@@ -40,22 +55,22 @@ int                ConvertEndianInPlace             (xmlSecByte * buf,
  *
   *****************************************************************************/
 
-/* We need to redefine both to ensure that we can pick the right one at runtime (instead of compile time) */
+/* Both ANSI and wide variants are defined; the correct one is selected at compile time based on UNICODE */
 #define XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_PROTOTYPE_A     "Microsoft Enhanced RSA and AES Cryptographic Provider (Prototype)"
 #define XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_PROTOTYPE_W     L"Microsoft Enhanced RSA and AES Cryptographic Provider (Prototype)"
 #ifdef UNICODE
 #define XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_PROTOTYPE XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_PROTOTYPE_W
-#else
+#else /* UNICODE */
 #define XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_PROTOTYPE XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_PROTOTYPE_A
-#endif
+#endif /* UNICODE */
 
 #define XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_A               "Microsoft Enhanced RSA and AES Cryptographic Provider"
 #define XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_W               L"Microsoft Enhanced RSA and AES Cryptographic Provider"
 #ifdef UNICODE
 #define XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_W
-#else
+#else /* UNICODE */
 #define XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV XMLSEC_CRYPTO_MS_ENH_RSA_AES_PROV_A
-#endif
+#endif /* UNICODE */
 
 /**
  * @brief Contains information for looking up provider from MS Crypto.
@@ -75,9 +90,9 @@ HCRYPTPROV         xmlSecMSCryptoFindProvider                   (const xmlSecMSC
  *
  * SymKey Util functions
  *
- * Low level helper routines for importing plain text keys in MS HKEY handle,
- * since MSCrypto API does not support import of plain text (session) keys
- * just like that. These functions are based upon MS kb article #228786
+ * Low level helper routines for importing plain text keys into an MS HKEY handle,
+ * since the MSCrypto API does not support importing plain text (session) keys
+ * directly. These functions are based upon MS KB article # 228786
  * and "Base Provider Key BLOBs" article for priv key blob format.
  *
   *****************************************************************************/
@@ -88,7 +103,7 @@ BOOL               xmlSecMSCryptoImportPlainSessionBlob         (HCRYPTPROV hPro
                                                                  HCRYPTKEY hPrivateKey,
                                                                  ALG_ID algId,
                                                                  LPBYTE pbKeyMaterial,
-                                                                 DWORD dwKeyMaterial,
+                                                                 DWORD dwKeyMaterialLen,
                                                                  BOOL bCheckKeyLength,
                                                                  HCRYPTKEY *hSessionKey);
 
@@ -99,22 +114,22 @@ BOOL               xmlSecMSCryptoImportPlainSessionBlob         (HCRYPTPROV hPro
   *****************************************************************************/
 #ifndef XMLSEC_NO_X509
 PCCERT_CONTEXT     xmlSecMSCryptoX509FindCertBySubject          (HCERTSTORE store,
-                                                                 const LPTSTR wcSubject,
+                                                                 LPCTSTR wcSubject,
                                                                  DWORD dwCertEncodingType);
 
 PCCERT_CONTEXT     xmlSecMSCryptoX509StoreFindCert              (xmlSecKeyDataStorePtr store,
-                                                                 xmlChar *subjectName,
-                                                                 xmlChar *issuerName,
-                                                                 xmlChar *issuerSerial,
+                                                                 const xmlChar *subjectName,
+                                                                 const xmlChar *issuerName,
+                                                                 const xmlChar *issuerSerial,
                                                                  xmlChar *ski,
                                                                  xmlSecKeyInfoCtx* keyInfoCtx);
 PCCERT_CONTEXT     xmlSecMSCryptoX509StoreFindCert_ex           (xmlSecKeyDataStorePtr store,
-                                                                xmlChar* subjectName,
-                                                                xmlChar* issuerName,
-                                                                xmlChar* issuerSerial,
-                                                                xmlSecByte* ski,
-                                                                xmlSecSize skiSize,
-                                                                xmlSecKeyInfoCtx* keyInfoCtx);
+                                                                 const xmlChar *subjectName,
+                                                                 const xmlChar *issuerName,
+                                                                 const xmlChar *issuerSerial,
+                                                                 const xmlSecByte* ski,
+                                                                 xmlSecSize skiSize,
+                                                                 xmlSecKeyInfoCtx* keyInfoCtx);
 
 xmlChar *          xmlSecMSCryptoX509GetNameString              (PCCERT_CONTEXT pCertContext,
                                                                  DWORD dwType,
@@ -131,4 +146,4 @@ PCCERT_CONTEXT     xmlSecMSCryptoX509StoreVerify                (xmlSecKeyDataSt
 }
 #endif /* __cplusplus */
 
-#endif /* __XMLSEC_MSCRYPTO_PRIVATE_H__ */
+#endif /* XMLSEC_MSCRYPTO_PRIVATE_H */

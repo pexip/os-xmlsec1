@@ -43,6 +43,7 @@ libxmlsec1_mscng_la_SOURCES =\
 	symkeys.c \
 	x509.c \
 	x509vfy.c \
+	xmlsec-mingw.h \
 	$(NULL)
 
 libxmlsec1_mscng_la_LIBADD = \
@@ -50,6 +51,9 @@ libxmlsec1_mscng_la_LIBADD = \
 	$(LIBXSLT_LIBS) \
 	$(LIBXML_LIBS) \
 	../libxmlsec1.la \
+	$(NULL)
+
+libxmlsec1_mscng_la_DEPENDENCIES = \
 	$(NULL)
 
 libxmlsec1_mscng_la_LDFLAGS = \
