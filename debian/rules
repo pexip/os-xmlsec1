@@ -19,7 +19,8 @@ override_dh_auto_build-arch:
 		--enable-manpages-build \
 		--with-html-dir=\$${prefix}/share/doc/libxmlsec1-dev/html \
 		--disable-crypto-dl \
-		--disable-apps-crypto-dl
+		--disable-apps-crypto-dl \
+		--enable-ripemd160
 	dh_auto_build --no-parallel
 	# FIXME. Why not done upstream?
 	cd man && $(MAKE) docs
@@ -30,7 +31,8 @@ override_dh_auto_build-indep:
 		--enable-docs --enable-docs-build \
 		--with-html-dir=\$${prefix}/share/doc/libxmlsec1-dev/html \
 		--disable-crypto-dl \
-		--disable-apps-crypto-dl
+		--disable-apps-crypto-dl \
+		--enable-ripemd160
 	dh_auto_build --no-parallel
 	# FIXME. Why not done upstream?
 	cd docs && $(MAKE) docs
